@@ -128,9 +128,11 @@ cmake --build --preset win-local
 > Prism Launcher, PolyMC, MultiMC, Mojang or Microsoft. Prism Launcher code is used under GPL-3.0;
 > the original authors are credited in [`COPYING.md`](COPYING.md) and the in-app credits.
 
-应用图标自 2026-11-25 起不再沿用上游素材；2026-11-26 换成新的一套（六边形地图瓦片 + 等距立方体 + 罗盘指针）。
-原稿是 `program_info/org.atlas.Atlas.png`（1024 RGBA），二进制由 `program_info/genicons.py` 生成；
-上一版矢量稿归档在 `program_info/archive/`。品牌素材按 **CC BY-SA 4.0** 授权。
+应用图标自 2026-11-25 起不再沿用上游素材；**2026-11-27 定稿为现在这一套**（六边形三分色瓦片 + 八芒星）。
+原稿是 `program_info/org.atlas.Atlas.png`（1024 RGBA 位图，仓库里没有矢量版），二进制由
+`program_info/genicons.py` 生成。用过的四版与所有候选原稿都在
+[`program_info/archive/`](program_info/archive/README.md)（含对照图与回滚步骤）。
+品牌素材按 **CC BY-SA 4.0** 授权。
 
 界面图标主题沿用 Prism 的四套，**许可各不相同**：Breeze（KDE，LGPL-3.0+）、
 Material（Google，Apache-2.0 / OFL-1.1）、Legacy（MultiMC，Apache-2.0）、Simple（pexner，随 Prism 以 GPL-3.0 分发）；

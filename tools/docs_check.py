@@ -27,7 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs" / "atlas"
 
-# 参与检查的文件：工程文档 + 历史留档 + 仓库根对外文档
+# 参与检查的文件：工程文档 + 历史留档 + 仓库根对外文档 + program_info 说明
 TARGETS = sorted(DOCS.glob("*.md")) + sorted(DOCS.glob("archive/*.md")) + [
     ROOT / "README.md",
     ROOT / "BUILDING.md",
@@ -38,7 +38,10 @@ TARGETS = sorted(DOCS.glob("*.md")) + sorted(DOCS.glob("archive/*.md")) + [
     ROOT / "COPYING.md",
     ROOT / "LICENSES" / "README.md",
     ROOT / "LICENSES" / "packages" / "icon-themes.txt",
-]
+    # program_info 的说明与归档说明也会互相引路径，一起查（2026-11-27 起）
+    ROOT / "program_info" / "README.md",
+    ROOT / "program_info" / "archive" / "README.md",
+] + sorted((ROOT / "program_info" / "archive").glob("*/README.md"))
 
 LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\(([^)]+)\)")
 CROSS_REF_RE = re.compile(r"\b(0[0-8])\s*§\s*(\d+(?:\.\d+)?)")

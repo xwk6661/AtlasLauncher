@@ -25,38 +25,41 @@ AppStream 元数据、Windows 资源、man page、安装器脚本）。这里决
 
 ![图标在 16–256 px 与深色背景下的效果](../docs/atlas/images/atlas-icon-sizes.png)
 
-应用图标现在是**位图母图**：`org.atlas.Atlas.png`（1024 RGBA，六边形瓦片 + 等距立方体 + 罗盘指针）。
-它由 2048 的渲染稿去背、裁到内容、四周留 6% 后降采样而来；qrc 直接引用这份 PNG。
-两版矢量稿都归档了，**不参与构建**：`archive/icon-2026-11-25/`（地图瓦片 + 立方体 + 罗盘，初版）与
-`archive/icon-2026-11-26-letter-a/`（六边形 + 3D 字母 A，当晚短暂用过）。
-当前母图的原始素材（两张 2048 候选）在 `archive/source-2026-11-26/`。
+应用图标现在是**位图母图**：`org.atlas.Atlas.png`（1024 RGBA，六边形三分色瓦片 + 八芒星）。
+它由 2048 的渲染稿去背（背景 + 投影一起去掉）、裁到内容、四周留 6% 后降采样而来；qrc 直接引用这份 PNG。
+**仓库里没有矢量原稿**，位图就是唯一标准。用过的四版与所有候选原稿都在
+[`archive/`](archive/README.md)：那是**唯一一份图标档案**（含对照图、每版 README、回滚步骤），
+本文件不重复列。一句话版：11-25 矢量 → 11-26 位图 → 11-26 字母 A（半小时）→ 11-27 现在这版。
 
 | 文件 | 谁在用 |
 | --- | --- |
-| `org.atlas.Atlas.png` | **原稿**（1024 RGBA，带 6% 留白与阴影）；生成 ico/icns 的大尺寸档与 `_256.png` |
-| `org.atlas.Atlas.icon.png` | 由母图裁掉阴影、按实心边界铺满的 256 版；**编进 Qt 资源**（`atlas.qrc.in`），当窗口 / 关于页 / 快捷方式图标 |
+| `org.atlas.Atlas.png` | **原稿**（1024 RGBA，带 6% 留白）；生成 ico/icns 的大尺寸档与 `_256.png` |
+| `org.atlas.Atlas.icon.png` | 由母图按实心边界铺满（`tight()`，2% 留白）的 256 版；**编进 Qt 资源**（`atlas.qrc.in`），当窗口 / 关于页 / 快捷方式图标 |
 | `atlas.ico` | `atlas.rc.in` 嵌进 `atlas.exe`（16/24/32/48/64/128/256，小于 256 用 BMP、256 用 PNG）；**16–48 用铺满母图**，64+ 用原母图 |
 | `atlas.icns` | macOS 包（16–1024，画布 80% 留白） |
 | `org.atlas.Atlas_256.png` | README 顶部与文档用的 256 px 位图 |
-| `../launcher/resources/multimc/scalable/launcher.svg` | 主题占位图标，**仍是 11-25 那版**（见下方待办） |
+| `../launcher/resources/multimc/scalable/launcher.png` | 主题图标（「导出为 Atlas (zip)」那个动作），**是 `.icon.png` 的副本**，2026-11-27 从 SVG 换成位图 |
 
 改图之后**必须重新生成**二进制：
 
 ```bash
-python genicons.py      # 当前只需 Pillow；若放了 org.atlas.Atlas.svg 才需要 Chromium
+python prepare_icon.py <源图>   # 换图时：去背 / 裁边 / 留 6% → 1024 RGBA 母图（可加 --preview）
+python genicons.py              # 派生 atlas.ico / atlas.icns / _256.png / .icon.png
+cp org.atlas.Atlas.icon.png ../launcher/resources/multimc/scalable/launcher.png
 ```
 
-> `genicons.py` **矢量优先**：有 `org.atlas.Atlas.svg` 就无头渲染 1024 → 裁边补 6% → 回写 PNG 母图；
-> 没有 SVG 就直接用现成的 `org.atlas.Atlas.png`。之后逐尺寸 LANCZOS 降采样，组装 ICO
-> （<256 用 BMP、256 用 PNG）与 ICNS（7 槽 PNG）。生成结果提交进仓库，**构建本身不需要任何渲染工具**。
-> 当前仓库没有 SVG，走的是 PNG 分支；去背 / 裁边是一次性处理，换图时按同样口径准备 1024 RGBA。
-> **小尺寸的取舍**：16–48 px 用 `tight()` 裁掉阴影与留白（瓦片占约 95%），否则在白底任务栏里
-> 只剩中间一小块；代价是这几档没有柔和阴影，这是有意的。
+只想重新生成二进制（母图没变）就只跑第二、三条。
+
+> `genicons.py` **位图优先**：直接读 `org.atlas.Atlas.png`，逐尺寸 LANCZOS 降采样，组装 ICO
+> （<256 用 BMP、256 用 PNG）与 ICNS（7 槽 PNG）。只有 PNG 缺失、同时放了 `org.atlas.Atlas.svg`
+> 才会退回无头浏览器渲染 —— 防止仓库里的旧 SVG 悄悄顶掉定稿。生成结果提交进仓库，
+> **构建本身不需要任何渲染工具**。
+> **小尺寸的取舍**：16–48 px 用 `tight()` 裁到实心边界（瓦片占约 95%），否则在任务栏里只剩中间一小块。
 > 许可与署名见仓库根 `THIRD-PARTY-NOTICES.md` 的「品牌与图标」节。
 
 ## 待办
 
-- `../launcher/resources/multimc/scalable/launcher.svg`（实例卡片占位图）**仍是 11-25 那版**：
-  它在 qrc 里是 SVG，换成位图要改资源键名与调用点，单独一轮做（[04 P2 #37](../docs/atlas/04-进度与待办.md)）。
+- `../launcher/resources/multimc/scalable/launcher.png` 是 `.icon.png` 的副本，**改图时要手动再拷一次**
+  （两处必须是同一份字节，否则菜单里那个小图标会跟窗口图标不一致）。
 - `instance_icons.svg`（实例占位图）与 `org.atlas.Atlas.Social.svg`（社交预览图）仍是上游素材，
   署名保留在 `THIRD-PARTY-NOTICES.md`；换成自绘素材时一并替换。
