@@ -1,24 +1,26 @@
 #!/usr/bin/env python3
 """Generate the binary icon assets from the master artwork.
 
-Primary source (2026-11-26 晚起):
-    org.atlas.Atlas.svg   512 viewBox 的矢量原稿；无头浏览器渲染 1024 后
-                          **自动裁边 + 留 6% 并写回** org.atlas.Atlas.png（qrc 用的是这份位图）
+Primary source (2026-11-27 起):
+    org.atlas.Atlas.png   1024 RGBA 位图母图（由 2048 渲染稿去背、裁到内容、留 6% 得到）。
+                          仓库里**没有**矢量原稿：位图就是唯一标准。
 
-Fallback:
-    org.atlas.Atlas.png   只有位图、没有矢量时才直接用（必须已带透明边距）
+Optional (只有把 org.atlas.Atlas.svg 放进来时才会用):
+    org.atlas.Atlas.svg   512 viewBox 的矢量稿；无头浏览器渲染 1024 后**自动裁边 + 留 6%**
+                          并写回 org.atlas.Atlas.png（qrc 用的是这份位图）
 
 Outputs (all committed, so a normal build never needs this script):
     atlas.ico                 Windows multi-size icon (embedded by atlas.rc)
     atlas.icns                macOS icon bundle (from the padded Big Sur artwork)
     org.atlas.Atlas_256.png   store / README 256 px raster
     org.atlas.Atlas.icon.png  窗口 / 关于页 / 快捷方式用的 256：裁掉阴影、按实心边界铺满，
-                              16–32 px 下比母图醒目（母图留白 6% + 阴影，缩小后只剩一半）
+                              16–32 px 下比母图醒目（母图留白 6% + 阴影，缩小后只剩一半）；
+                              同时被复制成 launcher/resources/multimc/scalable/launcher.png
 
-Requirements: Pillow. The SVG fallback additionally needs a Chromium-based browser
+Requirements: Pillow. The optional SVG path additionally needs a Chromium-based browser
 (Edge or Chrome); override it with ATLAS_CHROMIUM=/path/to/msedge.exe.
 
-为什么改成位图母图：新图标是 3D 渲染稿，没有等价的矢量版本；
+为什么位图优先：图标是 3D 渲染稿，没有等价的矢量版本；
 把 2048 的原图去背、裁到内容、四周留 6% 后存成 1024 RGBA，
 比"把 PNG 塞进 SVG 再让 QtSvg 去渲染"可靠（QtSvg 不保证支持 data URI 内嵌位图）。
 """
@@ -223,21 +225,22 @@ def tight(image: Image.Image, margin: float = 0.02) -> Image.Image:
 def load_master() -> tuple[Image.Image, str, tempfile.TemporaryDirectory | None]:
     """返回 (1024 母图, 来源说明, 临时目录)。
 
-    **矢量优先**：有 `org.atlas.Atlas.svg` 就以它为准，渲染后回写 PNG 母图 ——
-    qrc 引用的是 PNG，两者不能各说各话。
+    **位图优先**：`org.atlas.Atlas.png` 就是唯一标准（2026-11-27 起）。
+    只有 PNG 缺失、同时放了 SVG 时才去渲染矢量稿 —— 避免"仓库里残留一个旧 SVG"
+    悄悄把定稿图标顶掉。
     """
+    if MASTER.exists():
+        image = Image.open(MASTER).convert("RGBA")
+        if image.size != (1024, 1024):
+            image = image.resize((1024, 1024), Image.LANCZOS)
+        return image, "org.atlas.Atlas.png", None
     if SVG.exists():
         browser = find_browser()
         workdir = tempfile.TemporaryDirectory(prefix="atlas-icons-")
         image = normalize(render_master_svg(browser, SVG, 1024, Path(workdir.name)))
         image.save(MASTER)
         return image, "org.atlas.Atlas.svg（已回写 PNG）", workdir
-    if MASTER.exists():
-        image = Image.open(MASTER).convert("RGBA")
-        if image.size != (1024, 1024):
-            image = image.resize((1024, 1024), Image.LANCZOS)
-        return image, "org.atlas.Atlas.png", None
-    sys.exit(f"error: neither {SVG.name} nor {MASTER.name} exists")
+    sys.exit(f"error: neither {MASTER.name} nor {SVG.name} exists")
 
 
 def main() -> None:

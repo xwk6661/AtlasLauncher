@@ -1,8 +1,8 @@
 界面图标主题（launcher/resources/）的署名与许可
 ================================================
 
-这些图标随 Prism Launcher 一起分发，Atlas 沿用未改（multimc/scalable/launcher.svg 除外，
-那一份已换成 Atlas 图标）。四套主题的许可不同，逐套列明：
+这些图标随 Prism Launcher 一起分发，Atlas 沿用未改（multimc/scalable/launcher.png 除外，
+那一份已换成 Atlas 图标，2026-11-27 起为位图）。四套主题的许可不同，逐套列明：
 
 1) Breeze（breeze_light/、breeze_dark/）
    Copyright (C) 2014 Uri Herrera <uri_herrera@nitrux.in> and others

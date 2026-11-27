@@ -27,7 +27,7 @@ Atlas 以 **GPL-3.0-only** 发布（全文见 `LICENSE`）。它派生自 Prism 
 | `flat/`、`flat_white/` | Material (Black) / Material (White) | 基于 Google Material Icons；`COPYING.md` 另列 Material Design Icons（© 2014 Austin Andrews） | **Apache-2.0**（Google）/ **OFL-1.1**（Material Design Icons） |
 | `multimc/` | Legacy | MultiMC Contributors（`COPYING.md` 的 MultiMC 段） | **Apache-2.0** |
 | `pe_blue/`、`pe_colored/`、`pe_dark/`、`pe_light/` | Simple (Blue / Colored / Black / White) | **pexner**；仓库里没有单独的许可文件，随 Prism 整体分发 | **GPL-3.0-only**（随仓库）；署名 pexner |
-| `multimc/scalable/launcher.svg` | — | **已换成 Atlas 图标**（2026-11-25） | 同 Atlas 图标 |
+| `multimc/scalable/launcher.png` | — | **已换成 Atlas 图标**（2026-11-25 换图，2026-11-27 改为位图） | 同 Atlas 图标 |
 
 - 以上四类对 GPL-3.0-only 的下游（本项目）都是**兼容**的：Apache-2.0 与 GPLv3 单向兼容、
   LGPL-3.0 可并入 GPLv3 作品、OFL 只约束字体本身。需要做的只是**保留各自的许可文本与署名**，

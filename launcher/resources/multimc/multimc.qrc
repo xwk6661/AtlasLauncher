@@ -6,8 +6,8 @@
         <!-- REDDIT logo icon, needs reddit license! -->
         <file>scalable/reddit-alien.svg</file>
 
-        <!-- launcher settings page -->
-        <file>scalable/launcher.svg</file>
+        <!-- Atlas icon, used for the "Atlas (zip)" export action (bitmap since 2026-11-27) -->
+        <file>scalable/launcher.png</file>
 
         <!-- technic logo icon -->
         <file>scalable/technic.svg</file>
