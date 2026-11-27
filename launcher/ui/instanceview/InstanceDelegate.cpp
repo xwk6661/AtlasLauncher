@@ -45,8 +45,11 @@
 
 #include <QIcon>
 #include <QTextEdit>
+
+#include "Application.h"
 #include "BaseInstance.h"
 #include "InstanceList.h"
+#include "icons/IconUtils.h"
 #include "maps/SeriesNames.h"
 
 namespace {
@@ -281,7 +284,28 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     // draw the icon
     {
         iconbox.setHeight(iconSize);
-        opt.icon.paint(painter, iconbox, Qt::AlignCenter, mode, state);
+        const bool bezel = APPLICATION->settings()->get("InstanceIconBezel").toBool();
+        if (!bezel) {
+            opt.icon.paint(painter, iconbox, Qt::AlignCenter, mode, state);
+        } else {
+            // 自己取 pixmap 再画，才能知道图标实际落在哪个矩形里 —— 边框要贴着它画。
+            const qreal dpr = painter->device() != nullptr ? painter->device()->devicePixelRatioF() : 1.0;
+            const QSize wanted(qRound(iconSize * dpr), qRound(iconSize * dpr));
+            QPixmap pixmap = opt.icon.pixmap(wanted, dpr, mode, state);
+            if (pixmap.isNull()) {
+                opt.icon.paint(painter, iconbox, Qt::AlignCenter, mode, state);
+            } else {
+                // 铺满画布的图标（整合包 logo）补一圈细边框，和自带边框的地图图标对齐观感
+                pixmap = IconUtils::withBezel(pixmap);
+                const qreal ratio = pixmap.devicePixelRatio() > 0 ? pixmap.devicePixelRatio() : 1.0;
+                const QSize logical(qRound(pixmap.width() / ratio), qRound(pixmap.height() / ratio));
+                const QRect target = QStyle::alignedRect(opt.direction, Qt::AlignCenter, logical, iconbox);
+                painter->save();
+                painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
+                painter->drawPixmap(target, pixmap);
+                painter->restore();
+            }
+        }
     }
     // set the text colors
     QPalette::ColorGroup cg = opt.state & QStyle::State_Enabled ? QPalette::Normal : QPalette::Disabled;

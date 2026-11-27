@@ -143,6 +143,7 @@
 #include "minecraft/mod/tasks/LocalResourceParse.h"
 
 #include "modplatform/ModIndex.h"
+#include "icons/IconUtils.h"
 #include "modplatform/PackIconFetcher.h"
 #include "modplatform/flame/FlameAPI.h"
 #include "modplatform/flame/FlameModIndex.h"
@@ -158,6 +159,19 @@
 #include "MMCTime.h"
 
 namespace {
+
+/// 侧栏那个 80 px 大头像：和网格里的卡片用同一套边框规则，不然同一张图两处观感不一致。
+QIcon instanceAvatarIcon(const QIcon& icon)
+{
+    if (!APPLICATION->settings()->get("InstanceIconBezel").toBool())
+        return icon;
+
+    QPixmap pixmap = icon.pixmap(QSize(80, 80));
+    if (pixmap.isNull())
+        return icon;
+    return QIcon(IconUtils::withBezel(pixmap));
+}
+
 QString profileInUseFilter(const QString& profile, bool used)
 {
     if (used) {
@@ -1393,7 +1407,7 @@ void MainWindow::on_actionChangeInstIcon_triggered()
         m_selectedInstance->setIconKey(dlg.selectedIconKey);
         auto icon = APPLICATION->icons()->getIcon(dlg.selectedIconKey);
         ui->actionChangeInstIcon->setIcon(icon);
-        m_changeIconButton->setIcon(icon);
+        m_changeIconButton->setIcon(instanceAvatarIcon(icon));
     }
 }
 
@@ -1409,7 +1423,7 @@ void MainWindow::updateInstanceToolIcon(QString new_icon)
     m_currentInstIcon = new_icon;
     auto icon = APPLICATION->icons()->getIcon(m_currentInstIcon);
     ui->actionChangeInstIcon->setIcon(icon);
-    m_changeIconButton->setIcon(icon);
+    m_changeIconButton->setIcon(instanceAvatarIcon(icon));
 }
 
 void MainWindow::setSelectedInstanceById(const QString& id)
@@ -1560,6 +1574,8 @@ void MainWindow::on_actionSettings_triggered()
 
 void MainWindow::globalSettingsClosed()
 {
+    // 外观设置里能关掉图标边框，关完得让网格按新设置重画（pixmap 是缓存的）
+    view->update();
     proxymodel->invalidate();
     proxymodel->sort(0);
     updateMainToolBar();

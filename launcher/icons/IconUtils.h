@@ -36,16 +36,34 @@
 #pragma once
 
 #include <QImage>
+#include <QPixmap>
 #include <QString>
 
 namespace IconUtils {
 
 /**
  * 读一张图片。QImageReader 解不了时（典型是 `.webp`：这台 Qt 6.8.3 没带
- * imageformats/qwebp.dll）走 Windows WIC 兜底 —— Win10/11 装了
- * "Webp Image Extensions" 就能解。失败返回空 QImage。
+ * imageformats/qwebp.dll）走 libwebp 兜底（`ATLAS_HAVE_WEBP`）。失败返回空 QImage。
  */
 QImage loadImage(const QString& path);
+
+/**
+ * 图标是不是"铺满整个画布"：不透明像素一直顶到四边，既没有留白也没有自带边框。
+ *
+ * 从 CurseForge / Modrinth 抓下来的整合包 logo 几乎都是这种方块图；地图的世界
+ * 图标（`icon.png`）通常自带一圈边框，或者外圈是透明的，不算。
+ * 判据：外圈一圈采样里 ≥90% 的像素 alpha ≥ 250。
+ */
+bool isFullBleed(const QPixmap& pixmap);
+
+/**
+ * 给铺满画布的图标补一圈细边框：外圈半透明黑（在白底上分得出边界）、内圈半透明白
+ * （在深色图标上也有个亮边），四角按 2 px 圆角裁一下。这样它和自带边框的地图图标
+ * 放在一起像同一套东西。
+ *
+ * 不是铺满的图标、`enabled == false` 或空图都原样返回（指针级拷贝，无额外开销）。
+ */
+QPixmap withBezel(const QPixmap& pixmap, bool enabled = true);
 
 // Given a folder and an icon key, find 'best' of the icons with the given key in there and return its path
 QString findBestIconIn(const QString& folder, const QString& iconKey);

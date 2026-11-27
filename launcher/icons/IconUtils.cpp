@@ -39,6 +39,8 @@
 #include <QDirListing>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QPainter>
+#include <QPainterPath>
 
 #ifdef ATLAS_HAVE_WEBP
 #include <webp/decode.h>
@@ -126,6 +128,81 @@ QString getIconFilter()
 bool isIconSuffix(const QString& suffix)
 {
     return g_validIconExtensions.contains(suffix);
+}
+
+bool isFullBleed(const QPixmap& pixmap)
+{
+    if (pixmap.isNull())
+        return false;
+
+    const QImage image = pixmap.toImage().convertToFormat(QImage::Format_ARGB32);
+    const int w = image.width();
+    const int h = image.height();
+    if (w < 4 || h < 4)
+        return false;
+
+    int sampled = 0;
+    int opaque = 0;
+    auto sample = [&](int x, int y) {
+        ++sampled;
+        if (qAlpha(image.pixel(x, y)) >= 250)
+            ++opaque;
+    };
+    for (int x = 0; x < w; ++x) {
+        sample(x, 0);
+        sample(x, h - 1);
+    }
+    for (int y = 1; y < h - 1; ++y) {
+        sample(0, y);
+        sample(w - 1, y);
+    }
+    // 缩放到 48 px 后边缘会带一点点半透明，所以不要求 100%。
+    return opaque * 10 >= sampled * 9;
+}
+
+QPixmap withBezel(const QPixmap& pixmap, bool enabled)
+{
+    if (!enabled || !isFullBleed(pixmap))
+        return pixmap;
+
+    const QImage source = pixmap.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const int w = source.width();
+    const int h = source.height();
+    if (w < 8 || h < 8)
+        return pixmap;
+
+    QImage framed(w, h, QImage::Format_ARGB32_Premultiplied);
+    framed.fill(Qt::transparent);
+
+    {
+        QPainter painter(&framed);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        // 半径按尺寸走：48 px 上是 2 px，128 px 上是 5 px —— 小图别切太多，大图别太方。
+        const qreal radius = qBound(qreal(2.0), w / 24.0, qreal(6.0));
+        const QRectF outer(0.5, 0.5, w - 1.0, h - 1.0);
+
+        QPainterPath clip;
+        clip.addRoundedRect(outer, radius, radius);
+        painter.setClipPath(clip);
+        painter.drawImage(0, 0, source);
+
+        // 外圈：半透明黑，浅色图标压在浅色背景上时靠它分出边界
+        painter.setClipping(false);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(QColor(0, 0, 0, 165), 1.0));
+        painter.drawRoundedRect(outer, radius, radius);
+
+        // 内圈：半透明白，深色图标在深色背景上时靠它提亮一格
+        QPainterPath inner;
+        inner.addRoundedRect(outer.adjusted(1.0, 1.0, -1.0, -1.0), qMax(qreal(0.5), radius - 1.0), qMax(qreal(0.5), radius - 1.0));
+        painter.setPen(QPen(QColor(255, 255, 255, 200), 1.0));
+        painter.drawPath(inner);
+    }
+
+    QPixmap result = QPixmap::fromImage(framed);
+    result.setDevicePixelRatio(pixmap.devicePixelRatio());
+    return result;
 }
 
 }  // namespace IconUtils

@@ -62,6 +62,7 @@ AppearanceWidget::AppearanceWidget(bool themesOnly, QWidget* parent)
         m_ui->catPackComboBox->hide();
         m_ui->catPackFolder->hide();
         m_ui->settingsBox->hide();
+        m_ui->instanceIconBezelCheckBox->hide();  // 主题编辑器里只挑主题，这一项与它无关
         m_ui->consolePreview->hide();
         m_ui->catPreview->hide();
         loadThemeSettings();
@@ -107,6 +108,7 @@ void AppearanceWidget::applySettings()
         settings->set("TheCat", false);
     }
     settings->set("CatOpacity", m_ui->catOpacitySlider->value());
+    settings->set("InstanceIconBezel", m_ui->instanceIconBezelCheckBox->isChecked());
     auto catFit = m_ui->catFitComboBox->currentIndex();
     settings->set("CatFit", catFit == 0 ? "fit" : catFit == 1 ? "fill" : "strech");
 }
@@ -127,6 +129,7 @@ void AppearanceWidget::loadSettings()
 
     m_ui->enableCatCheckBox->setChecked(settings->get("EnableCat").toBool());
     m_ui->catOpacitySlider->setValue(settings->get("CatOpacity").toInt());
+    m_ui->instanceIconBezelCheckBox->setChecked(settings->get("InstanceIconBezel").toBool());
 
     auto catFit = settings->get("CatFit").toString();
     m_ui->catFitComboBox->setCurrentIndex(catFit == "fit" ? 0 : catFit == "fill" ? 1 : 2);

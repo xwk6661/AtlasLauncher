@@ -899,5 +899,7 @@
  "Minecraft %1 · %2，装到 mods/；还要装 OptiFabric 才会被加载。": "Minecraft %1 · %2, installed into mods/; OptiFabric is also required for it to load.",
  "Minecraft %1 · 原版，装到 mods/ 不会生效 —— 先装 Forge，或 Fabric + OptiFabric。": "Minecraft %1 · vanilla — OptiFine in mods/ has no effect; install Forge, or Fabric with OptiFabric, first.",
  "共 %1 个版本。": "%1 versions available.",
- "✓ %1 已安装（%2）。": "✓ %1 installed (%2)."
+ "✓ %1 已安装（%2）。": "✓ %1 installed (%2).",
+ "给铺满的实例图标加细边框": "Add a thin border around full-bleed instance icons",
+ "铺满整个 PNG 的实例图标（多数整合包 logo）会补一圈细边框，和自带边框的地图图标看起来是一套。只影响显示，不改图标文件。": "Instance icons that cover their whole PNG (most modpack logos) get a thin border, so they match map icons that already ship with one. Display only — icon files are untouched."
 }
