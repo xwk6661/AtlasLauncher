@@ -265,6 +265,14 @@ bool installIcon(const QString& root, const QString& instIconKey)
     if (importIconPath.isNull() || !QFile::exists(importIconPath)) {
         importIconPath = IconUtils::findBestIconIn(FS::PathCombine(root, "overrides"), "icon.png");
     }
+    // 大量整合包把图标写在 overrides 里（展开后是 minecraft/icon.png），
+    // 也有直接塞在 minecraft/ 下的；这两处不看就等于"包明明有图标却没认出来"。
+    if (importIconPath.isNull() || !QFile::exists(importIconPath)) {
+        importIconPath = IconUtils::findBestIconIn(FS::PathCombine(root, "minecraft"), "icon.png");
+    }
+    if (importIconPath.isNull() || !QFile::exists(importIconPath)) {
+        importIconPath = IconUtils::findBestIconIn(FS::PathCombine(root, "minecraft", "overrides"), "icon.png");
+    }
     if (!importIconPath.isNull() && QFile::exists(importIconPath)) {
         // import icon
         auto* iconList = APPLICATION->icons();

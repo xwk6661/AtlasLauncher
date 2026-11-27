@@ -31,6 +31,7 @@
 #include "FileSystem.h"
 #include "MMCZip.h"
 #include "Application.h"
+#include "icons/IconList.h"
 #include "DataVersionTable.h"
 #include "HallCache.h"
 #include "JavaRecommend.h"
@@ -232,6 +233,7 @@ void MapImportTask::onExtractionFinished()
     // 直接写会和本地库面板、实例卡片抢同一份文件（审查 P0-3）
     registerInLibrary();
     writeHallLink();
+    installCoverIcon();
 
     // downloadFiles 内部会发 emitSucceeded（不需要下载时立刻发，需要时下载完再发），
     // 这里不能再补一次，否则 InstanceStaging 会收到两遍成功信号。
@@ -565,6 +567,28 @@ Result<> MapImportTask::writeMetadata()
  * 本地库面板持有同一份文件的内存副本、改名/分类时也会整份写回。两边并发时后写的
  * 会覆盖前写的 —— 表现是"新导入的包在库里消失"或"刚改的分类被还原"（审查 P0-3）。
  */
+void MapImportTask::installCoverIcon()
+{
+    if (!m_instance)
+        return;
+
+    const QString cover = FS::PathCombine(instanceRoot(), QStringLiteral("icon.png"));
+    if (!QFile::exists(cover))
+        return;
+
+    auto* icons = APPLICATION->icons();
+    if (!icons)
+        return;
+
+    // 图标键跟着实例走：名字派生（与目录名同规则），再加实例 id 保证同一台机器上唯一。
+    // 玩家之后改实例名不会动这个键 —— 图标是全局文件，改键反而会丢图。
+    const QString key = QStringLiteral("AtlasMap_%1").arg(FS::DirNameFromString(name(), { instanceRoot() }));
+    icons->installIcon(cover, key + QStringLiteral(".png"));
+    m_instance->setIconKey(key);
+    m_instance->saveNow();
+    qDebug() << "Map icon:" << cover << "->" << key;
+}
+
 void MapImportTask::registerInLibrary()
 {
     if (!m_libraryRegistration.valid)

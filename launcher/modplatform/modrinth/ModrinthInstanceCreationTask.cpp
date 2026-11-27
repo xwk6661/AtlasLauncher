@@ -3,6 +3,7 @@
 #include "Application.h"
 #include "FileSystem.h"
 #include "InstanceList.h"
+#include "icons/IconList.h"
 #include "Json.h"
 
 #include "QObjectPtr.h"
@@ -26,6 +27,7 @@
 #include "ui/pages/modplatform/OptionalModDialog.h"
 
 #include <QAbstractButton>
+#include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <vector>
@@ -239,8 +241,20 @@ void ModrinthCreationTask::createInstance()
 
     if (m_instIcon != "default") {
         m_newInstance->setIconKey(m_instIcon);
-    } else if (!m_managedId.isEmpty()) {
-        m_newInstance->setIconKey("modrinth");
+    } else {
+        // 很多包把图标放在 overrides 里，展开后就是 minecraft/icon.png（Vanilla Finest 就是这样）。
+        // 上一步已经 apply 过 overrides，此时才找得到；导入任务里的 installIcon 看得太早。
+        const QString packIcon = FS::PathCombine(m_stagingPath, "minecraft", "icon.png");
+        bool usedPackIcon = false;
+        if (QFile::exists(packIcon)) {
+            const QString key = QStringLiteral("AtlasPack_%1").arg(FS::DirNameFromString(name(), { m_stagingPath }));
+            APPLICATION->icons()->installIcon(packIcon, key + ".png");
+            m_newInstance->setIconKey(key);
+            usedPackIcon = true;
+            qDebug() << "Pack icon:" << packIcon << "->" << key;
+        }
+        if (!usedPackIcon && !m_managedId.isEmpty())
+            m_newInstance->setIconKey("modrinth");
     }
 
     setManagedPack(m_newInstance.get());

@@ -42,6 +42,7 @@
 #include <QMimeData>
 #include <QPixmap>
 #include <QSet>
+#include <QThread>
 #include <QUrl>
 #include "Application.h"
 #include "icons/IconUtils.h"
@@ -327,7 +328,20 @@ void IconList::installIcon(const QString& file, const QString& name)
         qWarning() << "Installing icon to list -" << target.error();
         return;
     }
-    QFile::copy(file, target.value());
+    if (!QFile::copy(file, target.value())) {
+        qWarning() << "Installing icon to list - copy failed:" << file << "->" << target.value();
+        return;
+    }
+
+    // 新拷进来的文件要进索引才算数。目录监视器没开（没打开过图标选择器 / 设置页）时
+    // 不会有事后的 directoryChanged，图标就会一直显示成 "grass"。
+    // 这个方法可能被导入任务从工作线程调用，所以重扫排队到 UI 线程（模型只能在自己线程动）。
+    if (QThread::currentThread() != thread()) {
+        QMetaObject::invokeMethod(
+            this, [this] { directoryChanged(m_dir.absolutePath()); }, Qt::QueuedConnection);
+    } else {
+        directoryChanged(m_dir.absolutePath());
+    }
 }
 
 bool IconList::iconFileExists(const QString& key) const
@@ -389,8 +403,14 @@ bool IconList::addIcon(const QString& key, const QString& name, const QString& p
         icon.addFile(path);
     }
 
-    if (icon.isNull())
+    if (icon.isNull()) {
+        // 解不出来的图标（典型：这台 Qt 没有 imageformats/qwebp.dll，而 Modrinth 的
+        // 项目图标就是 webp）如果只是 return false，界面会静默回落成 "grass"，
+        // 看起来像"这张图没图标"。至少留一行日志，见 docs/atlas/06 §145。
+        qWarning() << "Icon file could not be decoded, skipping:" << path
+                   << "(suffix:" << QFileInfo(path).suffix() << ")";
         return false;
+    }
     auto iter = m_nameIndex.find(key);
     if (iter != m_nameIndex.end()) {
         auto& oldOne = m_icons[*iter];

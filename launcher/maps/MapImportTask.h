@@ -174,6 +174,9 @@ class MapImportTask : public InstanceTask {
 
     void registerInLibrary();
     void writeHallLink();
+    /// 把实例根目录的封面（世界自带 icon.png）装成实例图标：网格里那张卡片用它。
+    /// 只在 UI 线程调（会碰 IconList 这个 QAbstractItemModel）。
+    void installCoverIcon();
 
     std::atomic<bool> m_abortRequested{false};
     QFutureWatcher<Result<>> m_extractWatcher;
