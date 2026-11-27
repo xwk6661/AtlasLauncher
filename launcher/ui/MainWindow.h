@@ -110,6 +110,8 @@ class MainWindow : public QMainWindow {
     void on_actionChangeInstGroup_triggered();
 
     void on_actionChangeInstIcon_triggered();
+    /// 从 CurseForge / Modrinth 抓一张图标（右键菜单，手动）
+    void on_actionFetchInstanceIcon_triggered();
 
     void on_actionViewLauncherRootFolder_triggered();
 
@@ -230,6 +232,9 @@ class MainWindow : public QMainWindow {
     void setInstanceActionsEnabled(bool enabled);
 
     void runModalTask(Task* task);
+    /// 启动后静默给「有平台关联但图标不是平台给的」实例补图标（每实例只试一次）
+    void maybeFetchMissingPackIcons();
+    void fetchPackIconQueue(const QStringList& instanceIds);
     void instanceFromInstanceTask(InstanceTask* task);
 
     // ── 地图启动器入口（docs/atlas）──────────────────────────

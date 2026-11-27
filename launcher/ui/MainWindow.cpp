@@ -57,6 +57,8 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QDateTime>
+
+#include <algorithm>
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -141,6 +143,7 @@
 #include "minecraft/mod/tasks/LocalResourceParse.h"
 
 #include "modplatform/ModIndex.h"
+#include "modplatform/PackIconFetcher.h"
 #include "modplatform/flame/FlameAPI.h"
 #include "modplatform/flame/FlameModIndex.h"
 #include "modplatform/modrinth/ModrinthAPI.h"
@@ -168,6 +171,10 @@ QString profileInUseFilter(const QString& profile, bool used)
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWindow)
 {
     ui->setupUi(this);
+
+    // 启动后补图标：只针对「有平台关联、但图标还不是平台给的」实例，每个实例只试一次。
+    // 放在 3 秒后，别和启动时的其它网络（账号刷新 / 大厅缓存）抢线程。
+    QTimer::singleShot(3000, this, &MainWindow::maybeFetchMissingPackIcons);
 
     setWindowIcon(APPLICATION->logo());
     setWindowTitle(APPLICATION->applicationDisplayName());
@@ -619,6 +626,12 @@ void MainWindow::showInstanceContextMenu(const QPoint& pos)
         actions.prepend(ui->actionChangeInstIcon);
         actions.prepend(ui->actionRenameInstance);
 
+        // 「从 CurseForge / Modrinth 获取图标」，紧跟在「更改图标…」后面
+        auto* actionFetchIcon = new QAction(tr("从 CurseForge / Modrinth 获取图标"), menu);
+        actionFetchIcon->setToolTip(tr("按已关联的工程，或按实例名搜索，抓一张官方图标"));
+        connect(actionFetchIcon, &QAction::triggered, this, &MainWindow::on_actionFetchInstanceIcon_triggered);
+        actions.insert(actions.indexOf(ui->actionChangeInstIcon) + 1, actionFetchIcon);
+
         // add header
         actions.prepend(actionSep);
         auto* actionVoid = new QAction(m_selectedInstance->name(), menu);
@@ -917,6 +930,96 @@ void MainWindow::instanceFromInstanceTask(InstanceTask* rawTask)
 {
     unique_qobject_ptr<Task> task(APPLICATION->instances()->wrapInstanceTask(rawTask));
     runModalTask(task.get());
+}
+
+void MainWindow::on_actionFetchInstanceIcon_triggered()
+{
+    if (!m_selectedInstance)
+        return;
+
+    auto* fetcher = new PackIconFetcher(m_selectedInstance, this);
+    connect(fetcher, &PackIconFetcher::finished, this, [this, fetcher](bool ok, const QString& message) {
+        fetcher->deleteLater();
+        view->update();
+        if (ok)
+            QMessageBox::information(this, tr("获取图标"), message);
+        else
+            QMessageBox::warning(this, tr("获取图标"), message);
+    });
+    fetcher->start();
+}
+
+void MainWindow::maybeFetchMissingPackIcons()
+{
+    auto* instances = APPLICATION->instances();
+    if (!instances)
+        return;
+
+    const QStringList attempted = APPLICATION->settings()->get("IconFetchAttempted").toStringList();
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    QStringList queue;
+    for (int i = 0; i < instances->count(); ++i) {
+        auto* instance = instances->at(i);
+        if (!PackIconFetcher::isCandidate(instance))
+            continue;
+
+        const QString id = instance->id();
+        if (attempted.contains(id))  // 上次抓成功过
+            continue;
+        // 失败记成 "id@时间戳"：一天内不再试，免得网络不好时每次启动都等超时
+        const QString failedTag = id + QLatin1Char('@');
+        bool recentlyFailed = false;
+        for (const auto& entry : attempted) {
+            if (entry.startsWith(failedTag) && now - entry.mid(failedTag.size()).toLongLong() < 24 * 3600) {
+                recentlyFailed = true;
+                break;
+            }
+        }
+        if (recentlyFailed)
+            continue;
+
+        queue << id;
+    }
+    if (!queue.isEmpty())
+        fetchPackIconQueue(queue);
+}
+
+void MainWindow::fetchPackIconQueue(const QStringList& instanceIds)
+{
+    if (instanceIds.isEmpty()) {
+        view->update();
+        return;
+    }
+
+    QStringList rest = instanceIds;
+    const QString id = rest.takeFirst();
+    auto* instance = APPLICATION->instances()->getInstanceById(id);
+    if (!instance) {
+        fetchPackIconQueue(rest);
+        return;
+    }
+
+    auto* fetcher = new PackIconFetcher(instance, this);
+    connect(fetcher, &PackIconFetcher::finished, this, [this, fetcher, id, rest](bool ok, const QString& message) {
+        fetcher->deleteLater();
+
+        auto attempted = APPLICATION->settings()->get("IconFetchAttempted").toStringList();
+        // 成功记 id（不再试）；失败记 "id@时间戳"（一天后可以再试）
+        const QString tag = ok ? id : QStringLiteral("%1@%2").arg(id).arg(QDateTime::currentSecsSinceEpoch());
+        attempted.erase(std::remove_if(attempted.begin(), attempted.end(),
+                                       [&id](const QString& entry) { return entry == id || entry.startsWith(id + '@'); }),
+                        attempted.end());
+        attempted << tag;
+        APPLICATION->settings()->set("IconFetchAttempted", attempted);
+        qInfo() << "Pack icon auto-fetch" << id << (ok ? "ok:" : "failed:") << message;
+
+        // 图标换掉了要重画：iconKey 变了，但没人替视图发 dataChanged
+        if (ok)
+            view->update();
+
+        fetchPackIconQueue(rest);
+    });
+    fetcher->start();
 }
 
 void MainWindow::on_actionCopyInstance_triggered()

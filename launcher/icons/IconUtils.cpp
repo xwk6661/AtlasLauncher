@@ -35,12 +35,77 @@
 
 #include "IconUtils.h"
 
+#include <QDebug>
 #include <QDirListing>
 #include <QFileInfo>
+#include <QImageReader>
+
+#ifdef ATLAS_HAVE_WEBP
+#include <webp/decode.h>
+
+#include <cstring>
+#endif
 
 static const QStringList g_validIconExtensions = { { "svg", "png", "ico", "gif", "jpg", "jpeg", "webp" } };
 
 namespace IconUtils {
+
+#ifdef ATLAS_HAVE_WEBP
+/// 用 libwebp 直接解 `.webp`。
+/// 为什么不用系统解码：这台 Qt 6.8.3 没带 imageformats/qwebp.dll；Windows 的
+/// "Webp Image Extensions" 虽然是装着的，但 WIC 在桌面进程里报 COMPONENTNOTFOUND
+/// （实测 0x7FF8FFE0），靠不住。libwebp 是 vcpkg 依赖，跨平台也一致。
+static QImage decodeWebp(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+
+    const QByteArray data = file.readAll();
+    if (data.isEmpty())
+        return {};
+
+    int width = 0;
+    int height = 0;
+    const auto* bytes = reinterpret_cast<const uint8_t*>(data.constData());
+    if (!WebPGetInfo(bytes, size_t(data.size()), &width, &height) || width <= 0 || height <= 0)
+        return {};
+
+    uint8_t* rgba = WebPDecodeRGBA(bytes, size_t(data.size()), &width, &height);
+    if (!rgba)
+        return {};
+
+    QImage image(width, height, QImage::Format_RGBA8888);
+    if (image.isNull()) {
+        WebPFree(rgba);
+        return {};
+    }
+    std::memcpy(image.bits(), rgba, size_t(width) * size_t(height) * 4);
+    WebPFree(rgba);
+    return image;
+}
+#endif
+
+QImage loadImage(const QString& path)
+{
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    QImage image = reader.read();
+    if (!image.isNull())
+        return image;
+
+#ifdef ATLAS_HAVE_WEBP
+    // QImageReader 连格式都不认识时才会走到这里（webp 是典型）。
+    if (QFileInfo(path).suffix().compare(QLatin1String("webp"), Qt::CaseInsensitive) == 0) {
+        image = decodeWebp(path);
+        if (!image.isNull())
+            return image;
+    }
+#endif
+
+    qWarning() << "Image could not be decoded:" << path << "(" << reader.errorString() << ")";
+    return {};
+}
 
 QString findBestIconIn(const QString& folder, const QString& iconKey)
 {

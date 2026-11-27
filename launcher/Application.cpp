@@ -660,6 +660,8 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
 
         // Theming
         m_settings->registerSetting("IconTheme", QString());
+        // 自动抓过图标的实例 id：避免每次启动都重复打网络（2026-11-27）
+        m_settings->registerSetting("IconFetchAttempted", QStringList());
         m_settings->registerSetting("ApplicationTheme", QString());
         m_settings->registerSetting("BackgroundCat", QString("kitteh"));
 

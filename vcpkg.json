@@ -13,7 +13,6 @@
       "host": true,
       "platform": "windows"
     },
-
     "cmark",
     {
       "name": "libarchive",
@@ -27,6 +26,7 @@
       ]
     },
     "tomlplusplus",
-    "zlib"
+    "zlib",
+    "libwebp"
   ]
 }

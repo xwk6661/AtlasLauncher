@@ -489,6 +489,9 @@ set(API_SOURCES
 
     modplatform/CheckUpdateTask.h
 
+    modplatform/PackIconFetcher.h
+    modplatform/PackIconFetcher.cpp
+
     modplatform/flame/FlameAPI.h
     modplatform/flame/FlameAPI.cpp
     modplatform/flame/FlamePackIndex.h
@@ -1416,6 +1419,23 @@ target_link_libraries(Launcher_logic
     LocalPeer
     Launcher_rainbow
 )
+# IconUtils::loadImage 用 libwebp 解 webp（Qt 6.8.3 没带 imageformats/qwebp 插件，
+# Windows 的 WebP 扩展在这台机器上 WIC 报 COMPONENTNOTFOUND，见 docs/atlas/06 §146）
+find_package(WebP CONFIG QUIET)
+if(WebP_FOUND)
+    target_link_libraries(Launcher_logic WebP::webp)
+    target_compile_definitions(Launcher_logic PRIVATE ATLAS_HAVE_WEBP)
+else()
+    find_library(ATLAS_WEBP_LIBRARY NAMES webp)
+    find_path(ATLAS_WEBP_INCLUDE_DIR NAMES webp/decode.h)
+    if(ATLAS_WEBP_LIBRARY AND ATLAS_WEBP_INCLUDE_DIR)
+        target_include_directories(Launcher_logic PRIVATE ${ATLAS_WEBP_INCLUDE_DIR})
+        target_link_libraries(Launcher_logic ${ATLAS_WEBP_LIBRARY})
+        target_compile_definitions(Launcher_logic PRIVATE ATLAS_HAVE_WEBP)
+    else()
+        message(WARNING "libwebp not found: .webp icons will not decode (install libwebp)")
+    endif()
+endif()
 if (TARGET ${Launcher_QT_DBUS})
     target_compile_definitions(Launcher_logic PUBLIC WITH_QTDBUS)
 endif()

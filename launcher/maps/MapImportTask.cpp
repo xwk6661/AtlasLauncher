@@ -522,6 +522,13 @@ Result<> MapImportTask::writeMetadata()
         if (const auto result = extractEntry(primary.iconPath, target); !result) {
             qWarning() << "Map import: cover extraction failed:" << result.error();
         }
+    } else {
+        // 有些包把 icon.png 放在压缩包**根目录**，不在世界目录里（Ragecraft IV 就是这样）。
+        // 扫描器只认 worldRoot/icon.png，这里补一次根目录的兜底，失败当没有。
+        const QString target = FS::PathCombine(instanceRoot(), "icon.png");
+        if (const auto result = extractEntry(QStringLiteral("icon.png"), target); !result) {
+            qDebug() << "Map import: no root icon.png either:" << result.error();
+        }
     }
 
     // 把压缩包归入地图库：原路径可能是下载目录 / U 盘，删掉就再也装不回来了

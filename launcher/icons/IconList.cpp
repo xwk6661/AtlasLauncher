@@ -40,6 +40,7 @@
 #include <QFileSystemWatcher>
 #include <QMap>
 #include <QMimeData>
+#include <QImage>
 #include <QPixmap>
 #include <QSet>
 #include <QThread>
@@ -203,12 +204,11 @@ void IconList::fileChanged(const QString& path)
     if (idx == -1)
         return;
     QIcon icon;
-    // special handling for jpg and jpeg to go through pixmap to keep the size constant
-    if (path.endsWith(".jpg") || path.endsWith(".jpeg")) {
-        icon.addPixmap(QPixmap(path));
-    } else {
-        icon.addFile(path);
-    }
+    // 统一走 IconUtils::loadImage：它先试 QImageReader，再对 webp 之类退回 Windows WIC。
+    // 走 pixmap 进 QIcon 还有个好处：不同编码的图标尺寸/比例一致（老代码只对 jpg 特判）。
+    const QImage image = IconUtils::loadImage(path);
+    if (!image.isNull())
+        icon.addPixmap(QPixmap::fromImage(image));
     if (icon.availableSizes().empty())
         return;
 
@@ -323,12 +323,28 @@ void IconList::installIcon(const QString& file, const QString& name)
     if (!IconUtils::isIconSuffix(fileinfo.suffix()))
         return;
 
-    const auto target = FS::getSafePathInRoot(getDirectory(), name.isEmpty() ? fileinfo.fileName() : name);
+    QString targetName = name.isEmpty() ? fileinfo.fileName() : name;
+    const bool isWebp = fileinfo.suffix().compare(QLatin1String("webp"), Qt::CaseInsensitive) == 0;
+    QImage converted;
+    if (isWebp) {
+        // 落盘前转成 PNG：换了没有 WebP 解码器的机器、或 Qt 没带 qwebp 插件时，图标仍然能用。
+        converted = IconUtils::loadImage(file);
+        if (!converted.isNull())
+            targetName = QFileInfo(targetName).completeBaseName() + QStringLiteral(".png");
+    }
+
+    const auto target = FS::getSafePathInRoot(getDirectory(), targetName);
     if (!target.has_value()) {
         qWarning() << "Installing icon to list -" << target.error();
         return;
     }
-    if (!QFile::copy(file, target.value())) {
+
+    if (!converted.isNull()) {
+        if (!converted.save(target.value(), "PNG")) {
+            qWarning() << "Installing icon to list - save failed:" << target.value();
+            return;
+        }
+    } else if (!QFile::copy(file, target.value())) {
         qWarning() << "Installing icon to list - copy failed:" << file << "->" << target.value();
         return;
     }
@@ -396,12 +412,11 @@ bool IconList::addIcon(const QString& key, const QString& name, const QString& p
 {
     // replace the icon even? is the input valid?
     QIcon icon;
-    // special handling for jpg and jpeg to go through pixmap to keep the size constant
-    if (path.endsWith(".jpg") || path.endsWith(".jpeg")) {
-        icon.addPixmap(QPixmap(path));
-    } else {
-        icon.addFile(path);
-    }
+    // 统一走 IconUtils::loadImage：QImageReader 之后还有 libwebp 兜底（这台 Qt 没有
+    // imageformats/qwebp 插件）。走 pixmap 还顺带解决了不同编码的尺寸不一致（老代码只对 jpg 特判）。
+    const QImage image = IconUtils::loadImage(path);
+    if (!image.isNull())
+        icon.addPixmap(QPixmap::fromImage(image));
 
     if (icon.isNull()) {
         // 解不出来的图标（典型：这台 Qt 没有 imageformats/qwebp.dll，而 Modrinth 的

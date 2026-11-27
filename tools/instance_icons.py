@@ -66,16 +66,28 @@ def read_cfg(path: Path) -> dict[str, str]:
 
 
 def set_icon_key(cfg: Path, key: str) -> None:
-    """只改 iconKey 一行，其余内容（含顺序、注释、行尾风格）原样保留。"""
+    """改 iconKey，其余内容（顺序、注释、行尾风格）原样保留。
+
+    新键必须落在 `[General]` 段里：instance.cfg 是 INI，`[UI]` 之类段里的同名键
+    不算实例设置。踩过 —— 直接 append 到文件尾，图标就永远读不到（06 §146）。
+    """
     raw = cfg.read_text(encoding="utf-8", errors="replace")
     eol = "\r\n" if "\r\n" in raw else "\n"
     lines = raw.splitlines()
+
     for i, line in enumerate(lines):
         if line.split("=", 1)[0].strip() == "iconKey":
             lines[i] = f"iconKey={key}"
+            cfg.write_text(eol.join(lines) + eol, encoding="utf-8")
+            return
+
+    # 没有这一行：插在 [General] 段的首行之后；没有 [General] 才退回文件头
+    insert_at = 0
+    for i, line in enumerate(lines):
+        if line.strip() == "[General]":
+            insert_at = i + 1
             break
-    else:
-        lines.append(f"iconKey={key}")
+    lines.insert(insert_at, f"iconKey={key}")
     cfg.write_text(eol.join(lines) + eol, encoding="utf-8")
 
 

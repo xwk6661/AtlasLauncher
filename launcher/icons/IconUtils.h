@@ -35,9 +35,17 @@
 
 #pragma once
 
+#include <QImage>
 #include <QString>
 
 namespace IconUtils {
+
+/**
+ * 读一张图片。QImageReader 解不了时（典型是 `.webp`：这台 Qt 6.8.3 没带
+ * imageformats/qwebp.dll）走 Windows WIC 兜底 —— Win10/11 装了
+ * "Webp Image Extensions" 就能解。失败返回空 QImage。
+ */
+QImage loadImage(const QString& path);
 
 // Given a folder and an icon key, find 'best' of the icons with the given key in there and return its path
 QString findBestIconIn(const QString& folder, const QString& iconKey);

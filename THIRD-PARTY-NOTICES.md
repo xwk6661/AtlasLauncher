@@ -55,6 +55,7 @@ Atlas 以 **GPL-3.0-only** 发布（全文见 `LICENSE`）。它派生自 Prism 
 | Qt 6（Core / Gui / Widgets / Network / NetworkAuth / OpenGL / Svg / Xml / Concurrent + 平台插件） | 6.8.x，`Qt6*.dll`、`plugins/` | **LGPL-3.0-only**（Qt 另有商业与 GPL-3.0 选项，本项目只用 LGPL） | `LICENSES/LGPL-3.0-only.txt`、`LICENSES/packages/qt.txt` | 界面、网络、并发 |
 | libarchive | vcpkg，静态链接 | **BSD-2-Clause** | `LICENSES/packages/libarchive.txt` | 读 zip / 7z / rar |
 | zlib | vcpkg，静态链接 | **Zlib** | `LICENSES/packages/zlib.txt` | 压缩流 |
+| libwebp | vcpkg，静态链接 | **BSD-3-Clause** | `LICENSES/packages/libwebp.txt` | 解 `.webp` 图标（Qt 6.8 没带 qwebp 插件；WIC 在本机不可用，见 06 §146） |
 | bzip2 | vcpkg，经 libarchive | **bzip2-1.0.6**（BSD 式自定义） | `LICENSES/packages/bzip2.txt` | 归档解码后端 |
 | lz4 | vcpkg，经 libarchive | **BSD-2-Clause** | `LICENSES/packages/lz4.txt` | 同上 |
 | liblzma（XZ Utils） | vcpkg，经 libarchive | **0BSD** | `LICENSES/packages/liblzma.txt` | 同上 |
