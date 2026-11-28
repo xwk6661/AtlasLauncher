@@ -286,7 +286,10 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
         iconbox.setHeight(iconSize);
         // 外轮廓每个实例可以各设各的（instance.cfg 的 iconOutline），空值才看全局默认
         const auto* instance = static_cast<BaseInstance*>(index.data(InstanceList::InstancePointerRole).value<void*>());
-        const auto bezel = IconUtils::resolveBezelStyle(instance != nullptr ? instance->iconOutline() : QString());
+        const QString outline = instance != nullptr ? instance->iconOutline() : QString();
+        const auto bezel = IconUtils::resolveBezelStyle(outline);
+        // 玩家在「更改图标 → 外轮廓」里手选过的，一律照办（自动判据只管默认值）
+        const bool forceBezel = IconUtils::isExplicitBezelStyle(outline);
         if (bezel == IconUtils::BezelStyle::None) {
             opt.icon.paint(painter, iconbox, Qt::AlignCenter, mode, state);
         } else {
@@ -298,7 +301,7 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
                 opt.icon.paint(painter, iconbox, Qt::AlignCenter, mode, state);
             } else {
                 // 铺满画布的图标（整合包 logo）补一圈细边框，和自带边框的地图图标对齐观感
-                pixmap = IconUtils::withBezel(pixmap, bezel);
+                pixmap = IconUtils::withBezel(pixmap, bezel, forceBezel);
                 const qreal ratio = pixmap.devicePixelRatio() > 0 ? pixmap.devicePixelRatio() : 1.0;
                 const QSize logical(qRound(pixmap.width() / ratio), qRound(pixmap.height() / ratio));
                 const QRect target = QStyle::alignedRect(opt.direction, Qt::AlignCenter, logical, iconbox);

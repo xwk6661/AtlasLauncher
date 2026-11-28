@@ -123,6 +123,7 @@
 #include "maps/MapImportTask.h"
 #include "maps/MapLaunchPrep.h"
 #include "maps/MapMeta.h"
+#include "maps/MapRepository.h"
 #include "minecraft/launch/MinecraftTarget.h"
 #include "ui/dialogs/ExportInstanceDialog.h"
 #include "ui/dialogs/ExportPackDialog.h"
@@ -177,7 +178,7 @@ QIcon instanceAvatarIcon(const QIcon& icon, const QString& outline)
     QPixmap pixmap = icon.pixmap(QSize(80, 80));
     if (pixmap.isNull())
         return icon;
-    return QIcon(IconUtils::withBezel(pixmap, style));
+    return QIcon(IconUtils::withBezel(pixmap, style, IconUtils::isExplicitBezelStyle(outline)));
 }
 
 QString profileInUseFilter(const QString& profile, bool used)
@@ -1927,7 +1928,13 @@ void MainWindow::on_actionChangeInstGroup_triggered()
     InstanceId instId = m_selectedInstance->id();
     QString src(APPLICATION->instances()->getInstanceGroup(instId));
 
-    QStringList groups = APPLICATION->instances()->getGroups();
+    // 分厅之后，下拉只列**这个厅里已经在用**的分组：
+    // 地图厅不该看见 SEVER / COMMON 这类整合包的组，反之亦然。
+    // 存储没变（instgroups.json 仍是全局一份），只是不再把别的厅的组摆出来。
+    QStringList groups = m_separateHalls
+                             ? maps::MapRepository::groupsForHall(APPLICATION->instances(),
+                                                                  maps::hallOfInstanceRoot(m_selectedInstance->instanceRoot()))
+                             : APPLICATION->instances()->getGroups();
     groups.prepend("");
     int index = groups.indexOf(src);
     bool ok = false;

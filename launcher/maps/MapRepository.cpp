@@ -119,6 +119,27 @@ MapEntry MapRepository::describe(MinecraftInstance* instance)
     return entry;
 }
 
+QStringList MapRepository::groupsForHall(InstanceList* instances, Hall hall)
+{
+    QStringList groups;
+    if (instances == nullptr)
+        return groups;
+
+    for (int i = 0; i < instances->count(); ++i) {
+        auto* instance = instances->at(i);
+        if (instance == nullptr)
+            continue;
+        if (hallOfInstanceRoot(instance->instanceRoot()) != hall)
+            continue;
+        const QString group = instances->getInstanceGroup(instance->id());
+        if (!group.isEmpty() && !groups.contains(group))
+            groups.append(group);
+    }
+
+    groups.sort(Qt::CaseInsensitive);
+    return groups;
+}
+
 QList<MapEntry> MapRepository::collect(InstanceList* instances)
 {
     QList<MapEntry> out;

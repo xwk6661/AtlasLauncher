@@ -41,6 +41,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QTextBrowser>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QTabWidget>
@@ -174,19 +175,36 @@ MapInstancePage::MapInstancePage(MinecraftInstance* instance, QWidget* parent) :
     auto* noteColumn = new QVBoxLayout();
     noteColumn->setSpacing(4);
     m_noteEdit = new QPlainTextEdit(minePage);
-    m_noteEdit->setPlaceholderText(tr("记点什么：卡在哪、该装哪些模组、下次从哪继续…"));
+    m_noteEdit->setPlaceholderText(
+        tr("记点什么：卡在哪、该装哪些模组、下次从哪继续…（支持 **粗体**、- 列表、`代码`、## 标题、[链接](网址)）"));
     m_noteEdit->setMinimumHeight(88);
     m_noteEdit->setMaximumHeight(130);
+
+    // 预览：按 Markdown 渲染，和编辑框互斥显示（高度一致，切换不跳）。
+    // 落盘永远是编辑框里的原始 Markdown，预览只读。
+    m_notePreview = new QTextBrowser(minePage);
+    m_notePreview->setOpenExternalLinks(true);
+    m_notePreview->setMinimumHeight(88);
+    m_notePreview->setMaximumHeight(130);
+    m_notePreview->setPlaceholderText(tr("还没有内容"));
+    m_notePreview->setVisible(false);
+
     auto* noteFooter = new QHBoxLayout();
     m_noteCount = new QLabel(minePage);
     m_noteState = new QLabel(minePage);
+    m_notePreviewToggle = new QPushButton(tr("预览"), minePage);
+    m_notePreviewToggle->setCheckable(true);
+    m_notePreviewToggle->setToolTip(tr("按 Markdown 渲染笔记：标题 / 粗体 / 斜体 / 列表 / 代码 / 链接。\n"
+                                      "编辑与保存的仍然是原始 Markdown 文本。"));
     m_noteSave = new QPushButton(tr("保存笔记"), minePage);
     m_noteSave->setEnabled(false);
     noteFooter->addWidget(m_noteCount);
     noteFooter->addStretch(1);
     noteFooter->addWidget(m_noteState);
+    noteFooter->addWidget(m_notePreviewToggle);
     noteFooter->addWidget(m_noteSave);
     noteColumn->addWidget(m_noteEdit);
+    noteColumn->addWidget(m_notePreview);
     noteColumn->addLayout(noteFooter);
     notesGrid->addLayout(noteColumn, 2, 1);
 
@@ -218,6 +236,14 @@ MapInstancePage::MapInstancePage(MinecraftInstance* instance, QWidget* parent) :
         }
         m_noteCount->setText(tr("%1 / %2").arg(text.size()).arg(MapNotes::MAX_NOTE));
         m_noteSave->setEnabled(text != m_notes.note);
+        if (m_notePreviewToggle->isChecked())
+            m_notePreview->setMarkdown(text);
+    });
+    connect(m_notePreviewToggle, &QPushButton::toggled, this, [this](bool on) {
+        m_noteEdit->setVisible(!on);
+        m_notePreview->setVisible(on);
+        if (on)
+            m_notePreview->setMarkdown(m_noteEdit->toPlainText());
     });
     connect(m_noteSave, &QPushButton::clicked, this, [this] {
         m_notes.note = m_noteEdit->toPlainText();
@@ -1021,6 +1047,8 @@ void MapInstancePage::applyNotesToUi()
         m_noteEdit->setPlainText(m_notes.note);
     }
     m_noteCount->setText(tr("%1 / %2").arg(m_notes.note.size()).arg(MapNotes::MAX_NOTE));
+    if (m_notePreviewToggle->isChecked())
+        m_notePreview->setMarkdown(m_notes.note);
     m_noteSave->setEnabled(false);
     m_noteState->setText(m_notes.updatedAt.isValid()
                              ? tr("上次编辑 · %1")

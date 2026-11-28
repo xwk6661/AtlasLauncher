@@ -972,5 +972,9 @@
  "图标下载了但写不进 %1。": "The icon was downloaded but could not be written to %1.",
  "已从 %1 取到图标%2。": "Fetched the icon from %1%2.",
  "地图厅只显示地图实例，整合厅只显示整合包等普通实例（Ctrl+1 / Ctrl+2）": "The map hall only lists map instances; the packs hall lists modpacks and other instances (Ctrl+1 / Ctrl+2)",
- "这个压缩包里没有找到任何世界。\n如果它是整合包或资源包，请按 Ctrl+2 切到「整合厅」再导入。": "No world was found in this archive.\nIf it is a modpack or resource pack, press Ctrl+2 to switch to the packs hall and import it there."
+ "这个压缩包里没有找到任何世界。\n如果它是整合包或资源包，请按 Ctrl+2 切到「整合厅」再导入。": "No world was found in this archive.\nIf it is a modpack or resource pack, press Ctrl+2 to switch to the packs hall and import it there.",
+ "记点什么：卡在哪、该装哪些模组、下次从哪继续…（支持 **粗体**、- 列表、`代码`、## 标题、[链接](网址)）": "Jot down anything: where you got stuck, which mods to install, where to resume… (supports **bold**, - lists, `code`, ## headings, [links](url))",
+ "还没有内容": "Nothing here yet",
+ "预览": "Preview",
+ "按 Markdown 渲染笔记：标题 / 粗体 / 斜体 / 列表 / 代码 / 链接。\n编辑与保存的仍然是原始 Markdown 文本。": "Render the note as Markdown: headings / bold / italic / lists / code / links.\nYou still edit and save the raw Markdown text."
 }

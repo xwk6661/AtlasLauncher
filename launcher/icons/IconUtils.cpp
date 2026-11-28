@@ -133,6 +133,79 @@ bool isIconSuffix(const QString& suffix)
     return g_validIconExtensions.contains(suffix);
 }
 
+namespace {
+
+/**
+ * 有内容的矩形（alpha ≥ 阈值的最外一圈）。
+ *
+ * 从四边往里逐列/逐行扫，命中即停：铺满的图标在第 0 列就停，带留白的图标也只需要
+ * 扫过留白那几列 —— 单次开销是 O(留白宽度 × 高度)，不是整图全扫。
+ */
+QRect contentRect(const QImage& image, int threshold = 32)
+{
+    const int w = image.width();
+    const int h = image.height();
+    if (w <= 0 || h <= 0)
+        return {};
+
+    auto rowHasContent = [&](int y) {
+        const QRgb* line = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        for (int x = 0; x < w; ++x) {
+            if (qAlpha(line[x]) >= threshold)
+                return true;
+        }
+        return false;
+    };
+    auto columnHasContent = [&](int x) {
+        for (int y = 0; y < h; ++y) {
+            if (qAlpha(image.pixel(x, y)) >= threshold)
+                return true;
+        }
+        return false;
+    };
+
+    int left = -1, right = -1, top = -1, bottom = -1;
+    for (int x = 0; x < w && left < 0; ++x)
+        if (columnHasContent(x))
+            left = x;
+    for (int x = w - 1; x >= 0 && right < 0; --x)
+        if (columnHasContent(x))
+            right = x;
+    for (int y = 0; y < h && top < 0; ++y)
+        if (rowHasContent(y))
+            top = y;
+    for (int y = h - 1; y >= 0 && bottom < 0; --y)
+        if (rowHasContent(y))
+            bottom = y;
+
+    if (left < 0 || top < 0 || right < left || bottom < top)
+        return {};
+    return { QPoint(left, top), QPoint(right, bottom) };
+}
+
+/// 指定矩形那一圈（1 px 边框）里，完全不透明的像素占比是否 ≥ 90%
+bool edgeIsOpaque(const QImage& image, const QRect& rect)
+{
+    int sampled = 0;
+    int opaque = 0;
+    auto sample = [&](int x, int y) {
+        ++sampled;
+        if (qAlpha(image.pixel(x, y)) >= 250)
+            ++opaque;
+    };
+    for (int x = rect.left(); x <= rect.right(); ++x) {
+        sample(x, rect.top());
+        sample(x, rect.bottom());
+    }
+    for (int y = rect.top() + 1; y < rect.bottom(); ++y) {
+        sample(rect.left(), y);
+        sample(rect.right(), y);
+    }
+    return sampled > 0 && opaque * 10 >= sampled * 9;
+}
+
+}  // namespace
+
 bool isFullBleed(const QPixmap& pixmap)
 {
     if (pixmap.isNull())
@@ -144,30 +217,29 @@ bool isFullBleed(const QPixmap& pixmap)
     if (w < 4 || h < 4)
         return false;
 
-    int sampled = 0;
-    int opaque = 0;
-    auto sample = [&](int x, int y) {
-        ++sampled;
-        if (qAlpha(image.pixel(x, y)) >= 250)
-            ++opaque;
-    };
-    for (int x = 0; x < w; ++x) {
-        sample(x, 0);
-        sample(x, h - 1);
-    }
-    for (int y = 1; y < h - 1; ++y) {
-        sample(0, y);
-        sample(w - 1, y);
-    }
-    // 缩放到 48 px 后边缘会带一点点半透明，所以不要求 100%。
-    return opaque * 10 >= sampled * 9;
+    const QRect content = contentRect(image);
+    if (content.isEmpty())
+        return false;
+
+    // 内容要占到画布的 90% 以上（允许缩放时带进来的一两像素毛边），
+    // 并且**内容自己的边**得是实的 —— 后一条专门排除"透明背景 + logo"那种图标。
+    if (content.width() * 10 < w * 9 || content.height() * 10 < h * 9)
+        return false;
+    return edgeIsOpaque(image, content);
 }
 
-/// 图标外圈一圈的平均色（只统计 alpha ≥ 200 的像素）。没有可用像素时返回无效 QColor。
-static QColor edgeTint(const QImage& image)
+/**
+ * 图标内容边缘一圈的平均色（只统计 alpha ≥ 200 的像素）。没有可用像素时返回无效 QColor。
+ *
+ * 取的是**内容矩形**往里 `band` 像素的一条带，而不是图像最外圈：有些封面图边缘是
+ * 半透明羽化（例如"盘灵古域"），只采最外一圈会一个实心像素都取不到。
+ */
+static QColor edgeTint(const QImage& image, const QRect& rect)
 {
-    const int w = image.width();
-    const int h = image.height();
+    if (rect.isEmpty())
+        return {};
+
+    const int band = qMax(1, qMin(rect.width(), rect.height()) / 32);
     qint64 r = 0, g = 0, b = 0, n = 0;
 
     auto sample = [&](int x, int y) {
@@ -179,13 +251,15 @@ static QColor edgeTint(const QImage& image)
         b += c.blue();
         ++n;
     };
-    for (int x = 0; x < w; ++x) {
-        sample(x, 0);
-        sample(x, h - 1);
-    }
-    for (int y = 1; y < h - 1; ++y) {
-        sample(0, y);
-        sample(w - 1, y);
+    for (int d = 0; d <= band; ++d) {
+        for (int x = rect.left() + d; x <= rect.right() - d; ++x) {
+            sample(x, rect.top() + d);
+            sample(x, rect.bottom() - d);
+        }
+        for (int y = rect.top() + d + 1; y < rect.bottom() - d; ++y) {
+            sample(rect.left() + d, y);
+            sample(rect.right() - d, y);
+        }
     }
     if (n == 0)
         return {};
@@ -220,9 +294,16 @@ BezelStyle resolveBezelStyle(const QString& perInstance)
     return parsed == BezelStyle::Inherit ? defaultBezelStyle() : parsed;
 }
 
-QPixmap withBezel(const QPixmap& pixmap, BezelStyle style)
+bool isExplicitBezelStyle(const QString& value)
 {
-    if (style == BezelStyle::None || style == BezelStyle::Inherit || !isFullBleed(pixmap))
+    return parseBezelStyle(value) != BezelStyle::Inherit;
+}
+
+QPixmap withBezel(const QPixmap& pixmap, BezelStyle style, bool force)
+{
+    if (style == BezelStyle::None || style == BezelStyle::Inherit)
+        return pixmap;
+    if (pixmap.isNull())
         return pixmap;
 
     const QImage source = pixmap.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
@@ -231,12 +312,24 @@ QPixmap withBezel(const QPixmap& pixmap, BezelStyle style)
     if (w < 8 || h < 8)
         return pixmap;
 
+    const QRect content = contentRect(source);
+    if (content.isEmpty())
+        return pixmap;
+
+    /**
+     * 自动判据只对"明显铺满画布的图片"生效；玩家在「更改图标 → 外轮廓」里**手选**过的，
+     * 一律照办（force）。否则会出现"菜单里选了、画面没变化"——盘灵古域那张封面边缘是
+     * 半透明羽化，自动判据永远认不出来（2026-11-28 反馈）。
+     */
+    if (!force && !isFullBleed(pixmap))
+        return pixmap;
+
     // 两条线：外线压暗、内线提亮。既定配色用固定的黑白；
     // 「跟随边缘色」用图标外圈一圈的平均色，同色系深浅，观感接近地图作者画的彩色描边。
     QColor outerPen(0, 0, 0, 165);
     QColor innerPen(255, 255, 255, 200);
     if (style == BezelStyle::Edge) {
-        const QColor tint = edgeTint(source);
+        const QColor tint = edgeTint(source, content);
         if (tint.isValid()) {
             int hue = 0, sat = 0, val = 0, alpha = 0;
             tint.getHsv(&hue, &sat, &val, &alpha);
@@ -256,9 +349,11 @@ QPixmap withBezel(const QPixmap& pixmap, BezelStyle style)
         QPainter painter(&framed);
         painter.setRenderHint(QPainter::Antialiasing, true);
 
+        // 边框贴着**内容**画：图标四周若自带透明留白，框也不该飘在留白外面。
         // 半径按尺寸走：48 px 上是 2 px，128 px 上是 5 px —— 小图别切太多，大图别太方。
-        const qreal radius = qBound(qreal(2.0), w / 24.0, qreal(6.0));
-        const QRectF outer(0.5, 0.5, w - 1.0, h - 1.0);
+        const int shortest = qMin(content.width(), content.height());
+        const qreal radius = qBound(qreal(2.0), shortest / 24.0, qreal(6.0));
+        const QRectF outer(content.left() + 0.5, content.top() + 0.5, content.width() - 1.0, content.height() - 1.0);
 
         QPainterPath clip;
         clip.addRoundedRect(outer, radius, radius);

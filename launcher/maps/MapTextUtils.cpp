@@ -107,4 +107,50 @@ QString formatPlaytime(int minutes)
     return QObject::tr("%1 小时").arg(text);
 }
 
+QString markdownToPlainSummary(const QString& markdown)
+{
+    if (markdown.isEmpty())
+        return {};
+
+    static const QRegularExpression horizontalRule(QStringLiteral("^[-*_]\\s*[-*_]\\s*[-*_]"));
+    static const QRegularExpression heading(QStringLiteral("^#{1,6}\\s*"));
+    static const QRegularExpression quote(QStringLiteral("^>\\s*"));
+    static const QRegularExpression unorderedList(QStringLiteral("^[-*+]\\s+"));
+    static const QRegularExpression orderedList(QStringLiteral("^\\d+[.)]\\s+"));
+    static const QRegularExpression taskList(QStringLiteral("^\\[[ xX]\\]\\s*"));
+    static const QRegularExpression image(QStringLiteral("!\\[([^\\]]*)\\]\\([^)]*\\)"));
+    static const QRegularExpression link(QStringLiteral("\\[([^\\]]*)\\]\\([^)]*\\)"));
+    static const QRegularExpression strongAsterisk(QStringLiteral("\\*\\*"));
+    static const QRegularExpression strongUnderscore(QStringLiteral("__"));
+    static const QRegularExpression strike(QStringLiteral("~~"));
+    static const QRegularExpression emphasis(QStringLiteral("(?<!\\*)\\*([^*\\n]+)\\*(?!\\*)"));
+
+    QStringList parts;
+    const auto lines = markdown.split(QLatin1Char('\n'));
+    for (QString line : lines) {
+        line = line.trimmed();
+        if (line.isEmpty() || horizontalRule.match(line).hasMatch())
+            continue;
+
+        line.remove(heading);
+        line.remove(quote);
+        line.remove(unorderedList);
+        line.remove(orderedList);
+        line.remove(taskList);
+        line.replace(image, QStringLiteral("\\1"));
+        line.replace(link, QStringLiteral("\\1"));
+        line.remove(strongAsterisk);
+        line.remove(strongUnderscore);
+        line.remove(strike);
+        line.replace(emphasis, QStringLiteral("\\1"));
+        line.remove(QLatin1Char('`'));
+        line = line.simplified();
+
+        if (!line.isEmpty())
+            parts.append(line);
+    }
+
+    return parts.join(QStringLiteral(" · "));
+}
+
 }  // namespace maps::text

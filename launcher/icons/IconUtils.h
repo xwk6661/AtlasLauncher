@@ -56,6 +56,9 @@ QImage loadImage(const QString& path);
  */
 bool isFullBleed(const QPixmap& pixmap);
 
+/// 这个值是不是"玩家明确选了某种外轮廓"（空 / 无法识别 = 跟随默认，不算明确）
+bool isExplicitBezelStyle(const QString& value);
+
 /// 外轮廓的取色方式（实例右键 → 更改图标 → 外轮廓；设置 → 外观里那一项是**默认值**）
 enum class BezelStyle {
     Inherit,  ///< 跟随默认（实例没单独设置时就是它）
@@ -82,7 +85,14 @@ BezelStyle resolveBezelStyle(const QString& perInstance);
  *
  * 不是铺满的图标、`style == None` 或空图都原样返回（指针级拷贝，无额外开销）。
  */
-QPixmap withBezel(const QPixmap& pixmap, BezelStyle style = BezelStyle::Neutral);
+/**
+ * 给图标补一圈细边框。
+ *
+ * `force=false`：只有"铺满画布且边缘结实"的图片才加（自动判据，见 isFullBleed）；
+ * `force=true`：玩家手选过外轮廓，无条件加 —— 边框贴着**内容矩形**画，
+ * 所以自带透明留白或软边的图也能框得住。
+ */
+QPixmap withBezel(const QPixmap& pixmap, BezelStyle style = BezelStyle::Neutral, bool force = false);
 
 // Given a folder and an icon key, find 'best' of the icons with the given key in there and return its path
 QString findBestIconIn(const QString& folder, const QString& iconKey);

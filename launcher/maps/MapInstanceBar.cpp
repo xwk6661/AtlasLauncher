@@ -38,6 +38,7 @@
 #include "HallCache.h"
 #include "MapHallLink.h"
 #include "MapMeta.h"
+#include "MapTextUtils.h"
 #include "ModPresetDialog.h"
 #include "MapNotes.h"
 #include "MapRepository.h"
@@ -379,7 +380,9 @@ void MapInstanceBar::showMapCard(MinecraftInstance* instance)
         m_note->setEnabled(false);
         m_note->setToolTip({});
     } else {
-        QString preview = notes.note.trimmed();
+        // 侧栏只有一两行，放不下富文本：把 Markdown 标记压成纯文本再截断。
+        // （真正渲染 Markdown 的是实例「地图 → 我的」页里的「预览」。）
+        QString preview = text::markdownToPlainSummary(notes.note.trimmed());
         if (preview.size() > 240)
             preview = preview.left(240) + QStringLiteral("…");
         m_note->setText(preview);

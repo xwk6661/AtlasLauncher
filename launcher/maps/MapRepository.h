@@ -21,6 +21,7 @@
 #include <QString>
 #include <QStringList>
 
+#include "MapHall.h"
 #include "MapMeta.h"
 #include "MapNotes.h"
 
@@ -66,6 +67,15 @@ class MapRepository {
 
     /// 地图库目录（设置项 MapLibraryDir，空则 <data>/maps）
     static QString libraryDir();
+
+    /**
+     * 某个厅里已经用到的分组（去重 + 按名字排序）。
+     *
+     * 两个厅的分组不再混在一起给玩家看：地图厅的「改变分组」只列**有地图实例**的组，
+     * 整合厅只列**有普通实例**的组；自由输入仍然不限制（组本身的存储没变，
+     * `instgroups.json` 还是全局一份）。
+     */
+    static QStringList groupsForHall(InstanceList* instances, Hall hall);
 
     /// 把压缩包复制进地图库（同名不同内容时加时间戳后缀）；失败返回空串
     static QString importIntoLibrary(const QString& archivePath);

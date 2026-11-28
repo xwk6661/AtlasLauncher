@@ -71,6 +71,7 @@
 #include "ui/widgets/PageContainer.h"
 #include "maps/MapHallPage.h"
 #include "maps/LocalLibraryPage.h"
+#include "maps/MapRepository.h"
 
 NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
                                      const QString& url,
@@ -93,7 +94,11 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
 
     ui->iconButton->setIcon(APPLICATION->icons()->getIcon(m_instIconKey));
 
-    QStringList groups = APPLICATION->instances()->getGroups();
+    // 从这个对话框建出来的都是整合包实例（地图走 MapImportTask），所以分厅开启时
+    // 只列整合厅里已经在用的组；地图厅的组不再混进来。
+    QStringList groups = APPLICATION->settings()->get("SeparateInstanceHalls").toBool()
+                             ? maps::MapRepository::groupsForHall(APPLICATION->instances(), maps::Hall::Packs)
+                             : APPLICATION->instances()->getGroups();
     groups.prepend("");
     auto index = groups.indexOf(initialGroup);
     if (index == -1) {

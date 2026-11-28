@@ -29,6 +29,7 @@
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
+class QTextBrowser;
 class QHBoxLayout;
 class QTabWidget;
 class QPushButton;
@@ -118,6 +119,9 @@ class MapInstancePage : public QWidget, public BasePage {
     StarRatingWidget* m_stars = nullptr;
     QLabel* m_ratingValue = nullptr;
     QPlainTextEdit* m_noteEdit = nullptr;
+    /// 笔记的 Markdown 预览（与编辑框互斥显示，同一个高度）
+    QTextBrowser* m_notePreview = nullptr;
+    QPushButton* m_notePreviewToggle = nullptr;
     QPushButton* m_noteSave = nullptr;
     QLabel* m_noteCount = nullptr;
     QLabel* m_noteState = nullptr;

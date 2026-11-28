@@ -53,4 +53,12 @@ bool looksLikeText(const QByteArray& bytes);
  */
 QString formatPlaytime(int minutes);
 
+/**
+ * 把 Markdown 压成一段纯文本（去掉 # > - 列表符、**粗体**、`代码`、[链接](url) 这类标记）。
+ *
+ * 用途只有一个：侧栏那种一两行的笔记预览 —— 那里放不下富文本，也不该把 `**` 原样显示出来。
+ * 真正渲染 Markdown 的地方是实例「地图 → 我的」页的预览（QTextBrowser::setMarkdown）。
+ */
+QString markdownToPlainSummary(const QString& markdown);
+
 }  // namespace maps::text
