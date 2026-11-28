@@ -240,6 +240,8 @@ class MainWindow : public QMainWindow {
     void updateInstanceToolIcon(QString new_icon);
     void setSelectedInstanceById(const QString& id);
     void updateStatusCenter();
+    /// 没有选中实例时右侧栏的形态：地图厅保留卡片骨架，整合厅回到原生动作列表
+    void applyEmptyInstanceBar();
     void setInstanceActionsEnabled(bool enabled);
 
     void runModalTask(Task* task);

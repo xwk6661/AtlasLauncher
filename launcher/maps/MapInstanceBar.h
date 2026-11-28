@@ -68,6 +68,15 @@ class MapInstanceBar : public QWidget {
      */
     bool hasEditEntry() const { return m_isMapInstance; }
 
+    /**
+     * 地图厅里**没有选中**任何实例时的占位状态。
+     *
+     * 目的是让右侧栏的骨架与「选中一张地图」时一致（同样的按钮、同样的分区），
+     * 而不是退回整合厅那套原生动作列表 —— 换厅/取消选中时版式不跳。
+     * 所有操作都禁用；详情卡藏起来（没数据时一张空表更难看）。
+     */
+    void showEmptyState();
+
    signals:
     void launchRequested(const QString& instanceId, const QString& worldFolder);
 

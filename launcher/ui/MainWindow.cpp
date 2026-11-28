@@ -1825,6 +1825,28 @@ void MainWindow::applyHallSeparation(bool separated)
     updateHallCounts();
 }
 
+void MainWindow::applyEmptyInstanceBar()
+{
+    // 地图厅没选中任何实例时，右侧栏保持「卡片骨架」——与选中一张地图时同一套分区，
+    // 只是操作都禁用、详情收起；整合厅（或混合模式）仍回到原生动作列表。
+    const bool mapHallEmpty = m_separateHalls && m_activeHall == maps::Hall::Maps;
+
+    if (m_mapBar != nullptr) {
+        if (mapHallEmpty)
+            m_mapBar->showEmptyState();
+        else
+            m_mapBar->updateInstance(nullptr);
+        m_mapBar->setVisible(mapHallEmpty);
+    }
+    // 隐藏/显示必须走 QWidgetAction（见 instanceChanged 里的说明）
+    if (m_mapBarAction != nullptr)
+        m_mapBarAction->setVisible(mapHallEmpty);
+
+    ui->instanceToolBar->setMinimumWidth(mapHallEmpty ? 240 : 140);
+    // 卡片在时原生「编辑」让位（卡片里有「编辑实例」）；整合厅照常显示
+    ui->instanceToolBar->setEntryVisible(ui->actionEditInstance, !mapHallEmpty);
+}
+
 void MainWindow::clearSelectionUi()
 {
     // 与 selectionBad() 的区别只有一条：**不**回填全局 SelectedInstance。
@@ -1838,18 +1860,8 @@ void MainWindow::clearSelectionUi()
     m_nameLabel->setText(tr("No Instance Selected"));
     updateInstanceToolIcon("default");
 
-    if (m_mapBar != nullptr) {
-        m_mapBar->updateInstance(nullptr);
-        m_mapBar->setVisible(false);
-    }
-    // 隐藏/显示必须走 QWidgetAction（见 instanceChanged 里的说明）
-    if (m_mapBarAction != nullptr)
-        m_mapBarAction->setVisible(false);
-
-    ui->instanceToolBar->setMinimumWidth(140);
+    applyEmptyInstanceBar();
     ui->actionLaunchInstance->setVisible(true);
-    // 地图卡片接管「编辑」时藏起来的那条，回到无选中状态要放回来
-    ui->instanceToolBar->setEntryVisible(ui->actionEditInstance, true);
 }
 
 bool MainWindow::selectInActiveHall(const QString& id)
@@ -2401,17 +2413,7 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
 
     if (!current.isValid()) {
         APPLICATION->settings()->set("SelectedInstance", QString());
-        if (m_mapBar != nullptr) {
-            m_mapBar->updateInstance(nullptr);
-            m_mapBar->setVisible(false);
-        }
-        // 隐藏/显示必须走 QWidgetAction：直接 widget->setVisible(false) 会被
-        // QToolBar 从布局里摘掉，之后再把 widget 显示出来也回不到栏里（这就是
-        // 「地图信息区一直不出现」的原因）。
-        if (m_mapBarAction != nullptr)
-            m_mapBarAction->setVisible(false);
-        setToolBarEdit(false);
-        ui->instanceToolBar->setMinimumWidth(140);
+        applyEmptyInstanceBar();
         ui->actionLaunchInstance->setVisible(true);
         selectionBad();
         return;

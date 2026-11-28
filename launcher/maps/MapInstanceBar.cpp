@@ -289,6 +289,43 @@ void MapInstanceBar::refreshLaunchButton(bool running)
     }
 }
 
+void MapInstanceBar::showEmptyState()
+{
+    if (m_runningHook)
+        QObject::disconnect(m_runningHook);
+
+    m_instanceId.clear();
+    m_instance = nullptr;
+    m_selectedWorld.clear();
+    m_isMapInstance = false;
+
+    clearChips();
+    m_alias->setVisible(false);
+    m_chipBox->setVisible(false);
+    m_worldCombo->clear();
+    m_worldCombo->setVisible(false);
+    m_notice->setVisible(false);
+
+    // 骨架与「选中一张地图」一致，只是所有操作都点不动
+    m_launch->setText(tr("进入地图"));
+    m_launch->setEnabled(false);
+    m_presets->setVisible(true);
+    m_presets->setEnabled(false);
+    m_edit->setVisible(true);
+    m_edit->setEnabled(false);
+
+    m_stars->setValue(0);
+    m_ratingValue->setText(tr("未评分"));
+    m_note->setText(tr("还没有笔记 —— 在实例窗口的「地图 → 我的」页里写"));
+    m_note->setEnabled(false);
+    m_note->setToolTip({});
+
+    // 详情没有数据：整段（标题 + 网格）一起收起来，别留一张空表
+    clearRows();
+    m_detailHead->setVisible(false);
+    m_rowsBox->setVisible(false);
+}
+
 bool MapInstanceBar::updateInstance(MinecraftInstance* instance)
 {
     if (m_runningHook)
@@ -352,6 +389,12 @@ void MapInstanceBar::showMapCard(MinecraftInstance* instance)
         m_alias->setText(notes.alias);
         m_alias->setVisible(true);
     }
+    // 从「空占位」切回来时把骨架恢复成可用的
+    m_chipBox->setVisible(true);
+    m_presets->setEnabled(true);
+    m_edit->setEnabled(true);
+    m_detailHead->setVisible(true);
+    m_rowsBox->setVisible(true);
 
     // 徽章：版本 / 加载器
     addChip(meta.version.isKnown() ? meta.version.mcVersion : tr("版本未知"), ui::accentColor());
@@ -447,6 +490,11 @@ void MapInstanceBar::showWorldCard(MinecraftInstance* instance, const QStringLis
     if (version.isEmpty())
         version = tr("版本未知");
 
+    m_chipBox->setVisible(true);
+    m_presets->setEnabled(true);
+    m_edit->setEnabled(true);
+    m_detailHead->setVisible(true);
+    m_rowsBox->setVisible(true);
     addChip(version, ui::accentColor());
     addChip(entry.loaderVersion.isEmpty()
                 ? entry.loaderName

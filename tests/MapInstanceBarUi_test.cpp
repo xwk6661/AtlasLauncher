@@ -36,6 +36,7 @@ class MapInstanceBarUiTest : public QObject {
    private slots:
     void cardHasSaneSize();
     void emptySelectionStillUsable();
+    void emptyStateKeepsSkeleton();
 };
 
 void MapInstanceBarUiTest::cardHasSaneSize()
@@ -75,6 +76,29 @@ void MapInstanceBarUiTest::emptySelectionStillUsable()
     QVERIFY(!bar.updateInstance(nullptr));
     QVERIFY(!bar.isVisible());
     QVERIFY(bar.sizeHint().height() > 0);
+}
+
+void MapInstanceBarUiTest::emptyStateKeepsSkeleton()
+{
+    maps::MapInstanceBar bar;
+    bar.showEmptyState();
+    bar.resize(280, 700);
+    bar.show();
+    QTest::qWait(20);
+
+    // 地图厅空态要保留卡片骨架：三个动作都在，但都点不动
+    int visible = 0;
+    int disabled = 0;
+    for (auto* button : bar.findChildren<QPushButton*>()) {
+        if (!button->isVisible())
+            continue;
+        ++visible;
+        if (!button->isEnabled())
+            ++disabled;
+    }
+    QVERIFY2(visible >= 3, qPrintable(QStringLiteral("visible=%1").arg(visible)));
+    QVERIFY2(disabled >= 2, qPrintable(QStringLiteral("disabled=%1").arg(disabled)));
+    QVERIFY(bar.sizeHint().height() > 140);
 }
 
 int main(int argc, char* argv[])
