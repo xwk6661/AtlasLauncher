@@ -35,6 +35,9 @@
 
 #include "IconUtils.h"
 
+#include "Application.h"
+#include "settings/SettingsObject.h"
+
 #include <QDebug>
 #include <QDirListing>
 #include <QFileInfo>
@@ -160,9 +163,52 @@ bool isFullBleed(const QPixmap& pixmap)
     return opaque * 10 >= sampled * 9;
 }
 
-QPixmap withBezel(const QPixmap& pixmap, bool enabled)
+/// 图标外圈一圈的平均色（只统计 alpha ≥ 200 的像素）。没有可用像素时返回无效 QColor。
+static QColor edgeTint(const QImage& image)
 {
-    if (!enabled || !isFullBleed(pixmap))
+    const int w = image.width();
+    const int h = image.height();
+    qint64 r = 0, g = 0, b = 0, n = 0;
+
+    auto sample = [&](int x, int y) {
+        const QColor c = image.pixelColor(x, y);
+        if (c.alpha() < 200)
+            return;
+        r += c.red();
+        g += c.green();
+        b += c.blue();
+        ++n;
+    };
+    for (int x = 0; x < w; ++x) {
+        sample(x, 0);
+        sample(x, h - 1);
+    }
+    for (int y = 1; y < h - 1; ++y) {
+        sample(0, y);
+        sample(w - 1, y);
+    }
+    if (n == 0)
+        return {};
+    return QColor(int(r / n), int(g / n), int(b / n));
+}
+
+BezelStyle bezelStyle()
+{
+    const QString value = APPLICATION->settings()->get("InstanceIconBezelStyle").toString();
+    if (value == QLatin1String("none"))
+        return BezelStyle::None;
+    if (value == QLatin1String("edge"))
+        return BezelStyle::Edge;
+    if (value == QLatin1String("neutral"))
+        return BezelStyle::Neutral;
+
+    // 老键（只有开/关）：没设过新键时按它办，默认开 → 既定配色
+    return APPLICATION->settings()->get("InstanceIconBezel").toBool() ? BezelStyle::Neutral : BezelStyle::None;
+}
+
+QPixmap withBezel(const QPixmap& pixmap, BezelStyle style)
+{
+    if (style == BezelStyle::None || !isFullBleed(pixmap))
         return pixmap;
 
     const QImage source = pixmap.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
@@ -170,6 +216,24 @@ QPixmap withBezel(const QPixmap& pixmap, bool enabled)
     const int h = source.height();
     if (w < 8 || h < 8)
         return pixmap;
+
+    // 两条线：外线压暗、内线提亮。既定配色用固定的黑白；
+    // 「跟随边缘色」用图标外圈一圈的平均色，同色系深浅，观感接近地图作者画的彩色描边。
+    QColor outerPen(0, 0, 0, 165);
+    QColor innerPen(255, 255, 255, 200);
+    if (style == BezelStyle::Edge) {
+        const QColor tint = edgeTint(source);
+        if (tint.isValid()) {
+            int hue = 0, sat = 0, val = 0, alpha = 0;
+            tint.getHsv(&hue, &sat, &val, &alpha);
+            if (hue < 0)
+                hue = 0;  // 纯灰：hue 是 -1，fromHsv 会返回无效色
+            // 外线：同色系压暗；亮度兜底 30~110，免得深色图标在深色背景上糊成一片
+            outerPen = QColor::fromHsv(hue, qMin(255, int(sat * 1.15)), qBound(30, int(val * 0.45), 110), 210);
+            // 内线：同色系提亮；饱和度过低就补一点，否则看着像脏白
+            innerPen = QColor::fromHsv(hue, qMax(60, int(sat * 0.95)), qBound(150, int(val * 1.30), 245), 225);
+        }
+    }
 
     QImage framed(w, h, QImage::Format_ARGB32_Premultiplied);
     framed.fill(Qt::transparent);
@@ -187,16 +251,14 @@ QPixmap withBezel(const QPixmap& pixmap, bool enabled)
         painter.setClipPath(clip);
         painter.drawImage(0, 0, source);
 
-        // 外圈：半透明黑，浅色图标压在浅色背景上时靠它分出边界
         painter.setClipping(false);
         painter.setBrush(Qt::NoBrush);
-        painter.setPen(QPen(QColor(0, 0, 0, 165), 1.0));
+        painter.setPen(QPen(outerPen, 1.0));
         painter.drawRoundedRect(outer, radius, radius);
 
-        // 内圈：半透明白，深色图标在深色背景上时靠它提亮一格
         QPainterPath inner;
         inner.addRoundedRect(outer.adjusted(1.0, 1.0, -1.0, -1.0), qMax(qreal(0.5), radius - 1.0), qMax(qreal(0.5), radius - 1.0));
-        painter.setPen(QPen(QColor(255, 255, 255, 200), 1.0));
+        painter.setPen(QPen(innerPen, 1.0));
         painter.drawPath(inner);
     }
 

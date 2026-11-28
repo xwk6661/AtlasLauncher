@@ -163,13 +163,14 @@ namespace {
 /// 侧栏那个 80 px 大头像：和网格里的卡片用同一套边框规则，不然同一张图两处观感不一致。
 QIcon instanceAvatarIcon(const QIcon& icon)
 {
-    if (!APPLICATION->settings()->get("InstanceIconBezel").toBool())
+    const auto style = IconUtils::bezelStyle();
+    if (style == IconUtils::BezelStyle::None)
         return icon;
 
     QPixmap pixmap = icon.pixmap(QSize(80, 80));
     if (pixmap.isNull())
         return icon;
-    return QIcon(IconUtils::withBezel(pixmap));
+    return QIcon(IconUtils::withBezel(pixmap, style));
 }
 
 QString profileInUseFilter(const QString& profile, bool used)
@@ -622,6 +623,7 @@ void MainWindow::showInstanceContextMenu(const QPoint& pos)
 {
     auto* menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->setToolTipsVisible(true);  // 图标子菜单里的几条说明只在 tooltip 里写，菜单本身保持短
     QList<QAction*> actions;
 
     auto* actionSep = new QAction("", menu);
@@ -637,14 +639,53 @@ void MainWindow::showInstanceContextMenu(const QPoint& pos)
         actions.removeLast();
         actions.removeLast();
 
-        actions.prepend(ui->actionChangeInstIcon);
         actions.prepend(ui->actionRenameInstance);
 
-        // 「从 CurseForge / Modrinth 获取图标」，紧跟在「更改图标…」后面
-        auto* actionFetchIcon = new QAction(tr("从 CurseForge / Modrinth 获取图标"), menu);
+        // 「更改图标」收成子菜单：挑图标 / 从 CF·Modrinth 抓 / 外轮廓配色，三件事同一个去处
+        auto* iconMenu = new QMenu(tr("更改图标"), menu);
+        iconMenu->setIcon(ui->actionChangeInstIcon->icon());
+
+        auto* actionPickIcon = iconMenu->addAction(ui->actionChangeInstIcon->icon(), tr("选择图标…"));
+        actionPickIcon->setToolTip(ui->actionChangeInstIcon->toolTip());
+        connect(actionPickIcon, &QAction::triggered, this, &MainWindow::on_actionChangeInstIcon_triggered);
+
+        auto* actionFetchIcon = iconMenu->addAction(tr("从 CurseForge / Modrinth 获取图标"));
         actionFetchIcon->setToolTip(tr("按已关联的工程，或按实例名搜索，抓一张官方图标"));
         connect(actionFetchIcon, &QAction::triggered, this, &MainWindow::on_actionFetchInstanceIcon_triggered);
-        actions.insert(actions.indexOf(ui->actionChangeInstIcon) + 1, actionFetchIcon);
+
+        iconMenu->addSeparator();
+
+        auto* bezelMenu = iconMenu->addMenu(tr("外轮廓"));
+        auto* bezelGroup = new QActionGroup(bezelMenu);
+        bezelGroup->setExclusive(true);
+        const auto currentBezel = IconUtils::bezelStyle();
+        struct BezelChoice {
+            const char* label;
+            const char* tip;
+            const char* value;
+            IconUtils::BezelStyle style;
+        };
+        const BezelChoice bezelChoices[] = {
+            { QT_TR_NOOP("无"), QT_TR_NOOP("铺满的图标直接顶边显示，不加边"), "none", IconUtils::BezelStyle::None },
+            { QT_TR_NOOP("既定配色"), QT_TR_NOOP("外圈深、内圈浅的固定细边（默认）"), "neutral", IconUtils::BezelStyle::Neutral },
+            { QT_TR_NOOP("跟随边缘色"), QT_TR_NOOP("取图标外圈一圈的平均色，压暗当外线、提亮当内线"),
+              "edge", IconUtils::BezelStyle::Edge },
+        };
+        for (const auto& choice : bezelChoices) {
+            auto* action = bezelMenu->addAction(tr(choice.label));
+            action->setCheckable(true);
+            action->setToolTip(tr(choice.tip));
+            action->setChecked(currentBezel == choice.style);
+            bezelGroup->addAction(action);
+            connect(action, &QAction::triggered, this, [this, value = QString::fromLatin1(choice.value)] {
+                // 全局设置：所有实例一起换。改完要重画网格与侧栏头像
+                APPLICATION->settings()->set("InstanceIconBezelStyle", value);
+                view->update();
+                updateInstanceToolIcon(m_currentInstIcon);
+            });
+        }
+
+        actions.insert(1, iconMenu->menuAction());
 
         // add header
         actions.prepend(actionSep);

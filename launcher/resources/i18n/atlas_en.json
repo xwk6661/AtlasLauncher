@@ -900,6 +900,18 @@
  "Minecraft %1 · 原版，装到 mods/ 不会生效 —— 先装 Forge，或 Fabric + OptiFabric。": "Minecraft %1 · vanilla — OptiFine in mods/ has no effect; install Forge, or Fabric with OptiFabric, first.",
  "共 %1 个版本。": "%1 versions available.",
  "✓ %1 已安装（%2）。": "✓ %1 installed (%2).",
- "给铺满的实例图标加细边框": "Add a thin border around full-bleed instance icons",
- "铺满整个 PNG 的实例图标（多数整合包 logo）会补一圈细边框，和自带边框的地图图标看起来是一套。只影响显示，不改图标文件。": "Instance icons that cover their whole PNG (most modpack logos) get a thin border, so they match map icons that already ship with one. Display only — icon files are untouched."
+ "铺满整个 PNG 的实例图标（多数整合包 logo）会补一圈细边框，和自带边框的地图图标看起来是一套。只影响显示，不改图标文件。": "Instance icons that cover their whole PNG (most modpack logos) get a thin border, so they match map icons that already ship with one. Display only — icon files are untouched.",
+ "更改图标": "Change icon",
+ "选择图标…": "Choose icon…",
+ "从 CurseForge / Modrinth 获取图标": "Fetch icon from CurseForge / Modrinth",
+ "按已关联的工程，或按实例名搜索，抓一张官方图标": "Use the linked project, or search by instance name, to fetch an official icon",
+ "外轮廓": "Icon outline",
+ "无": "None",
+ "既定配色": "Default colours",
+ "跟随边缘色": "Match edge colour",
+ "铺满的图标直接顶边显示，不加边": "Icons that fill the PNG are shown as-is, with no border",
+ "外圈深、内圈浅的固定细边（默认）": "Fixed thin border: dark outer line, light inner line (default)",
+ "取图标外圈一圈的平均色，压暗当外线、提亮当内线": "Average colour of the icon's outer ring — darkened for the outer line, brightened for the inner one",
+ "图标外轮廓：": "Icon outline:",
+ "默认是「既定配色」（外圈深、内圈浅）；「跟随边缘色」取图标外圈一圈的平均色，像地图作者画的那种彩色描边。": "Default is a fixed dark/light pair; \"match edge colour\" samples the icon's outer ring and tints both lines, like the coloured frames map makers draw."
 }

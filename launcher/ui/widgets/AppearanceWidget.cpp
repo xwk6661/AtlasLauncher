@@ -44,6 +44,7 @@
 #include "ui/themes/ThemeManager.h"
 
 #include <Application.h>
+#include "icons/IconUtils.h"
 #include "settings/SettingsObject.h"
 
 AppearanceWidget::AppearanceWidget(bool themesOnly, QWidget* parent)
@@ -57,12 +58,18 @@ AppearanceWidget::AppearanceWidget(bool themesOnly, QWidget* parent)
 
     m_defaultFormat = QTextCharFormat(m_ui->consolePreview->currentCharFormat());
 
+    // 顺序与 applySettings / loadSettings 里的索引一一对应
+    m_ui->instanceIconBezelComboBox->addItem(tr("无"));
+    m_ui->instanceIconBezelComboBox->addItem(tr("既定配色"));
+    m_ui->instanceIconBezelComboBox->addItem(tr("跟随边缘色"));
+
     if (themesOnly) {
         m_ui->catPackLabel->hide();
         m_ui->catPackComboBox->hide();
         m_ui->catPackFolder->hide();
         m_ui->settingsBox->hide();
-        m_ui->instanceIconBezelCheckBox->hide();  // 主题编辑器里只挑主题，这一项与它无关
+        m_ui->instanceIconBezelLabel->hide();  // 主题编辑器里只挑主题，这一项与它无关
+        m_ui->instanceIconBezelComboBox->hide();
         m_ui->consolePreview->hide();
         m_ui->catPreview->hide();
         loadThemeSettings();
@@ -108,7 +115,9 @@ void AppearanceWidget::applySettings()
         settings->set("TheCat", false);
     }
     settings->set("CatOpacity", m_ui->catOpacitySlider->value());
-    settings->set("InstanceIconBezel", m_ui->instanceIconBezelCheckBox->isChecked());
+    static const char* kBezelValues[] = { "none", "neutral", "edge" };
+    const int bezelIndex = m_ui->instanceIconBezelComboBox->currentIndex();
+    settings->set("InstanceIconBezelStyle", QString::fromLatin1(kBezelValues[qBound(0, bezelIndex, 2)]));
     auto catFit = m_ui->catFitComboBox->currentIndex();
     settings->set("CatFit", catFit == 0 ? "fit" : catFit == 1 ? "fill" : "strech");
 }
@@ -129,7 +138,18 @@ void AppearanceWidget::loadSettings()
 
     m_ui->enableCatCheckBox->setChecked(settings->get("EnableCat").toBool());
     m_ui->catOpacitySlider->setValue(settings->get("CatOpacity").toInt());
-    m_ui->instanceIconBezelCheckBox->setChecked(settings->get("InstanceIconBezel").toBool());
+    switch (IconUtils::bezelStyle()) {
+        case IconUtils::BezelStyle::None:
+            m_ui->instanceIconBezelComboBox->setCurrentIndex(0);
+            break;
+        case IconUtils::BezelStyle::Edge:
+            m_ui->instanceIconBezelComboBox->setCurrentIndex(2);
+            break;
+        case IconUtils::BezelStyle::Neutral:
+        default:
+            m_ui->instanceIconBezelComboBox->setCurrentIndex(1);
+            break;
+    }
 
     auto catFit = settings->get("CatFit").toString();
     m_ui->catFitComboBox->setCurrentIndex(catFit == "fit" ? 0 : catFit == "fill" ? 1 : 2);

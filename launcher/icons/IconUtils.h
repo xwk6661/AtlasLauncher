@@ -56,14 +56,26 @@ QImage loadImage(const QString& path);
  */
 bool isFullBleed(const QPixmap& pixmap);
 
+/// 外轮廓的三种取色方式（设置 → 外观、或实例右键 → 更改图标 → 外轮廓）
+enum class BezelStyle {
+    None,     ///< 不画
+    Neutral,  ///< 既定配色：外圈黑、内圈白，任何图标都一个样
+    Edge,     ///< 跟随边缘色：取图标外圈一圈的平均色，压暗当外线、提亮当内线
+};
+
+/// 读当前设置。`InstanceIconBezelStyle` 为空时退回旧的布尔键 `InstanceIconBezel`（兼容）。
+BezelStyle bezelStyle();
+
 /**
- * 给铺满画布的图标补一圈细边框：外圈半透明黑（在白底上分得出边界）、内圈半透明白
- * （在深色图标上也有个亮边），四角按 2 px 圆角裁一下。这样它和自带边框的地图图标
- * 放在一起像同一套东西。
+ * 给铺满画布的图标补一圈细边框（外线压暗、内线提亮，四角 2 px 圆角），
+ * 让它在网格里和自带边框的地图图标看起来是一套东西。
  *
- * 不是铺满的图标、`enabled == false` 或空图都原样返回（指针级拷贝，无额外开销）。
+ * `Neutral` 用固定的黑/白；`Edge` 用图标外圈一圈的平均色（同色系深浅两条线），
+ * 观感更像地图作者画的那种彩色描边。
+ *
+ * 不是铺满的图标、`style == None` 或空图都原样返回（指针级拷贝，无额外开销）。
  */
-QPixmap withBezel(const QPixmap& pixmap, bool enabled = true);
+QPixmap withBezel(const QPixmap& pixmap, BezelStyle style = BezelStyle::Neutral);
 
 // Given a folder and an icon key, find 'best' of the icons with the given key in there and return its path
 QString findBestIconIn(const QString& folder, const QString& iconKey);

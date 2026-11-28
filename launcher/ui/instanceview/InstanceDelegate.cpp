@@ -284,8 +284,8 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     // draw the icon
     {
         iconbox.setHeight(iconSize);
-        const bool bezel = APPLICATION->settings()->get("InstanceIconBezel").toBool();
-        if (!bezel) {
+        const auto bezel = IconUtils::bezelStyle();
+        if (bezel == IconUtils::BezelStyle::None) {
             opt.icon.paint(painter, iconbox, Qt::AlignCenter, mode, state);
         } else {
             // 自己取 pixmap 再画，才能知道图标实际落在哪个矩形里 —— 边框要贴着它画。
@@ -296,7 +296,7 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
                 opt.icon.paint(painter, iconbox, Qt::AlignCenter, mode, state);
             } else {
                 // 铺满画布的图标（整合包 logo）补一圈细边框，和自带边框的地图图标对齐观感
-                pixmap = IconUtils::withBezel(pixmap);
+                pixmap = IconUtils::withBezel(pixmap, bezel);
                 const qreal ratio = pixmap.devicePixelRatio() > 0 ? pixmap.devicePixelRatio() : 1.0;
                 const QSize logical(qRound(pixmap.width() / ratio), qRound(pixmap.height() / ratio));
                 const QRect target = QStyle::alignedRect(opt.direction, Qt::AlignCenter, logical, iconbox);
