@@ -891,7 +891,8 @@ bool MapLibrary::saveIndex()
 }
 
 void MapLibrary::rememberImported(const QString& archivePath, const QString& mcVersion, const QString& englishName,
-                                  const QString& chineseName, const QString& hallSlug, const variant::Info& info)
+                                  const QString& chineseName, const QString& hallSlug, const variant::Info& info,
+                                  bool hallVerified)
 {
     const QString file = QFileInfo(archivePath).fileName();
     if (file.isEmpty())
@@ -905,7 +906,8 @@ void MapLibrary::rememberImported(const QString& archivePath, const QString& mcV
         if (!hallSlug.isEmpty()) {
             QJsonObject hall;
             hall.insert("slug", hallSlug);
-            hall.insert("verified", true);
+            // 预选 ≠ 确认：自动候选只写 false，交给「待确认关联」核（01 §10）
+            hall.insert("verified", hallVerified);
             object.insert("hall", hall);
         }
         if (!info.isEmpty())

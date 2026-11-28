@@ -54,6 +54,14 @@ struct MapImportOptions {
     /// 关联的 CTM 地图 slug（空 = 不关联）。写进实例的 `hall-link.json`，
     /// 同时也记进库索引 —— 图的身份以它为准，文件名只是载体。
     QString hallSlug;
+    /**
+     * 这个 slug 是不是**玩家自己选的**。
+     *
+     * 导入对话框在"一枝独秀"时会预选候选，但预选不等于确认：按 01 §10 的口径，
+     * 自动匹配只能写 `verified:false`，人工确认是唯一转正入口。所以只有玩家动过
+     * 那个下拉，才把库条目记成已确认，否则留给「本地库 → 待确认关联」去核。
+     */
+    bool hallVerified = false;
     /// 语言变体：原版 / 官中 / 汉化（含来源）。同时写进库索引。
     variant::Info variant;
     /**
@@ -167,6 +175,8 @@ class MapImportTask : public InstanceTask {
         QString englishName;
         QString chineseName;
         QString hallSlug;
+        /// 玩家亲手选的关联才算"已确认"（预选的不算），见 MapImportOptions::hallVerified
+        bool hallVerified = false;
         variant::Info variant;
     } m_libraryRegistration;
     /// 大厅关联（`hall-link.json`）也回 UI 线程写：标题要从 HallCache 查

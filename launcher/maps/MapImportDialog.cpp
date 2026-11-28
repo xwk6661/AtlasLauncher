@@ -140,6 +140,9 @@ MapImportDialog::MapImportDialog(const MapScanResult& scan, QWidget* parent) : Q
     if (candidates.size() >= 1 && candidates.first().score >= 0.95 &&
         (candidates.size() == 1 || candidates.first().score - candidates.at(1).score >= 0.1))
         m_hallCombo->setCurrentIndex(1);
+    // 预选之后再接：只有玩家自己改过下拉，才算"确认"了这条关联
+    connect(m_hallCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) { m_hallPickedByUser = true; });
 
     m_languageCombo = new QComboBox(identityBox);
     m_languageCombo->addItem(tr("原版（未标注语言）"));
@@ -678,6 +681,7 @@ MapImportOptions MapImportDialog::options() const
     options.forcedLoader = m_loaderCombo->currentText();
     options.loaderVersion = m_loaderVersionCombo->currentText().trimmed();
     options.hallSlug = m_hallCombo->currentData().toString();
+    options.hallVerified = m_hallPickedByUser && !options.hallSlug.isEmpty();
     options.variant = variantFromUi();
     options.gameOptions = gameOptionsFromUi();
     options.hasGameOptions = true;

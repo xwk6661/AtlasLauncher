@@ -554,6 +554,7 @@ Result<> MapImportTask::writeMetadata()
         m_libraryRegistration.englishName = hasChinese ? QString() : worldName;
         m_libraryRegistration.chineseName = hasChinese ? worldName : QString();
         m_libraryRegistration.hallSlug = m_options.hallSlug;
+        m_libraryRegistration.hallVerified = m_options.hallVerified;
         m_libraryRegistration.variant = m_options.variant;
     }
 
@@ -603,7 +604,8 @@ void MapImportTask::registerInLibrary()
     m_libraryRegistration.valid = false;
     MapLibrary::rememberImported(m_libraryRegistration.archiveCopy, m_libraryRegistration.mcVersion,
                                  m_libraryRegistration.englishName, m_libraryRegistration.chineseName,
-                                 m_libraryRegistration.hallSlug, m_libraryRegistration.variant);
+                                 m_libraryRegistration.hallSlug, m_libraryRegistration.variant,
+                                 m_libraryRegistration.hallVerified);
 }
 
 /// 写实例自己的 `hall-link.json`（UI 线程）：标题/UUID 来自共享的大厅缓存

@@ -229,9 +229,10 @@ class MapLibrary : public QObject {
 
     /// 导入成功后把识别到的元数据补进索引（不动分类，也不覆盖已有的中文名）。
     /// hallSlug / variant 是导入时玩家确认过的关联与语言，写了就覆盖（那是明确意图）。
+    /// `hallVerified` 只在玩家亲手选过关联时为 true —— 对话框的"预选"不算确认。
     static void rememberImported(const QString& archivePath, const QString& mcVersion, const QString& englishName,
                                  const QString& chineseName, const QString& hallSlug = {},
-                                 const variant::Info& variant = {});
+                                 const variant::Info& variant = {}, bool hallVerified = false);
 
    signals:
     void changed();

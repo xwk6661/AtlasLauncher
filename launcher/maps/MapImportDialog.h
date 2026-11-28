@@ -95,6 +95,8 @@ class MapImportDialog : public QDialog {
     QList<Task::Ptr> m_loaderTasks;
     /// 这张图在大厅里是哪一张（slug 作为 item data，空 = 不关联）
     QComboBox* m_hallCombo = nullptr;
+    /// 玩家是否亲手动过「关联地图」下拉；预选不算确认（见 MapImportOptions::hallVerified）
+    bool m_hallPickedByUser = false;
     /// 语言：原版 / 简中汉化 / 繁中汉化 / 官中 / 其他语言
     QComboBox* m_languageCombo = nullptr;
     /// 来源：未知 / 作者发布 / 社区汉化 / 自译
