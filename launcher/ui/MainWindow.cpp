@@ -267,6 +267,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         connect(m_mapBar, &maps::MapInstanceBar::launchRequested, this, &MainWindow::launchMapInstance);
 
         m_instanceToolBarTopSeparator = ui->instanceToolBar->insertSeparator(ui->actionLaunchInstance);
+
+        // 「编辑」在整合厅排到最上面（地图厅由卡片接管，原生那条由 instanceChanged 隐藏），
+        // 按钮文字也从「Edit...」改成「编辑实例」，与卡片里的叫法一致；菜单项仍是原文案。
+        ui->instanceToolBar->moveEntryToFront(ui->actionEditInstance);
+        ui->instanceToolBar->setEntryText(ui->actionEditInstance, tr("编辑实例"));
     }
 
     // set the menu for the folders help, accounts, and export tool buttons
@@ -1843,9 +1848,8 @@ void MainWindow::clearSelectionUi()
 
     ui->instanceToolBar->setMinimumWidth(140);
     ui->actionLaunchInstance->setVisible(true);
-    // 地图卡片接管「编辑」时会把原生那条从工具栏摘掉，切回来要放回去
-    if (!ui->instanceToolBar->actions().contains(ui->actionEditInstance))
-        ui->instanceToolBar->insertAction(ui->actionChangeInstGroup, ui->actionEditInstance);
+    // 地图卡片接管「编辑」时藏起来的那条，回到无选中状态要放回来
+    ui->instanceToolBar->setEntryVisible(ui->actionEditInstance, true);
 }
 
 bool MainWindow::selectInActiveHall(const QString& id)
@@ -2389,13 +2393,10 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
      * 快捷键（Ctrl+I）也不受影响。
      */
     auto setToolBarEdit = [this](bool hidden) {
-        const bool present = ui->instanceToolBar->actions().contains(ui->actionEditInstance);
-        if (hidden && present) {
-            ui->instanceToolBar->removeAction(ui->actionEditInstance);
-        } else if (!hidden && !present) {
-            // 原位插回去：.ui 里的顺序是 … 结束进程 / 分隔线 / 编辑 / 改变分组 …
-            ui->instanceToolBar->insertAction(ui->actionChangeInstGroup, ui->actionEditInstance);
-        }
+        // 只隐藏工具栏条目：QAction 本身仍可见，菜单与快捷键（Ctrl+I）不受影响。
+        // 不能再用 removeAction / insertAction —— 工具栏条目是包裹过的 QWidgetAction，
+        // 按源 QAction 找不到它，会退化成「在末尾追加一个原生按钮」（11-28 样式走样就是这么来的）。
+        ui->instanceToolBar->setEntryVisible(ui->actionEditInstance, !hidden);
     };
 
     if (!current.isValid()) {

@@ -38,7 +38,7 @@ class ActionButton : public QToolButton {
             setMenu(m_action->menu());
             setChecked(m_action->isChecked());
             setCheckable(m_action->isCheckable());
-            setText(m_action->text());
+            setText(m_textOverride.isEmpty() ? m_action->text() : m_textOverride);
             setIcon(m_action->icon());
             setToolTip(m_action->toolTip());
             setHidden(!m_action->isVisible());
@@ -46,9 +46,17 @@ class ActionButton : public QToolButton {
         setFocusPolicy(Qt::NoFocus);
     }
 
+    /// 只改按钮上的文字（菜单项仍用 QAction 自己的文本）；清空则回到跟随 QAction
+    void setTextOverride(const QString& text)
+    {
+        m_textOverride = text;
+        actionChanged();
+    }
+
    private:
     QAction* m_action;
     bool m_use_default_action;
+    QString m_textOverride;
 };
 
 WideBar::WideBar(const QString& title, QWidget* parent) : QToolBar(title, parent)
@@ -65,9 +73,11 @@ WideBar::WideBar(QWidget* parent) : QToolBar(parent)
 
 void WideBar::addAction(QAction* action)
 {
+    auto* button = new ActionButton(action, this, m_use_default_action);
     BarEntry entry;
-    entry.bar_action = addWidget(new ActionButton(action, this, m_use_default_action));
+    entry.bar_action = addWidget(button);
     entry.menu_action = action;
+    entry.widget = button;
     entry.type = BarEntry::Type::Action;
 
     m_entries.push_back(entry);
@@ -95,9 +105,11 @@ void WideBar::insertActionBefore(QAction* before, QAction* action)
     if (iter == m_entries.end())
         return;
 
+    auto* button = new ActionButton(action, this, m_use_default_action);
     BarEntry entry;
-    entry.bar_action = insertWidget(iter->bar_action, new ActionButton(action, this, m_use_default_action));
+    entry.bar_action = insertWidget(iter->bar_action, button);
     entry.menu_action = action;
+    entry.widget = button;
     entry.type = BarEntry::Type::Action;
 
     m_entries.insert(iter, entry);
@@ -118,9 +130,11 @@ void WideBar::insertActionAfter(QAction* after, QAction* action)
         return;
     }
 
+    auto* button = new ActionButton(action, this, m_use_default_action);
     BarEntry entry;
-    entry.bar_action = insertWidget(iter->bar_action, new ActionButton(action, this, m_use_default_action));
+    entry.bar_action = insertWidget(iter->bar_action, button);
     entry.menu_action = action;
+    entry.widget = button;
     entry.type = BarEntry::Type::Action;
 
     m_entries.insert(iter, entry);
@@ -183,6 +197,57 @@ QMenu* WideBar::createContextMenu(QWidget* parent, const QString& title)
         }
     }
     return contextMenu;
+}
+
+void WideBar::setEntryVisible(QAction* action, bool visible)
+{
+    auto iter = getMatching(action);
+    if (iter == m_entries.end() || iter->bar_action == nullptr)
+        return;
+    // 藏的是包裹用的 QWidgetAction：直接藏里面的按钮会被 QToolBar 从布局里摘掉
+    iter->bar_action->setVisible(visible);
+}
+
+void WideBar::setEntryText(QAction* action, const QString& text)
+{
+    auto iter = getMatching(action);
+    if (iter == m_entries.end())
+        return;
+    if (auto* button = qobject_cast<ActionButton*>(iter->widget))
+        button->setTextOverride(text);
+}
+
+void WideBar::moveEntryToFront(QAction* action)
+{
+    auto iter = getMatching(action);
+    if (iter == m_entries.end() || iter->type != BarEntry::Type::Action)
+        return;
+    if (iter == m_entries.begin())
+        return;
+
+    const BarEntry entry = *iter;
+    m_entries.erase(iter);
+
+    QToolBar::removeAction(entry.bar_action);
+
+    // 插到第一个「动作」条目之前：头像、地图卡片是 insertWidget 进来的，不在 m_entries 里，
+    // 这样挪完仍然排在它们下面
+    QAction* before = nullptr;
+    for (const auto& candidate : m_entries) {
+        if (candidate.type == BarEntry::Type::Action && candidate.bar_action != nullptr) {
+            before = candidate.bar_action;
+            break;
+        }
+    }
+    if (before != nullptr)
+        QToolBar::insertAction(before, entry.bar_action);
+    else
+        QToolBar::addAction(entry.bar_action);
+
+    if (entry.widget != nullptr)
+        entry.widget->setVisible(entry.bar_action->isVisible());
+
+    m_entries.prepend(entry);
 }
 
 void WideBar::removeAction(QAction* action)
