@@ -51,8 +51,6 @@ class EditableLabel;
 class LaunchController;
 class QImage;
 class QLabel;
-class QResizeEvent;
-class QScrollArea;
 class QStackedWidget;
 class QTextEdit;
 class QToolButton;
@@ -96,7 +94,6 @@ class MainWindow : public QMainWindow {
 
    protected:
     QMenu* createPopupMenu() override;
-    void resizeEvent(QResizeEvent* event) override;
 
    private slots:
     void onCatToggled(bool);
@@ -243,8 +240,6 @@ class MainWindow : public QMainWindow {
     void updateInstanceToolIcon(QString new_icon);
     void setSelectedInstanceById(const QString& id);
     void updateStatusCenter();
-    /// 按工具栏的可用高度给地图卡片的滚动区定上限（内容装得下时等于不限，不出现滚动条）
-    void updateMapBarViewport();
     void setInstanceActionsEnabled(bool enabled);
 
     void runModalTask(Task* task);
@@ -320,8 +315,6 @@ class MainWindow : public QMainWindow {
 
     /// 实例操作栏里的地图信息区（选中的是地图实例时才显示）
     maps::MapInstanceBar* m_mapBar = nullptr;
-    /// 卡片外面套的滚动容器：工具栏高度不够时让它滚，而不是把内容裁掉
-    QScrollArea* m_mapBarScroll = nullptr;
     QAction* m_mapBarAction = nullptr;
     /// 地图画廊独立窗口（次要入口；主界面在原生实例列表里直接看地图信息）
     maps::MapGalleryWindow* m_mapGallery = nullptr;
