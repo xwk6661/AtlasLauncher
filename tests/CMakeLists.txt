@@ -73,3 +73,14 @@ discover_tests(
     TEST_ARGS "\\1"
 )
 ]]#
+
+# 界面冒烟：唯一需要 QApplication 的套件，所以不进 LauncherTests 那个 GUILESS driver，
+# 单独成 exe（用 offscreen 平台，不需要显示器）。理由见 MapInstanceBarUi_test.cpp 顶部。
+add_executable(LauncherUiTests MapInstanceBarUi_test.cpp)
+target_link_libraries(LauncherUiTests PRIVATE
+    Launcher_logic
+    Qt${QT_VERSION_MAJOR}::Test
+    Qt${QT_VERSION_MAJOR}::Widgets
+)
+ecm_mark_as_test(LauncherUiTests)
+add_test(NAME MapInstanceBarUi COMMAND LauncherUiTests)
