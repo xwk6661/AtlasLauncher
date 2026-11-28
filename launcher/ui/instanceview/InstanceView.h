@@ -103,6 +103,7 @@ class InstanceView : public QAbstractItemView {
     void mouseDoubleClickEvent(QMouseEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    void showEvent(QShowEvent* event) override;
 
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dragMoveEvent(QDragMoveEvent* event) override;
@@ -116,6 +117,10 @@ class InstanceView : public QAbstractItemView {
    private:
     friend struct VisualGroup;
     QList<VisualGroup*> m_groups;
+
+    /// 隐藏期间收到过"需要重排"的请求，显示出来时补一次（见 scheduleLayoutIfVisible）
+    bool m_layoutDirty = false;
+    void scheduleLayoutIfVisible();
 
     visibilityFunction m_fVisibility;
 

@@ -500,10 +500,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     //     （applyHall 会清一遍选中界面，那两个标签必须已存在）。
     {
         auto* instances = APPLICATION->instances();
-        connect(instances, &QAbstractItemModel::rowsInserted, this, &MainWindow::refreshHallFilters);
-        connect(instances, &QAbstractItemModel::rowsRemoved, this, &MainWindow::refreshHallFilters);
-        connect(instances, &QAbstractItemModel::modelReset, this, &MainWindow::refreshHallFilters);
-        connect(instances, &InstanceList::instancesChanged, this, &MainWindow::refreshHallFilters);
+        // 只更新计数与空态页。**不要**在这里重算过滤：
+        //   · 插入的行由 QSortFilterProxyModel 自己走一遍 filterAcceptsRow（map.json 在实例
+        //     提交前就写好了，所以插入那一刻就判得对）；删除的行它也会自己摘掉；
+        //   · 每次 invalidateFilter 都会让两个厅各重排一遍网格，`sort(0)` 还会再触发一次
+        //     layoutChanged —— 两个厅加起来是这条路径上最贵的事（2026-11-28 实测卡顿来源）。
+        connect(instances, &QAbstractItemModel::rowsInserted, this, &MainWindow::updateHallCounts);
+        connect(instances, &QAbstractItemModel::rowsRemoved, this, &MainWindow::updateHallCounts);
+        connect(instances, &QAbstractItemModel::modelReset, this, &MainWindow::updateHallCounts);
 
         applyHallSeparation(APPLICATION->settings()->get("SeparateInstanceHalls").toBool());
         // 先把 m_activeHall 设成另一厅，保证下面的 applyHall() 一定会跑（它会换页、回填工具栏）
@@ -1779,26 +1783,6 @@ void MainWindow::buildHall(maps::Hall hall)
     hallUiRef.empty = empty;
 }
 
-void MainWindow::refreshHallFilters()
-{
-    if (m_hallRefreshPending)
-        return;
-    m_hallRefreshPending = true;
-    // 谓词读的是磁盘上的 map.json，模型信号不会自动重过滤；
-    // 但也不能在 rowsInserted 回调里同步 invalidateFilter（QSortFilterProxyModel 正在搬行），
-    // 所以推到事件循环下一轮。
-    QTimer::singleShot(0, this, [this] {
-        m_hallRefreshPending = false;
-        for (auto& hall : m_halls) {
-            if (hall.proxy == nullptr)
-                continue;
-            hall.proxy->refreshFilter();
-            hall.proxy->sort(0);
-        }
-        updateHallCounts();
-    });
-}
-
 void MainWindow::updateHallCounts()
 {
     for (int i = 0; i < 2; ++i) {
@@ -1877,8 +1861,10 @@ bool MainWindow::selectInActiveHall(const QString& id)
         return false;
 
     view->selectionModel()->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect);
-    // 该厅上次选的就是它时 setCurrentIndex 不发信号，右侧卡片不会自己刷新
-    if (m_selectedInstance == nullptr)
+    // 该厅上次选的就是它时 setCurrentIndex 不发信号（切回同一个厅、或重复选中同一个卡片），
+    // 右侧面板要手动补一次 —— 判断按 id 而不是按空指针：切厅时 m_selectedInstance 还指着
+    // 上一个厅的实例，只看空指针会漏掉这种情况，右边就会显示错的人。
+    if (m_selectedInstance == nullptr || m_selectedInstance->id() != id)
         instanceChanged(index, index);
     return true;
 }
@@ -1889,8 +1875,13 @@ void MainWindow::applyHall(maps::Hall hall, bool rememberCurrent)
     if (target.view == nullptr || target.proxy == nullptr)
         return;
 
-    if (rememberCurrent && m_selectedInstance != nullptr)
-        hallUi(m_activeHall).selectedId = m_selectedInstance->id();
+    if (rememberCurrent) {
+        // 玩家自己点了空白处（取消选中）就别再记着旧的 id，否则切回来会"复活"一个选中
+        if (m_selectedInstance != nullptr)
+            hallUi(m_activeHall).selectedId = m_selectedInstance->id();
+        else
+            hallUi(m_activeHall).selectedId.clear();
+    }
 
     m_activeHall = hall;
     view = target.view;
@@ -1904,11 +1895,19 @@ void MainWindow::applyHall(maps::Hall hall, bool rememberCurrent)
     // 记住"上次停在哪个厅"，下次启动直接落在这里
     APPLICATION->settings()->set("InstanceHall", maps::hallIndex(hall));
 
-    clearSelectionUi();
+    // 空态页与计数先摆好（网格 / 空态是 page 的第 0 / 1 页），再处理选中
     updateHallCounts();
 
-    if (!target.selectedId.isEmpty())
-        selectInActiveHall(target.selectedId);
+    /**
+     * 切厅时右侧工具栏只重建**一次**。
+     *
+     * 之前是"先 clearSelectionUi() 清空、再恢复选中" —— 一次切换要把实例工具栏重排两遍
+     * （`setMinimumWidth` + 地图卡片的 QWidgetAction 显隐 + 编辑项插拔，全是昂贵的布局操作），
+     * 切起来就有一顿一顿的感觉。现在能恢复就直接恢复，恢复不了才清。
+     */
+    const bool restored = !target.selectedId.isEmpty() && selectInActiveHall(target.selectedId);
+    if (!restored)
+        clearSelectionUi();
 
     view->setFocus();
 }

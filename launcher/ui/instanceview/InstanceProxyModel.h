@@ -27,9 +27,10 @@
  * （判据在 `maps/MapHall.h`，与 MapRepository 一致）。两个实例各持一个本类对象，
  * 共享同一个 `InstanceList` 源模型 —— 不为分厅复制数据源。
  *
- * 注意：`QSortFilterProxyModel` 的自动重过滤只在模型数据变化时发生，而这里谓词
- * 读的是**磁盘**（map.json）。导入 / 删除实例之后要显式 `invalidateFilter()`，
- * 见 `MainWindow::refreshHallFilters()`。
+ * 注意：谓词读的是**磁盘**（map.json），而不是模型数据 —— 但不需要额外刷新：
+ * 插入的行由 QSortFilterProxyModel 自己过一遍 `filterAcceptsRow`（`map.json` 在实例
+ * 提交前就写好了），删除的行它自己会摘掉。只有"实例不动、map.json 被外部增删"才需要
+ * 手动 `invalidate()`，那是运行期的已知限制（04 P2 #42）。
  */
 class InstanceProxyModel : public QSortFilterProxyModel {
     Q_OBJECT
@@ -42,9 +43,6 @@ class InstanceProxyModel : public QSortFilterProxyModel {
 
     /// 关掉分厅（设置里的回退开关）：两个厅都接受全部实例
     void setAcceptAll(bool acceptAll);
-
-    /// 谓词读磁盘（map.json），模型信号不会自动重过滤 —— 导入/删除实例后由外面调这个
-    void refreshFilter() { invalidateFilter(); }
 
    protected:
     QVariant data(const QModelIndex& index, int role) const override;

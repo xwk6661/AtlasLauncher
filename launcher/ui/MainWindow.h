@@ -298,7 +298,6 @@ class MainWindow : public QMainWindow {
     void setActiveHall(maps::Hall hall);
     /// 回退开关：关掉后只显示一个格子（含全部实例），切换器隐藏
     void applyHallSeparation(bool separated);
-    void refreshHallFilters();
     void updateHallCounts();
     /// 只清界面，不动选中设置（selectionBad 会回填全局 SelectedInstance，切厅时不能用它）
     void clearSelectionUi();
@@ -313,8 +312,6 @@ class MainWindow : public QMainWindow {
     QAction* m_hallGapAction = nullptr;
     QStackedWidget* m_hallStack = nullptr;
     bool m_separateHalls = true;
-    /// 过滤重算已经排在事件循环里（避免在源模型 rowsInserted 回调里同步 invalidate）
-    bool m_hallRefreshPending = false;
 
     /// 实例操作栏里的地图信息区（选中的是地图实例时才显示）
     maps::MapInstanceBar* m_mapBar = nullptr;

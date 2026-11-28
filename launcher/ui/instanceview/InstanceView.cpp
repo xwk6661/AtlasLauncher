@@ -43,6 +43,7 @@
 #include <QListView>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QShowEvent>
 #include <QPainter>
 #include <QPersistentModelIndex>
 #include <QScrollBar>
@@ -86,26 +87,52 @@ void InstanceView::dataChanged([[maybe_unused]] const QModelIndex& topLeft,
                                [[maybe_unused]] const QModelIndex& bottomRight,
                                [[maybe_unused]] const QList<int>& roles)
 {
-    scheduleDelayedItemsLayout();
+    scheduleLayoutIfVisible();
 }
 void InstanceView::rowsInserted([[maybe_unused]] const QModelIndex& parent, [[maybe_unused]] int start, [[maybe_unused]] int end)
 {
-    scheduleDelayedItemsLayout();
+    scheduleLayoutIfVisible();
 }
 
 void InstanceView::rowsAboutToBeRemoved([[maybe_unused]] const QModelIndex& parent, [[maybe_unused]] int start, [[maybe_unused]] int end)
 {
-    scheduleDelayedItemsLayout();
+    scheduleLayoutIfVisible();
 }
 
 void InstanceView::modelReset()
 {
-    scheduleDelayedItemsLayout();
+    scheduleLayoutIfVisible();
 }
 
 void InstanceView::rowsRemoved()
 {
-    scheduleDelayedItemsLayout();
+    scheduleLayoutIfVisible();
+}
+
+/**
+ * 隐藏的视图不需要重排。
+ *
+ * 主界面现在有两个厅，同一份数据变化会同时打到两个视图上；而 `updateGeometries()` 要
+ * 遍历全部行、重建所有分组、逐组量文字宽度（见本文件末尾），是这条路径上最贵的一段。
+ * 看不见的那个厅重排等于白烧 CPU，且会让切过去的瞬间"抢"一次布局。
+ * 这里只打一个脏标记，等它真的显示出来时（`showEvent`）再补一次。
+ */
+void InstanceView::scheduleLayoutIfVisible()
+{
+    if (isVisible()) {
+        scheduleDelayedItemsLayout();
+        return;
+    }
+    m_layoutDirty = true;
+}
+
+void InstanceView::showEvent(QShowEvent* event)
+{
+    QAbstractItemView::showEvent(event);
+    if (m_layoutDirty) {
+        m_layoutDirty = false;
+        scheduleDelayedItemsLayout();
+    }
 }
 
 void InstanceView::currentChanged(const QModelIndex& current, const QModelIndex& previous)
