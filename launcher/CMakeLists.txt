@@ -754,6 +754,7 @@ endif()
 # rebases only ever touch this list, never the modules themselves.
 set(MAPS_SOURCES
     maps/MapTypes.h
+    maps/MapHall.h
     maps/MapTextUtils.h
     maps/MapTextUtils.cpp
     maps/MapOptionsTxt.h
@@ -777,6 +778,8 @@ set(MAPS_SOURCES
     maps/AgentBootstrap.cpp
     maps/MapIconSources.h
     maps/MapIconSources.cpp
+    maps/InstanceHallUi.h
+    maps/InstanceHallUi.cpp
     maps/MapLaunchPrep.h
     maps/MapLaunchPrep.cpp
     maps/JavaRecommend.h

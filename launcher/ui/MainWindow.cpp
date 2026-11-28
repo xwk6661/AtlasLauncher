@@ -74,6 +74,7 @@
 #include <QUuid>
 #include <QShortcut>
 #include <QShowEvent>
+#include <QStackedWidget>
 #include <QStatusBar>
 #include <QTextEdit>
 #include <QTimer>
@@ -111,6 +112,7 @@
 #include "maps/HallAPI.h"
 #include "maps/HallCache.h"
 #include "maps/HallDialog.h"
+#include "maps/InstanceHallUi.h"
 #include "maps/MapArchiveScanner.h"
 #include "maps/MapGalleryPage.h"
 #include "maps/MapGalleryWindow.h"
@@ -360,35 +362,19 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     ui->newsToolBar->setVisible(false);
     ui->actionMoreNews->setVisible(false);
 
-    // Create the instance list widget
+    // Create the instance list widgets —— 两个厅，共享同一个实例列表源模型
     {
-        view = new InstanceView(ui->centralWidget);
+        m_hallStack = new QStackedWidget(ui->centralWidget);
+        buildHall(maps::Hall::Maps);
+        buildHall(maps::Hall::Packs);
+        for (auto& hall : m_halls)
+            m_hallStack->addWidget(hall.page);
 
-        view->setSelectionMode(QAbstractItemView::SingleSelection);
-        // FIXME: leaks ListViewDelegate
-        auto delegate = new ListViewDelegate(this);
-        view->setItemDelegate(delegate);
-        view->setFrameShape(QFrame::NoFrame);
-        // do not show ugly blue border on the mac
-        view->setAttribute(Qt::WA_MacShowFocusRect, false);
-        connect(delegate, &ListViewDelegate::textChanged, this, &MainWindow::handleInstanceRename);
+        // 先指向地图厅；真正停在哪个厅由 ctor 末尾的 applyHall() 决定（读设置）
+        view = m_halls[maps::hallIndex(maps::Hall::Maps)].view;
+        proxymodel = m_halls[maps::hallIndex(maps::Hall::Maps)].proxy;
 
-        view->installEventFilter(this);
-        view->setContextMenuPolicy(Qt::CustomContextMenu);
-        connect(view, &QWidget::customContextMenuRequested, this, &MainWindow::showInstanceContextMenu);
-        connect(view, &InstanceView::droppedURLs, this, &MainWindow::processURLs, Qt::QueuedConnection);
-
-        proxymodel = new InstanceProxyModel(this);
-        proxymodel->setSourceModel(APPLICATION->instances());
-        proxymodel->sort(0);
-        connect(proxymodel, &InstanceProxyModel::dataChanged, this, &MainWindow::instanceDataChanged);
-
-        view->setModel(proxymodel);
-        view->setSourceOfGroupCollapseStatus(
-            [](const QString& groupName) -> bool { return APPLICATION->instances()->isGroupCollapsed(groupName); });
-        connect(view, &InstanceView::groupStateChanged, APPLICATION->instances(), &InstanceList::on_GroupStateChanged);
-
-        ui->horizontalLayout->addWidget(view);
+        ui->horizontalLayout->addWidget(m_hallStack);
     }
     // The cat background
     {
@@ -480,6 +466,50 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     QWidget* spacer = new QWidget();
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     ui->mainToolBar->insertWidget(ui->actionAccountsButton, spacer);
+
+    // ── 两个厅的切换器：工具栏右侧、账号左边（插在弹性空白之后）
+    {
+        m_hallTabs = new maps::InstanceHallTabs(ui->mainToolBar);
+        m_hallTabs->setObjectName(QStringLiteral("instanceHallTabs"));
+        m_hallTabs->setToolTip(tr("地图厅只显示地图实例，整合厅只显示整合包等普通实例（Ctrl+1 / Ctrl+2）"));
+        m_hallTabsAction = ui->mainToolBar->insertWidget(ui->actionAccountsButton, m_hallTabs);
+        connect(m_hallTabs, &maps::InstanceHallTabs::hallChanged, this, &MainWindow::setActiveHall);
+
+        // 与账号之间留一点间距，免得两个控件贴在一起
+        auto* hallGap = new QWidget(ui->mainToolBar);
+        hallGap->setFixedWidth(6);
+        m_hallGapAction = ui->mainToolBar->insertWidget(ui->actionAccountsButton, hallGap);
+
+        // 快捷键做成 View 菜单里的动作：工具栏被藏掉（"用菜单栏代替工具栏"）时
+        // 还能切厅；同时用户能在菜单里发现这两个入口。
+        auto* mapsHallAction = new QAction(tr("地图厅"), this);
+        mapsHallAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+1")));
+        mapsHallAction->setShortcutContext(Qt::WindowShortcut);
+        connect(mapsHallAction, &QAction::triggered, this, [this] { setActiveHall(maps::Hall::Maps); });
+        ui->viewMenu->addAction(mapsHallAction);
+
+        auto* packsHallAction = new QAction(tr("整合厅"), this);
+        packsHallAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+2")));
+        packsHallAction->setShortcutContext(Qt::WindowShortcut);
+        connect(packsHallAction, &QAction::triggered, this, [this] { setActiveHall(maps::Hall::Packs); });
+        ui->viewMenu->addAction(packsHallAction);
+    }
+
+    // ── 分厅：读设置、跟着实例增删重新过滤、决定初始停在哪个厅 ──
+    //     必须放在切换器创建之后（要回填计数与当前段），也在状态栏标签之后
+    //     （applyHall 会清一遍选中界面，那两个标签必须已存在）。
+    {
+        auto* instances = APPLICATION->instances();
+        connect(instances, &QAbstractItemModel::rowsInserted, this, &MainWindow::refreshHallFilters);
+        connect(instances, &QAbstractItemModel::rowsRemoved, this, &MainWindow::refreshHallFilters);
+        connect(instances, &QAbstractItemModel::modelReset, this, &MainWindow::refreshHallFilters);
+        connect(instances, &InstanceList::instancesChanged, this, &MainWindow::refreshHallFilters);
+
+        applyHallSeparation(APPLICATION->settings()->get("SeparateInstanceHalls").toBool());
+        // 先把 m_activeHall 设成另一厅，保证下面的 applyHall() 一定会跑（它会换页、回填工具栏）
+        m_activeHall = maps::Hall::Packs;
+        applyHall(static_cast<maps::Hall>(qBound(0, APPLICATION->settings()->get("InstanceHall").toInt(), 1)), false);
+    }
 
     // Use undocumented property... https://stackoverflow.com/questions/7121718/create-a-scrollbar-in-a-submenu-qt
     ui->accountsMenu->setStyleSheet("QMenu { menu-scrollable: 1; }");
@@ -981,8 +1011,13 @@ void MainWindow::onCatToggled(bool state)
 
 void MainWindow::setCatBackground(bool enabled)
 {
-    view->setPaintCat(enabled);
-    view->viewport()->repaint();
+    // 两个厅各自一份视图，猫咪背景要一起开/关，否则切过去会"猫没了"
+    for (auto& hall : m_halls) {
+        if (hall.view == nullptr)
+            continue;
+        hall.view->setPaintCat(enabled);
+        hall.view->viewport()->repaint();
+    }
 }
 
 void MainWindow::updateCatState()
@@ -1337,6 +1372,16 @@ void MainWindow::processURLs(QList<QUrl> urls)
         if (!archiveSuffixes.contains(QFileInfo(localPath).suffix().toLower()))
             continue;
 
+        // 分厅之后，拖到哪个厅就是哪种意图：地图厅按地图导入，整合厅按整合包导入，
+        // 不再每次都弹选择框。拖错厅会被导入流程挡下并给出提示（见 importMapArchive）。
+        if (m_separateHalls) {
+            if (m_activeHall == maps::Hall::Maps)
+                importMapArchive(localPath);
+            else
+                addInstance(localPath);
+            return;
+        }
+
         const auto choice = ImportChoiceDialog::ask(localPath, this);
         if (choice == ImportChoiceDialog::Choice::Map) {
             importMapArchive(localPath);
@@ -1662,12 +1707,217 @@ void MainWindow::setSelectedInstanceById(const QString& id)
 {
     if (id.isNull())
         return;
-    const QModelIndex index = APPLICATION->instances()->getInstanceIndexById(id);
-    if (index.isValid()) {
-        QModelIndex selectionIndex = proxymodel->mapFromSource(index);
-        view->selectionModel()->setCurrentIndex(selectionIndex, QItemSelectionModel::ClearAndSelect);
-        updateStatusCenter();
+    // 只在当前厅里选中。属于另一个厅时**不**在这里切厅 ——
+    // selectionBad() 会拿全局 SelectedInstance 重新回填，切厅要是放在这里就会来回打架。
+    // 需要"跟着导入结果跳厅"的入口走 instanceSelectRequest()。
+    (void) selectInActiveHall(id);
+    updateStatusCenter();
+}
+
+void MainWindow::buildHall(maps::Hall hall)
+{
+    auto& hallUiRef = hallUi(hall);
+
+    auto* page = new QStackedWidget(m_hallStack);
+
+    auto* hallView = new InstanceView(page);
+    hallView->setSelectionMode(QAbstractItemView::SingleSelection);
+    // FIXME: leaks ListViewDelegate
+    auto delegate = new ListViewDelegate(this);
+    hallView->setItemDelegate(delegate);
+    hallView->setFrameShape(QFrame::NoFrame);
+    // do not show ugly blue border on the mac
+    hallView->setAttribute(Qt::WA_MacShowFocusRect, false);
+    connect(delegate, &ListViewDelegate::textChanged, this, &MainWindow::handleInstanceRename);
+
+    hallView->installEventFilter(this);
+    hallView->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(hallView, &QWidget::customContextMenuRequested, this, &MainWindow::showInstanceContextMenu);
+    // 只有可见的那个厅会收到拖放；processURLs 用 m_activeHall 决定走地图还是整合包
+    connect(hallView, &InstanceView::droppedURLs, this, [this](QList<QUrl> urls) { processURLs(urls); }, Qt::QueuedConnection);
+
+    auto* hallProxy = new InstanceProxyModel(this);
+    hallProxy->setSourceModel(APPLICATION->instances());
+    hallProxy->setHall(hall);
+    hallProxy->sort(0);
+    // 两个厅的 proxy 都会发 dataChanged（比如改图标），只让当前厅那个去刷右侧卡片
+    connect(hallProxy, &InstanceProxyModel::dataChanged, this,
+            [this, hallProxy](const QModelIndex& topLeft, const QModelIndex& bottomRight) {
+                if (hallProxy != proxymodel)
+                    return;
+                instanceDataChanged(topLeft, bottomRight);
+            });
+
+    hallView->setModel(hallProxy);
+    hallView->setSourceOfGroupCollapseStatus(
+        [](const QString& groupName) -> bool { return APPLICATION->instances()->isGroupCollapsed(groupName); });
+    connect(hallView, &InstanceView::groupStateChanged, APPLICATION->instances(), &InstanceList::on_GroupStateChanged);
+    connect(hallView, &InstanceView::activated, this, &MainWindow::instanceActivated);
+    // setModel() 会新建 selectionModel，所以这条必须放在 setModel 之后
+    connect(hallView->selectionModel(), &QItemSelectionModel::currentChanged, this,
+            [this, hallView](const QModelIndex& current, const QModelIndex& previous) {
+                if (hallView != view)
+                    return;
+                instanceChanged(current, previous);
+            });
+
+    auto* empty = new maps::InstanceHallEmptyState(hall, page);
+    connect(empty, &maps::InstanceHallEmptyState::primaryAction, this, [this, hall] {
+        if (hall == maps::Hall::Maps)
+            chooseMapArchive();
+        else
+            on_actionAddInstance_triggered();
+    });
+
+    // 第 0 页网格、第 1 页空态
+    page->addWidget(hallView);
+    page->addWidget(empty);
+
+    hallUiRef.page = page;
+    hallUiRef.view = hallView;
+    hallUiRef.proxy = hallProxy;
+    hallUiRef.empty = empty;
+}
+
+void MainWindow::refreshHallFilters()
+{
+    if (m_hallRefreshPending)
+        return;
+    m_hallRefreshPending = true;
+    // 谓词读的是磁盘上的 map.json，模型信号不会自动重过滤；
+    // 但也不能在 rowsInserted 回调里同步 invalidateFilter（QSortFilterProxyModel 正在搬行），
+    // 所以推到事件循环下一轮。
+    QTimer::singleShot(0, this, [this] {
+        m_hallRefreshPending = false;
+        for (auto& hall : m_halls) {
+            if (hall.proxy == nullptr)
+                continue;
+            hall.proxy->refreshFilter();
+            hall.proxy->sort(0);
+        }
+        updateHallCounts();
+    });
+}
+
+void MainWindow::updateHallCounts()
+{
+    for (int i = 0; i < 2; ++i) {
+        auto& hall = m_halls[i];
+        if (hall.proxy == nullptr)
+            continue;
+        const int count = hall.proxy->rowCount();
+        if (m_hallTabs != nullptr)
+            m_hallTabs->setCount(static_cast<maps::Hall>(i), count);
+        if (hall.page != nullptr)
+            hall.page->setCurrentIndex(count == 0 ? 1 : 0);
     }
+}
+
+void MainWindow::applyHallSeparation(bool separated)
+{
+    m_separateHalls = separated;
+
+    if (m_hallTabs != nullptr)
+        m_hallTabs->setVisible(separated);
+    // 工具栏里藏控件必须藏 QWidgetAction，否则 QToolBar 会把它从布局里摘掉、再也放不回来
+    if (m_hallTabsAction != nullptr)
+        m_hallTabsAction->setVisible(separated);
+    if (m_hallGapAction != nullptr)
+        m_hallGapAction->setVisible(separated);
+
+    for (auto& hall : m_halls) {
+        if (hall.proxy != nullptr)
+            hall.proxy->setAcceptAll(!separated);
+        if (hall.empty != nullptr)
+            hall.empty->setSeparated(separated);
+    }
+
+    updateHallCounts();
+}
+
+void MainWindow::clearSelectionUi()
+{
+    // 与 selectionBad() 的区别只有一条：**不**回填全局 SelectedInstance。
+    // 切厅时回填会把另一个厅的实例塞回来，触发一次连锁的选中/切厅。
+    m_selectedInstance = nullptr;
+    m_statusLeft->setText(tr("No instance selected"));
+    statusBar()->clearMessage();
+    ui->instanceToolBar->setEnabled(false);
+    setInstanceActionsEnabled(false);
+    updateLaunchButton();
+    m_nameLabel->setText(tr("No Instance Selected"));
+    updateInstanceToolIcon("default");
+
+    if (m_mapBar != nullptr) {
+        m_mapBar->updateInstance(nullptr);
+        m_mapBar->setVisible(false);
+    }
+    // 隐藏/显示必须走 QWidgetAction（见 instanceChanged 里的说明）
+    if (m_mapBarAction != nullptr)
+        m_mapBarAction->setVisible(false);
+
+    ui->instanceToolBar->setMinimumWidth(140);
+    ui->actionLaunchInstance->setVisible(true);
+    // 地图卡片接管「编辑」时会把原生那条从工具栏摘掉，切回来要放回去
+    if (!ui->instanceToolBar->actions().contains(ui->actionEditInstance))
+        ui->instanceToolBar->insertAction(ui->actionChangeInstGroup, ui->actionEditInstance);
+}
+
+bool MainWindow::selectInActiveHall(const QString& id)
+{
+    if (id.isEmpty() || view == nullptr || proxymodel == nullptr)
+        return false;
+
+    auto* instances = APPLICATION->instances();
+    const QModelIndex sourceIndex = instances->getInstanceIndexById(id);
+    if (!sourceIndex.isValid())
+        return false;
+    const QModelIndex index = proxymodel->mapFromSource(sourceIndex);
+    if (!index.isValid())
+        return false;
+
+    view->selectionModel()->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect);
+    // 该厅上次选的就是它时 setCurrentIndex 不发信号，右侧卡片不会自己刷新
+    if (m_selectedInstance == nullptr)
+        instanceChanged(index, index);
+    return true;
+}
+
+void MainWindow::applyHall(maps::Hall hall, bool rememberCurrent)
+{
+    auto& target = hallUi(hall);
+    if (target.view == nullptr || target.proxy == nullptr)
+        return;
+
+    if (rememberCurrent && m_selectedInstance != nullptr)
+        hallUi(m_activeHall).selectedId = m_selectedInstance->id();
+
+    m_activeHall = hall;
+    view = target.view;
+    proxymodel = target.proxy;
+
+    if (m_hallStack != nullptr)
+        m_hallStack->setCurrentWidget(target.page);
+    if (m_hallTabs != nullptr)
+        m_hallTabs->setActive(hall);
+
+    // 记住"上次停在哪个厅"，下次启动直接落在这里
+    APPLICATION->settings()->set("InstanceHall", maps::hallIndex(hall));
+
+    clearSelectionUi();
+    updateHallCounts();
+
+    if (!target.selectedId.isEmpty())
+        selectInActiveHall(target.selectedId);
+
+    view->setFocus();
+}
+
+void MainWindow::setActiveHall(maps::Hall hall)
+{
+    if (hall == m_activeHall)
+        return;
+    applyHall(hall, true);
 }
 
 void MainWindow::on_actionChangeInstGroup_triggered()
@@ -1807,9 +2057,16 @@ void MainWindow::on_actionSettings_triggered()
 void MainWindow::globalSettingsClosed()
 {
     // 外观设置里能关掉图标边框，关完得让网格按新设置重画（pixmap 是缓存的）
-    view->update();
-    proxymodel->invalidate();
-    proxymodel->sort(0);
+    for (auto& hall : m_halls) {
+        if (hall.view != nullptr)
+            hall.view->update();
+        if (hall.proxy != nullptr) {
+            hall.proxy->invalidate();
+            hall.proxy->sort(0);
+        }
+    }
+    // 设置 → 地图 里的「分成两个厅」可能刚被改过
+    applyHallSeparation(APPLICATION->settings()->get("SeparateInstanceHalls").toBool());
     updateMainToolBar();
     updateLaunchButton();
     updateThemeMenu();
@@ -2214,6 +2471,15 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
 
 void MainWindow::instanceSelectRequest(QString id)
 {
+    // 导入/新建完成后的"选中我"：如果它落在另一个厅，先把厅切过去，
+    // 否则用户看到的是一张空网格（实例被过滤掉了），以为导入失败。
+    if (m_separateHalls) {
+        if (auto* instance = APPLICATION->instances()->getInstanceById(id)) {
+            const auto hall = maps::hallOfInstanceRoot(instance->instanceRoot());
+            if (hall != m_activeHall)
+                applyHall(hall, true);
+        }
+    }
     setSelectedInstanceById(id);
 }
 
@@ -2393,7 +2659,13 @@ void MainWindow::importMapArchive(const QString& archivePath)
         return;
     }
     if (scanned->worlds.isEmpty()) {
-        CustomMessageBox::selectable(this, tr("导入地图"), tr("这个压缩包里没有找到任何世界。"), QMessageBox::Warning)->show();
+        // 拖错厅最常见的两种情况：整合包装进地图厅、资源包装进地图厅。
+        // 这里把"下一步去哪"直接写出来，比只说"没找到世界"有用。
+        const QString hint = m_separateHalls
+                                 ? tr("这个压缩包里没有找到任何世界。\n"
+                                      "如果它是整合包或资源包，请按 Ctrl+2 切到「整合厅」再导入。")
+                                 : tr("这个压缩包里没有找到任何世界。");
+        CustomMessageBox::selectable(this, tr("导入地图"), hint, QMessageBox::Warning)->show();
         return;
     }
 

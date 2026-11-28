@@ -315,6 +315,19 @@ void MapSettingsWidget::applySelectedJava()
 
 void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
 {
+    // ── 主界面：分厅 ──
+    auto* hallsBox = new QGroupBox(tr("主界面"), parent);
+    auto* hallsLayout = new QVBoxLayout(hallsBox);
+    hallsLayout->setSpacing(ui::kSpaceS);
+
+    m_separateHalls = new QCheckBox(tr("地图实例和整合包实例分两个厅显示"), hallsBox);
+    m_separateHalls->setToolTip(tr("地图厅只显示有 map.json 的地图实例，整合厅显示其余全部实例。\n"
+                                   "关掉后退回一个网格混排所有实例的旧样子（工具栏上的切换器会隐藏）。"));
+    hallsLayout->addWidget(m_separateHalls);
+    hallsLayout->addWidget(
+        ui::makeMuted(tr("用工具栏右侧的切换器切换，快捷键 Ctrl+1 / Ctrl+2；停在哪个厅会被记住。"), hallsBox));
+    layout->addWidget(hallsBox);
+
     // ── 地图库目录 ──
     auto* libraryBox = new QGroupBox(tr("地图库"), parent);
     auto* libraryLayout = new QVBoxLayout(libraryBox);
@@ -489,6 +502,7 @@ void MapSettingsWidget::loadSettings()
         return;
 
     m_libraryDir->setText(m_settings->get("MapLibraryDir").toString());
+    m_separateHalls->setChecked(m_settings->get("SeparateInstanceHalls").toBool());
     m_hallEndpoint->setText(m_settings->get("MapHallEndpoint").toString());
     m_hallTransport->setCurrentIndex(
         std::max(0, m_hallTransport->findData(m_settings->get("MapHallTransport").toString())));
@@ -530,6 +544,7 @@ void MapSettingsWidget::saveSettings()
     m_settings->set("MapAutoJava", m_autoJava->isChecked());
     m_settings->set("MapEnterDelay", m_enterDelay->value());
     m_settings->set("MapLibraryDir", m_libraryDir->text().trimmed());
+    m_settings->set("SeparateInstanceHalls", m_separateHalls->isChecked());
     m_settings->set("MapHallEndpoint", m_hallEndpoint->text().trimmed());
     m_settings->set("MapHallTransport", m_hallTransport->currentData().toString());
     m_settings->set("MapHallProxyMode", m_hallProxyMode->currentData().toString());

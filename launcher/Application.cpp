@@ -805,6 +805,10 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         // ── Map launcher（docs/atlas）────────────────────────────
         // 这一段全部是地图启动器自己的设置，集中在这里便于与上游对比 / 定位
         m_settings->registerSetting("MapLibraryDir", "");           // 空 = 数据目录下的 maps/
+        // 主界面分厅：地图实例（有 map.json）与整合包实例分开展示。
+        // SeparateInstanceHalls=false 是回退口 —— 回到"一个网格混排全部实例"的旧样子。
+        m_settings->registerSetting("SeparateInstanceHalls", true);
+        m_settings->registerSetting("InstanceHall", 0);             // 0 = 地图厅，1 = 整合厅（记住上次）
         // 地图库表格的列宽（QHeaderView::saveState 的 base64）。空 = 用默认五列宽度
         m_settings->registerSetting("MapLibraryColumnState", "");
         m_settings->registerSetting("MapHallEndpoint", "");         // 空 = 用 ctmmaps 官方地址

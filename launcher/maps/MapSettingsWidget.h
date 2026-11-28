@@ -89,6 +89,7 @@ class MapSettingsWidget : public QWidget {
     bool m_javaScanPending = false;
 
     // 以下仅全局作用域可见
+    QCheckBox* m_separateHalls = nullptr;
     QLineEdit* m_libraryDir = nullptr;
     QLineEdit* m_hallEndpoint = nullptr;
     QComboBox* m_hallTransport = nullptr;

@@ -44,12 +44,14 @@
 #include <QProcess>
 #include <QTimer>
 
+#include "maps/MapHall.h"
 #include "minecraft/auth/MinecraftAccount.h"
 
 class EditableLabel;
 class LaunchController;
 class QImage;
 class QLabel;
+class QStackedWidget;
 class QTextEdit;
 class QToolButton;
 class InstanceProxyModel;
@@ -62,6 +64,8 @@ class KonamiCode;
 namespace maps {
 class MapGalleryWindow;
 class MapInstanceBar;
+class InstanceHallTabs;
+class InstanceHallEmptyState;
 }
 class InstanceTask;
 
@@ -267,7 +271,51 @@ class MainWindow : public QMainWindow {
    private:
     Ui::MainWindow* ui;
     // these are managed by Qt's memory management model!
+    /// 当前厅的实例视图。切换厅时改指向（两个厅各自持有一个，见 m_halls）
     InstanceView* view = nullptr;
+    InstanceProxyModel* proxymodel = nullptr;
+
+    /**
+     * 一个厅的界面与状态。
+     *
+     * 两个厅共享同一个 `InstanceList` 源模型，各自持一个 `InstanceProxyModel` 做过滤，
+     * 各自一个 `InstanceView`（各自的滚动位置、折叠状态、选中），装进各自的
+     * `QStackedWidget`（第一页网格、第二页空态）。
+     */
+    struct HallUi {
+        QStackedWidget* page = nullptr;
+        InstanceView* view = nullptr;
+        InstanceProxyModel* proxy = nullptr;
+        maps::InstanceHallEmptyState* empty = nullptr;
+        /// 切走时记住这个厅选中的实例 id，切回来恢复
+        QString selectedId;
+    };
+    HallUi& hallUi(maps::Hall hall) { return m_halls[maps::hallIndex(hall)]; }
+
+    void buildHall(maps::Hall hall);
+    /// 真正切换：换 view/proxy、换页、回填选中
+    void applyHall(maps::Hall hall, bool rememberCurrent);
+    void setActiveHall(maps::Hall hall);
+    /// 回退开关：关掉后只显示一个格子（含全部实例），切换器隐藏
+    void applyHallSeparation(bool separated);
+    void refreshHallFilters();
+    void updateHallCounts();
+    /// 只清界面，不动选中设置（selectionBad 会回填全局 SelectedInstance，切厅时不能用它）
+    void clearSelectionUi();
+    /// 在当前厅里选中；实例属于另一个厅时返回 false
+    bool selectInActiveHall(const QString& id);
+
+    HallUi m_halls[2];
+    maps::Hall m_activeHall = maps::Hall::Maps;
+    maps::InstanceHallTabs* m_hallTabs = nullptr;
+    /// 工具栏里的显隐只能走 QWidgetAction（直接 setVisible 会被 QToolBar 摘掉，回不来）
+    QAction* m_hallTabsAction = nullptr;
+    QAction* m_hallGapAction = nullptr;
+    QStackedWidget* m_hallStack = nullptr;
+    bool m_separateHalls = true;
+    /// 过滤重算已经排在事件循环里（避免在源模型 rowsInserted 回调里同步 invalidate）
+    bool m_hallRefreshPending = false;
+
     /// 实例操作栏里的地图信息区（选中的是地图实例时才显示）
     maps::MapInstanceBar* m_mapBar = nullptr;
     QAction* m_mapBarAction = nullptr;
@@ -275,7 +323,6 @@ class MainWindow : public QMainWindow {
     maps::MapGalleryWindow* m_mapGallery = nullptr;
     /// 实例操作栏自检是否已跑过（旧窗口状态可能把它藏起来）
     bool m_instanceToolBarChecked = false;
-    InstanceProxyModel* proxymodel = nullptr;
     QLabel* m_statusLeft = nullptr;
     QLabel* m_statusCenter = nullptr;
     QToolButton* m_changeIconButton = nullptr;
