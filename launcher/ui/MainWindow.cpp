@@ -71,6 +71,8 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QProgressDialog>
+#include <QResizeEvent>
+#include <QScrollArea>
 #include <QUuid>
 #include <QShortcut>
 #include <QShowEvent>
@@ -259,7 +261,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         // 启动 20 秒后（等界面、实例列表都稳下来）再看要不要更新大厅数据
         QTimer::singleShot(20000, this, &MainWindow::maybeUpdateHallLibrary);
         m_mapBar->setVisible(false);
-        m_mapBarAction = ui->instanceToolBar->insertWidgetBefore(ui->actionLaunchInstance, m_mapBar);
+        // 工具栏的高度是「窗口剩余高度」，内容一多就会被直接裁掉（卡片底部看不见）。
+        // 外面套一层滚动区：装得下时与原来一模一样（无边框、无滚动条），装不下才滚。
+        m_mapBarScroll = new QScrollArea(this);
+        m_mapBarScroll->setWidgetResizable(true);
+        m_mapBarScroll->setFrameShape(QFrame::NoFrame);
+        m_mapBarScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        m_mapBarScroll->setWidget(m_mapBar);
+        m_mapBarScroll->setStyleSheet(
+            QStringLiteral("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }"));
+        m_mapBarAction = ui->instanceToolBar->insertWidgetBefore(ui->actionLaunchInstance, m_mapBarScroll);
         Q_ASSERT(m_mapBarAction != nullptr);
         // 显隐一律走 QWidgetAction（见 instanceChanged 里的注释）
         if (m_mapBarAction != nullptr)
@@ -2442,8 +2453,11 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
             mapCardShown = m_mapBar->updateInstance(m_selectedInstance);
         if (m_mapBarAction != nullptr) {
             m_mapBarAction->setVisible(mapCardShown);
-            if (mapCardShown)
+            if (mapCardShown) {
                 m_mapBar->setVisible(true);
+                // 布局要等这一轮事件走完才有真实高度
+                QTimer::singleShot(0, this, &MainWindow::updateMapBarViewport);
+            }
         }
         // 卡片出现时把侧栏放宽到 AIO 那种比例（252px）：140px 装不下徽章行 + KV 行
         ui->instanceToolBar->setMinimumWidth(mapCardShown ? 240 : 140);
@@ -2575,6 +2589,46 @@ void MainWindow::refreshCurrentInstance()
 {
     auto current = view->selectionModel()->currentIndex();
     instanceChanged(current, current);
+}
+
+void MainWindow::updateMapBarViewport()
+{
+    if (m_mapBarScroll == nullptr)
+        return;
+
+    // 横排工具栏里不显示信息块与卡片，不用管
+    if (ui->instanceToolBar->orientation() != Qt::Vertical || m_mapBarAction == nullptr ||
+        !m_mapBarAction->isVisible()) {
+        m_mapBarScroll->setMaximumHeight(QWIDGETSIZE_MAX);
+        return;
+    }
+
+    // 工具栏里除了卡片还有：信息块（图标 + 名字）、几个动作按钮、分隔线。
+    // 扣掉它们的实际高度，剩下的才是卡片可用的高度；够用时上限等于不限（不会冒出滚动条）。
+    int used = 0;
+    for (QAction* action : ui->instanceToolBar->actions()) {
+        if (action == m_mapBarAction || !action->isVisible())
+            continue;
+        if (QWidget* widget = ui->instanceToolBar->widgetForAction(action))
+            used += widget->sizeHint().height();
+        else
+            used += 28;
+    }
+    used += 6 * ui->instanceToolBar->actions().size();
+
+    const int available = ui->instanceToolBar->height();
+    if (available <= used) {
+        m_mapBarScroll->setMaximumHeight(QWIDGETSIZE_MAX);
+        return;
+    }
+    // 留 12px 余量，宁可多给一点也不要因为估算误差凭空出现滚动条
+    m_mapBarScroll->setMaximumHeight(std::max(160, available - used + 12));
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event)
+{
+    QMainWindow::resizeEvent(event);
+    updateMapBarViewport();
 }
 
 void MainWindow::updateInstanceToolBarOrientation(Qt::Orientation orientation)
