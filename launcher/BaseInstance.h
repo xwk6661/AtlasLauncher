@@ -151,6 +151,11 @@ class BaseInstance : public QObject {
     QString iconKey() const;
     void setIconKey(const QString& val);
 
+    /// 这个实例的外轮廓取色："default"（跟随全局默认）/ "none" / "neutral" / "edge"。
+    /// 空值等价于 default —— 老实例都没有这一行。
+    QString iconOutline() const;
+    void setIconOutline(const QString& val);
+
     QString notes() const;
     void setNotes(const QString& val);
 

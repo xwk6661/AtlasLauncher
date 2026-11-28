@@ -192,23 +192,37 @@ static QColor edgeTint(const QImage& image)
     return QColor(int(r / n), int(g / n), int(b / n));
 }
 
-BezelStyle bezelStyle()
+BezelStyle parseBezelStyle(const QString& value)
 {
-    const QString value = APPLICATION->settings()->get("InstanceIconBezelStyle").toString();
     if (value == QLatin1String("none"))
         return BezelStyle::None;
-    if (value == QLatin1String("edge"))
-        return BezelStyle::Edge;
     if (value == QLatin1String("neutral"))
         return BezelStyle::Neutral;
+    if (value == QLatin1String("edge"))
+        return BezelStyle::Edge;
+    return BezelStyle::Inherit;
+}
+
+BezelStyle defaultBezelStyle()
+{
+    const QString value = APPLICATION->settings()->get("InstanceIconBezelStyle").toString();
+    const auto parsed = parseBezelStyle(value);
+    if (parsed != BezelStyle::Inherit)
+        return parsed;
 
     // 老键（只有开/关）：没设过新键时按它办，默认开 → 既定配色
     return APPLICATION->settings()->get("InstanceIconBezel").toBool() ? BezelStyle::Neutral : BezelStyle::None;
 }
 
+BezelStyle resolveBezelStyle(const QString& perInstance)
+{
+    const auto parsed = parseBezelStyle(perInstance);
+    return parsed == BezelStyle::Inherit ? defaultBezelStyle() : parsed;
+}
+
 QPixmap withBezel(const QPixmap& pixmap, BezelStyle style)
 {
-    if (style == BezelStyle::None || !isFullBleed(pixmap))
+    if (style == BezelStyle::None || style == BezelStyle::Inherit || !isFullBleed(pixmap))
         return pixmap;
 
     const QImage source = pixmap.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);

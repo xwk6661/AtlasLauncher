@@ -775,6 +775,8 @@ set(MAPS_SOURCES
     maps/MapImportTask.cpp
     maps/AgentBootstrap.h
     maps/AgentBootstrap.cpp
+    maps/MapIconSources.h
+    maps/MapIconSources.cpp
     maps/MapLaunchPrep.h
     maps/MapLaunchPrep.cpp
     maps/JavaRecommend.h

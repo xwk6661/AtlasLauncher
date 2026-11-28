@@ -123,10 +123,10 @@
         <item row="4" column="0">
          <widget class="QLabel" name="instanceIconBezelLabel">
           <property name="toolTip">
-           <string>铺满整个 PNG 的实例图标（多数整合包 logo）会补一圈细边框，和自带边框的地图图标看起来是一套。只影响显示，不改图标文件。</string>
+           <string>只影响没有单独设置过的实例。单个实例可以在右键「更改图标 → 外轮廓」里改。</string>
           </property>
           <property name="text">
-           <string>图标外轮廓：</string>
+           <string>默认外轮廓：</string>
           </property>
           <property name="buddy">
            <cstring>instanceIconBezelComboBox</cstring>

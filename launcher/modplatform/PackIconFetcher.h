@@ -45,6 +45,8 @@ class PackIconFetcher : public QObject {
     void start();
 
    signals:
+    /// 阶段提示（查工程 / 下载 / 处理），给进度对话框更新文案用
+    void progress(const QString& message);
     void finished(bool ok, const QString& message);
 
    private:

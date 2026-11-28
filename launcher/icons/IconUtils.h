@@ -56,15 +56,22 @@ QImage loadImage(const QString& path);
  */
 bool isFullBleed(const QPixmap& pixmap);
 
-/// 外轮廓的三种取色方式（设置 → 外观、或实例右键 → 更改图标 → 外轮廓）
+/// 外轮廓的取色方式（实例右键 → 更改图标 → 外轮廓；设置 → 外观里那一项是**默认值**）
 enum class BezelStyle {
+    Inherit,  ///< 跟随默认（实例没单独设置时就是它）
     None,     ///< 不画
     Neutral,  ///< 既定配色：外圈黑、内圈白，任何图标都一个样
     Edge,     ///< 跟随边缘色：取图标外圈一圈的平均色，压暗当外线、提亮当内线
 };
 
-/// 读当前设置。`InstanceIconBezelStyle` 为空时退回旧的布尔键 `InstanceIconBezel`（兼容）。
-BezelStyle bezelStyle();
+/// "none" / "neutral" / "edge" → 枚举；其它（含空）都当 `Inherit`
+BezelStyle parseBezelStyle(const QString& value);
+
+/// 默认值（设置 → 外观）。`InstanceIconBezelStyle` 为空时退回旧的布尔键 `InstanceIconBezel`。
+BezelStyle defaultBezelStyle();
+
+/// 实例自己的设置优先，`Inherit` 才看默认值
+BezelStyle resolveBezelStyle(const QString& perInstance);
 
 /**
  * 给铺满画布的图标补一圈细边框（外线压暗、内线提亮，四角 2 px 圆角），

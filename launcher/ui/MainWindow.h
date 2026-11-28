@@ -48,6 +48,7 @@
 
 class EditableLabel;
 class LaunchController;
+class QImage;
 class QLabel;
 class QTextEdit;
 class QToolButton;
@@ -112,6 +113,12 @@ class MainWindow : public QMainWindow {
     void on_actionChangeInstIcon_triggered();
     /// 从 CurseForge / Modrinth 抓一张图标（右键菜单，手动）
     void on_actionFetchInstanceIcon_triggered();
+    /// 更改图标 → 获取图标 → 从 CTMMaps 获取（已绑定的那张图的封面，缓存优先）
+    void fetchIconFromCtmmaps();
+    /// 更改图标 → 获取图标 → 从本地地图获取（存档 / 地图归档里的 icon.png）
+    void fetchIconFromLocalMap();
+    /// 更改图标 → 获取图标 → 从本地整合包获取（minecraft/icon.png 等）
+    void fetchIconFromLocalPack();
 
     void on_actionViewLauncherRootFolder_triggered();
 
@@ -234,6 +241,10 @@ class MainWindow : public QMainWindow {
     void runModalTask(Task* task);
     /// 启动后静默给「有平台关联但图标不是平台给的」实例补图标（每实例只试一次）
     void maybeFetchMissingPackIcons();
+    /// 把一张本地图片装成选中实例的图标（键名前缀 AtlasMap_ / AtlasPack_）
+    void installIconFromPath(const QString& path, const QString& prefix);
+    /// 同上，但来源是内存里的图（CTMMaps 封面）
+    void installIconFromImage(const QImage& image, const QString& prefix);
     void fetchPackIconQueue(const QStringList& instanceIds);
     void instanceFromInstanceTask(InstanceTask* task);
 

@@ -138,7 +138,7 @@ void AppearanceWidget::loadSettings()
 
     m_ui->enableCatCheckBox->setChecked(settings->get("EnableCat").toBool());
     m_ui->catOpacitySlider->setValue(settings->get("CatOpacity").toInt());
-    switch (IconUtils::bezelStyle()) {
+    switch (IconUtils::defaultBezelStyle()) {
         case IconUtils::BezelStyle::None:
             m_ui->instanceIconBezelComboBox->setCurrentIndex(0);
             break;

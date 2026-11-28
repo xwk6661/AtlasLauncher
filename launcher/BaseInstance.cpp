@@ -74,6 +74,8 @@ BaseInstance::BaseInstance(SettingsObject* globalSettings, std::unique_ptr<Setti
 {
     m_settings->registerSetting("name", "Unnamed Instance");
     m_settings->registerSetting("iconKey", "default");
+    // 图标外轮廓：default / none / neutral / edge，每个实例一份
+    m_settings->registerSetting("iconOutline", "default");
     m_settings->registerSetting("notes", "");
 
     m_settings->registerSetting("lastLaunchTime", 0);
@@ -408,6 +410,18 @@ void BaseInstance::setIconKey(const QString& val)
 QString BaseInstance::iconKey() const
 {
     return m_settings->get("iconKey").toString();
+}
+
+QString BaseInstance::iconOutline() const
+{
+    return m_settings->get("iconOutline").toString();
+}
+
+void BaseInstance::setIconOutline(const QString& val)
+{
+    m_settings->set("iconOutline", val);
+    // propertiesChanged 会走到 InstanceList 的 dataChanged，网格因此重画
+    emit propertiesChanged();
 }
 
 void BaseInstance::setName(const QString& val)

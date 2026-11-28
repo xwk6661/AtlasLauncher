@@ -105,6 +105,7 @@ void PackIconFetcher::start()
 
     const QString type = m_instance->getManagedPackType().toLower();
     const QString id = m_instance->getManagedPackID();
+    emit progress(tr("正在查找图标来源…"));
 
     if (type.contains(QLatin1String("modrinth"))) {
         m_source = QStringLiteral("Modrinth");
@@ -256,6 +257,7 @@ void PackIconFetcher::searchFlame()
 
 void PackIconFetcher::downloadIcon(const QUrl& url)
 {
+    emit progress(tr("正在下载图标…"));
     auto* reply = get(url);
     connect(reply, &QNetworkReply::finished, this, [this, reply, url] {
         reply->deleteLater();
@@ -269,6 +271,7 @@ void PackIconFetcher::downloadIcon(const QUrl& url)
 
 void PackIconFetcher::applyIcon(const QByteArray& data, const QString& suffix)
 {
+    emit progress(tr("正在写入图标…"));
     auto* icons = APPLICATION->icons();
     if (!icons) {
         fail(tr("图标列表还没准备好，稍后再试。"));

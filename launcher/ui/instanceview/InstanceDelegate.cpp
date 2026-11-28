@@ -284,7 +284,9 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     // draw the icon
     {
         iconbox.setHeight(iconSize);
-        const auto bezel = IconUtils::bezelStyle();
+        // 外轮廓每个实例可以各设各的（instance.cfg 的 iconOutline），空值才看全局默认
+        const auto* instance = static_cast<BaseInstance*>(index.data(InstanceList::InstancePointerRole).value<void*>());
+        const auto bezel = IconUtils::resolveBezelStyle(instance != nullptr ? instance->iconOutline() : QString());
         if (bezel == IconUtils::BezelStyle::None) {
             opt.icon.paint(painter, iconbox, Qt::AlignCenter, mode, state);
         } else {

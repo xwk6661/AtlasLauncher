@@ -69,7 +69,9 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPointer>
 #include <QProgressDialog>
+#include <QUuid>
 #include <QShortcut>
 #include <QShowEvent>
 #include <QStatusBar>
@@ -112,6 +114,8 @@
 #include "maps/MapArchiveScanner.h"
 #include "maps/MapGalleryPage.h"
 #include "maps/MapGalleryWindow.h"
+#include "maps/MapCoverLoader.h"
+#include "maps/MapIconSources.h"
 #include "maps/MapInstanceBar.h"
 #include "maps/MapImportDialog.h"
 #include "maps/MapImportTask.h"
@@ -160,10 +164,11 @@
 
 namespace {
 
-/// 侧栏那个 80 px 大头像：和网格里的卡片用同一套边框规则，不然同一张图两处观感不一致。
-QIcon instanceAvatarIcon(const QIcon& icon)
+/// 侧栏那个 80 px 大头像：和网格里的卡片用同一套边框规则（含每个实例自己的选择），
+/// 不然同一张图两处观感不一致。
+QIcon instanceAvatarIcon(const QIcon& icon, const QString& outline)
 {
-    const auto style = IconUtils::bezelStyle();
+    const auto style = IconUtils::resolveBezelStyle(outline);
     if (style == IconUtils::BezelStyle::None)
         return icon;
 
@@ -641,7 +646,7 @@ void MainWindow::showInstanceContextMenu(const QPoint& pos)
 
         actions.prepend(ui->actionRenameInstance);
 
-        // 「更改图标」收成子菜单：挑图标 / 从 CF·Modrinth 抓 / 外轮廓配色，三件事同一个去处
+        // 「更改图标」收成子菜单：挑图标 / 获取图标（四个来源）/ 外轮廓（每个实例一份）
         auto* iconMenu = new QMenu(tr("更改图标"), menu);
         iconMenu->setIcon(ui->actionChangeInstIcon->icon());
 
@@ -649,37 +654,66 @@ void MainWindow::showInstanceContextMenu(const QPoint& pos)
         actionPickIcon->setToolTip(ui->actionChangeInstIcon->toolTip());
         connect(actionPickIcon, &QAction::triggered, this, &MainWindow::on_actionChangeInstIcon_triggered);
 
-        auto* actionFetchIcon = iconMenu->addAction(tr("从 CurseForge / Modrinth 获取图标"));
-        actionFetchIcon->setToolTip(tr("按已关联的工程，或按实例名搜索，抓一张官方图标"));
-        connect(actionFetchIcon, &QAction::triggered, this, &MainWindow::on_actionFetchInstanceIcon_triggered);
+        iconMenu->addSeparator();
+
+        // ── 获取图标：地图实例走"大厅 / 本地地图"，普通实例走"网络 / 本地整合包"
+        auto* fetchMenu = iconMenu->addMenu(tr("获取图标"));
+        const QString root = m_selectedInstance->instanceRoot();
+        const bool isMap = QFileInfo::exists(FS::PathCombine(root, QStringLiteral("map.json")));
+        const bool hasHallLink = isMap && !maps::hallCoverUrl(m_selectedInstance).isEmpty();
+
+        auto* actionCtmmaps = fetchMenu->addAction(tr("从 CTMMaps 获取"));
+        actionCtmmaps->setEnabled(hasHallLink);
+        actionCtmmaps->setToolTip(hasHallLink ? tr("用这张图在 CTMMaps 大厅里的封面")
+                                              : tr("这个实例还没关联到 CTMMaps 上的地图"));
+        connect(actionCtmmaps, &QAction::triggered, this, &MainWindow::fetchIconFromCtmmaps);
+
+        auto* actionLocalMap = fetchMenu->addAction(tr("从本地地图获取"));
+        actionLocalMap->setEnabled(isMap);
+        actionLocalMap->setToolTip(isMap ? tr("从存档或地图归档里的 icon.png 取一张")
+                                         : tr("只对地图实例有效"));
+        connect(actionLocalMap, &QAction::triggered, this, &MainWindow::fetchIconFromLocalMap);
+
+        fetchMenu->addSeparator();
+
+        auto* actionNetwork = fetchMenu->addAction(tr("从 CurseForge / Modrinth 获取"));
+        actionNetwork->setToolTip(tr("按已关联的工程，或按实例名搜索，抓一张官方图标"));
+        connect(actionNetwork, &QAction::triggered, this, &MainWindow::on_actionFetchInstanceIcon_triggered);
+
+        auto* actionLocalPack = fetchMenu->addAction(tr("从本地整合包获取"));
+        actionLocalPack->setToolTip(tr("用实例里本来就有的 icon.png，不出网"));
+        connect(actionLocalPack, &QAction::triggered, this, &MainWindow::fetchIconFromLocalPack);
 
         iconMenu->addSeparator();
 
+        // ── 外轮廓：每个实例一份，`iconOutline` 写进 instance.cfg
         auto* bezelMenu = iconMenu->addMenu(tr("外轮廓"));
         auto* bezelGroup = new QActionGroup(bezelMenu);
         bezelGroup->setExclusive(true);
-        const auto currentBezel = IconUtils::bezelStyle();
+        const QString currentOutline = m_selectedInstance->iconOutline();
         struct BezelChoice {
             const char* label;
             const char* tip;
             const char* value;
-            IconUtils::BezelStyle style;
         };
         const BezelChoice bezelChoices[] = {
-            { QT_TR_NOOP("无"), QT_TR_NOOP("铺满的图标直接顶边显示，不加边"), "none", IconUtils::BezelStyle::None },
-            { QT_TR_NOOP("既定配色"), QT_TR_NOOP("外圈深、内圈浅的固定细边（默认）"), "neutral", IconUtils::BezelStyle::Neutral },
-            { QT_TR_NOOP("跟随边缘色"), QT_TR_NOOP("取图标外圈一圈的平均色，压暗当外线、提亮当内线"),
-              "edge", IconUtils::BezelStyle::Edge },
+            { QT_TR_NOOP("跟随默认"), QT_TR_NOOP("用「设置 → 外观」里选的那一种"), "default" },
+            { QT_TR_NOOP("无"), QT_TR_NOOP("铺满的图标直接顶边显示，不加边"), "none" },
+            { QT_TR_NOOP("既定配色"), QT_TR_NOOP("外圈深、内圈浅的固定细边"), "neutral" },
+            { QT_TR_NOOP("跟随边缘色"), QT_TR_NOOP("取图标外圈一圈的平均色，压暗当外线、提亮当内线"), "edge" },
         };
         for (const auto& choice : bezelChoices) {
+            const QString value = QString::fromLatin1(choice.value);
             auto* action = bezelMenu->addAction(tr(choice.label));
             action->setCheckable(true);
             action->setToolTip(tr(choice.tip));
-            action->setChecked(currentBezel == choice.style);
+            const bool storedDefault = currentOutline.isEmpty() || currentOutline == QLatin1String("default");
+            action->setChecked(value == QLatin1String("default") ? storedDefault : currentOutline == value);
             bezelGroup->addAction(action);
-            connect(action, &QAction::triggered, this, [this, value = QString::fromLatin1(choice.value)] {
-                // 全局设置：所有实例一起换。改完要重画网格与侧栏头像
-                APPLICATION->settings()->set("InstanceIconBezelStyle", value);
+            connect(action, &QAction::triggered, this, [this, value] {
+                if (!m_selectedInstance)
+                    return;
+                m_selectedInstance->setIconOutline(value);
                 view->update();
                 updateInstanceToolIcon(m_currentInstIcon);
             });
@@ -987,21 +1021,178 @@ void MainWindow::instanceFromInstanceTask(InstanceTask* rawTask)
     runModalTask(task.get());
 }
 
+void MainWindow::installIconFromPath(const QString& path, const QString& prefix)
+{
+    auto* icons = APPLICATION->icons();
+    if (!m_selectedInstance || icons == nullptr)
+        return;
+
+    // 键名与导入时的规则一致：前缀 + 实例名派生的目录名，同一台机器上不会撞
+    const QString key = prefix + FS::DirNameFromString(m_selectedInstance->name(), { m_selectedInstance->instanceRoot() });
+    icons->installIcon(path, key + QStringLiteral(".png"));
+    if (icons->getIcon(key).isNull()) {
+        QMessageBox::warning(this, tr("获取图标"), tr("这张图读不出来：%1").arg(path));
+        return;
+    }
+
+    m_selectedInstance->setIconKey(key);
+    view->update();
+    updateInstanceToolIcon(key);
+}
+
+void MainWindow::installIconFromImage(const QImage& image, const QString& prefix)
+{
+    if (image.isNull())
+        return;
+
+    const QString temp =
+        QDir::temp().filePath(QStringLiteral("atlas-icon-%1.png").arg(QUuid::createUuid().toString(QUuid::Id128)));
+    if (!image.save(temp, "PNG")) {
+        QMessageBox::warning(this, tr("获取图标"), tr("写临时文件失败：%1").arg(temp));
+        return;
+    }
+    installIconFromPath(temp, prefix);
+    QFile::remove(temp);
+}
+
+void MainWindow::fetchIconFromCtmmaps()
+{
+    if (!m_selectedInstance)
+        return;
+
+    const QString coverUrl = maps::hallCoverUrl(m_selectedInstance);
+    if (coverUrl.isEmpty()) {
+        QMessageBox::information(this, tr("获取图标"), tr("这个实例还没关联到 CTMMaps 上的地图。"));
+        return;
+    }
+
+    auto* loader = maps::MapCoverLoader::instance();
+    if (const QImage cached = loader->cached(coverUrl); !cached.isNull()) {
+        installIconFromImage(cached, QStringLiteral("AtlasMap_"));
+        return;
+    }
+
+    // 本机没缓存：走封面加载器（直连 → 浏览器通道），带进度条，别让人对着无响应的窗口等
+    auto* dialog = new QProgressDialog(tr("正在从 CTMMaps 获取封面…"), tr("取消"), 0, 0, this);
+    dialog->setWindowTitle(tr("获取图标"));
+    dialog->setWindowModality(Qt::WindowModal);
+    dialog->setMinimumDuration(0);
+    dialog->setAutoClose(false);
+    dialog->setAutoReset(false);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    QPointer<QProgressDialog> progress(dialog);
+
+    auto* ctx = new QObject(this);
+    auto canceled = std::make_shared<bool>(false);  // 取消后信号可能才到，别再弹窗
+    connect(dialog, &QProgressDialog::canceled, ctx, [progress, canceled] {
+        *canceled = true;
+        if (progress)
+            progress->close();
+    });
+    connect(loader, &maps::MapCoverLoader::coverReady, ctx,
+            [this, ctx, coverUrl, progress, canceled](const QString& url, const QImage& image) {
+                if (url != coverUrl)
+                    return;
+                ctx->deleteLater();
+                if (progress)
+                    progress->close();
+                if (*canceled)
+                    return;
+                installIconFromImage(image, QStringLiteral("AtlasMap_"));
+            });
+    connect(loader, &maps::MapCoverLoader::coverFailed, ctx,
+            [this, ctx, coverUrl, progress, canceled](const QString& url, const QString& reason) {
+                if (url != coverUrl)
+                    return;
+                ctx->deleteLater();
+                if (progress)
+                    progress->close();
+                if (*canceled)
+                    return;
+                QMessageBox::warning(this, tr("获取图标"), tr("这张封面没能取下来：%1").arg(reason));
+            });
+
+    loader->request(coverUrl);
+    dialog->exec();
+}
+
+void MainWindow::fetchIconFromLocalMap()
+{
+    if (!m_selectedInstance)
+        return;
+
+    const auto source = maps::findLocalMapIcon(m_selectedInstance);
+    if (!source) {
+        QMessageBox::information(this, tr("获取图标"), tr("这个实例里没找到能用的 icon.png。"));
+        return;
+    }
+
+    installIconFromPath(source->path, QStringLiteral("AtlasMap_"));
+    if (source->temporary)
+        QFile::remove(source->path);
+    QMessageBox::information(this, tr("获取图标"), tr("已换成：%1").arg(source->label));
+}
+
+void MainWindow::fetchIconFromLocalPack()
+{
+    if (!m_selectedInstance)
+        return;
+
+    const auto source = maps::findLocalPackIcon(m_selectedInstance);
+    if (!source) {
+        QMessageBox::information(this, tr("获取图标"), tr("这个实例里没找到能用的 icon.png。"));
+        return;
+    }
+
+    installIconFromPath(source->path, QStringLiteral("AtlasPack_"));
+    if (source->temporary)
+        QFile::remove(source->path);
+    QMessageBox::information(this, tr("获取图标"), tr("已换成：%1").arg(source->label));
+}
+
 void MainWindow::on_actionFetchInstanceIcon_triggered()
 {
     if (!m_selectedInstance)
         return;
 
+    // 手动抓图一律带进度条：接口可能要好几秒（搜索 + 下载），不能点完什么都不发生
+    auto* dialog = new QProgressDialog(tr("正在查找图标来源…"), tr("取消"), 0, 0, this);
+    dialog->setWindowTitle(tr("获取图标"));
+    dialog->setWindowModality(Qt::WindowModal);
+    dialog->setMinimumDuration(0);
+    dialog->setAutoClose(false);
+    dialog->setAutoReset(false);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    QPointer<QProgressDialog> progress(dialog);
+
+    auto canceled = std::make_shared<bool>(false);
     auto* fetcher = new PackIconFetcher(m_selectedInstance, this);
-    connect(fetcher, &PackIconFetcher::finished, this, [this, fetcher](bool ok, const QString& message) {
-        fetcher->deleteLater();
-        view->update();
-        if (ok)
-            QMessageBox::information(this, tr("获取图标"), message);
-        else
-            QMessageBox::warning(this, tr("获取图标"), message);
+
+    connect(fetcher, &PackIconFetcher::progress, this, [progress](const QString& message) {
+        if (progress)
+            progress->setLabelText(message);
     });
+    connect(dialog, &QProgressDialog::canceled, this, [progress, canceled] {
+        *canceled = true;  // 取消只收窗口：请求还在飞，落地了也不弹窗
+        if (progress)
+            progress->close();
+    });
+    connect(fetcher, &PackIconFetcher::finished, this,
+            [this, fetcher, progress, canceled](bool ok, const QString& message) {
+                fetcher->deleteLater();
+                if (progress)
+                    progress->close();
+                if (*canceled)
+                    return;
+                view->update();
+                if (ok)
+                    QMessageBox::information(this, tr("获取图标"), message);
+                else
+                    QMessageBox::warning(this, tr("获取图标"), message);
+            });
+
     fetcher->start();
+    dialog->exec();
 }
 
 void MainWindow::maybeFetchMissingPackIcons()
@@ -1448,7 +1639,7 @@ void MainWindow::on_actionChangeInstIcon_triggered()
         m_selectedInstance->setIconKey(dlg.selectedIconKey);
         auto icon = APPLICATION->icons()->getIcon(dlg.selectedIconKey);
         ui->actionChangeInstIcon->setIcon(icon);
-        m_changeIconButton->setIcon(instanceAvatarIcon(icon));
+        m_changeIconButton->setIcon(instanceAvatarIcon(icon, m_selectedInstance ? m_selectedInstance->iconOutline() : QString()));
     }
 }
 
@@ -1464,7 +1655,7 @@ void MainWindow::updateInstanceToolIcon(QString new_icon)
     m_currentInstIcon = new_icon;
     auto icon = APPLICATION->icons()->getIcon(m_currentInstIcon);
     ui->actionChangeInstIcon->setIcon(icon);
-    m_changeIconButton->setIcon(instanceAvatarIcon(icon));
+    m_changeIconButton->setIcon(instanceAvatarIcon(icon, m_selectedInstance ? m_selectedInstance->iconOutline() : QString()));
 }
 
 void MainWindow::setSelectedInstanceById(const QString& id)
