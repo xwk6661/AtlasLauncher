@@ -17,7 +17,6 @@
  */
 #include "MapGalleryPage.h"
 
-#include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDragEnterEvent>
@@ -314,10 +313,6 @@ void MapGalleryPage::buildUi()
     m_evidence->setTextInteractionFlags(Qt::TextSelectableByMouse);
     detailLayout->addWidget(m_evidence);
 
-    m_worldCombo = new QComboBox(detail);
-    m_worldCombo->setVisible(false);
-    detailLayout->addWidget(m_worldCombo);
-
     detailLayout->addStretch(1);
 
     m_launchButton = ui::makePrimaryButton(tr("进入地图"), detail);
@@ -339,7 +334,7 @@ void MapGalleryPage::buildUi()
         const QString id = selectedInstanceId();
         if (id.isEmpty())
             return;
-        const QString world = m_worldCombo->isVisible() ? m_worldCombo->currentData().toString() : QString();
+        const QString world = m_worldFolder;
         emit launchRequested(id, world);
     };
     connect(m_view, &QListView::doubleClicked, this, requestLaunch);
@@ -375,8 +370,7 @@ void MapGalleryPage::refresh()
         m_stats->setText(tr("拖入压缩包，或点「导入地图…」"));
         m_evidence->clear();
         m_cover->clear();
-        m_worldCombo->clear();
-        m_worldCombo->setVisible(false);
+        m_worldFolder.clear();
         m_launchButton->setEnabled(false);
         m_openButton->setEnabled(false);
         return;
@@ -434,11 +428,8 @@ void MapGalleryPage::updateDetails()
         m_evidence->setText(version.evidence.isEmpty() ? tr("（无判定证据）")
                                                        : version.evidence.join(QStringLiteral("\n")));
 
-        // 一包多世界：让玩家选进哪个（PvP 地图包常见）
-        m_worldCombo->clear();
-        for (const auto& world : entry.meta.worlds)
-            m_worldCombo->addItem(world.folder, world.folder);
-        m_worldCombo->setVisible(entry.meta.worlds.size() > 1);
+        // 一张地图一个主世界：固定取第一个存档（2026-11-29 去掉世界下拉）
+        m_worldFolder = entry.meta.worlds.isEmpty() ? QString() : entry.meta.worlds.first().folder;
 
         if (!entry.coverPath.isEmpty())
             m_cover->setPixmap(QPixmap(entry.coverPath));

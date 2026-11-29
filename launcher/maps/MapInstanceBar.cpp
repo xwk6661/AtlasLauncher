@@ -19,7 +19,6 @@
 
 #include <QApplication>
 #include <QClipboard>
-#include <QComboBox>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -140,14 +139,10 @@ void MapInstanceBar::buildUi()
     connect(m_launch, &QPushButton::clicked, this, [this] {
         if (m_instanceId.isEmpty())
             return;
-        const QString world = m_worldCombo->isVisible() ? m_worldCombo->currentData().toString() : m_selectedWorld;
-        emit launchRequested(m_instanceId, world);
+        // 一张地图一个主世界：不再提供"选哪个存档"的下拉（2026-11-29 维护者要求去掉）
+        emit launchRequested(m_instanceId, m_selectedWorld);
     });
     layout->addWidget(m_launch);
-
-    m_worldCombo = new QComboBox(this);
-    m_worldCombo->setVisible(false);
-    layout->addWidget(m_worldCombo);
 
     // 一行两个动作：模组预设 / 编辑实例。
     // 两者同为次要动作、同宽、齐平；编辑入口原在原生操作栏底部（带齿轮图标），
@@ -302,8 +297,6 @@ void MapInstanceBar::showEmptyState()
     clearChips();
     m_alias->setVisible(false);
     m_chipBox->setVisible(false);
-    m_worldCombo->clear();
-    m_worldCombo->setVisible(false);
     m_notice->setVisible(false);
 
     // 骨架与「选中一张地图」一致，只是所有操作都点不动
@@ -355,8 +348,6 @@ bool MapInstanceBar::updateInstance(MinecraftInstance* instance)
 
     clearRows();
     clearChips();
-    m_worldCombo->clear();
-    m_worldCombo->setVisible(false);
     m_notice->setVisible(false);
     m_alias->setVisible(false);
 
@@ -408,12 +399,8 @@ void MapInstanceBar::showMapCard(MinecraftInstance* instance)
             ui::bodyTextColor());
     // 置信度（LOW / HIGH）只留在导入确认与实例「地图」页；侧栏是日常操作区，不摆判定细节
 
-    // 世界下拉：一包多世界才出现
-    for (const auto& world : meta.worlds)
-        m_worldCombo->addItem(world.folder, world.folder);
-    m_worldCombo->setVisible(meta.worlds.size() > 1);
-    if (!meta.worlds.isEmpty())
-        m_selectedWorld = meta.worlds.first().folder;
+    // 主世界固定取第一个：不再提供"选哪个存档"的下拉（2026-11-29 维护者要求去掉）
+    m_selectedWorld = meta.worlds.isEmpty() ? QString() : meta.worlds.first().folder;
 
     // 我的评分 / 笔记：与 AIO 详情栏同款（只读）
     m_stars->setValue(notes.rating);
@@ -501,10 +488,8 @@ void MapInstanceBar::showWorldCard(MinecraftInstance* instance, const QStringLis
                 : QStringLiteral("%1 %2").arg(entry.loaderName, entry.loaderVersion),
             ui::bodyTextColor());
 
-    for (const auto& world : worlds)
-        m_worldCombo->addItem(world, world);
-    m_worldCombo->setVisible(worlds.size() > 1);
-    m_selectedWorld = worlds.first();
+    // 与地图卡片同一口径：只用第一个存档，不提供下拉
+    m_selectedWorld = worlds.isEmpty() ? QString() : worlds.first();
 
     m_stars->setValue(0);
     m_ratingValue->setText(tr("未评分"));

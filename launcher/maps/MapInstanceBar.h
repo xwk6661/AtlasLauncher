@@ -20,7 +20,6 @@
 #include <QMetaObject>
 #include <QWidget>
 
-class QComboBox;
 class QGridLayout;
 class QHBoxLayout;
 class QLabel;
@@ -101,7 +100,6 @@ class MapInstanceBar : public QWidget {
     QPushButton* m_presets = nullptr;
     /// 「编辑实例」：从原生操作栏上移到卡片里（图标去掉，与「模组预设」齐平）
     QPushButton* m_edit = nullptr;
-    QComboBox* m_worldCombo = nullptr;
     QLabel* m_notice = nullptr;
 
     QLabel* m_ratingHead = nullptr;

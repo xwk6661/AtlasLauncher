@@ -22,7 +22,6 @@
 #include "MapRepository.h"
 
 class QLabel;
-class QComboBox;
 class QListView;
 class QPushButton;
 class QStandardItemModel;
@@ -48,7 +47,7 @@ class MapGalleryPage : public QWidget {
     QString selectedInstanceId() const;
 
    signals:
-    /// worldFolder 为空表示「用主世界」（一包多世界时由详情栏的下拉框选择）
+    /// worldFolder 为空表示「用主世界」（固定取 `map.json` 的第一个存档，不再有下拉选择）
     void launchRequested(const QString& instanceId, const QString& worldFolder);
     void instanceOpenRequested(const QString& instanceId);
     /// archivePath 为空表示「让宿主弹文件选择框」
@@ -76,8 +75,8 @@ class MapGalleryPage : public QWidget {
     QLabel* m_confidence = nullptr;
     QLabel* m_stats = nullptr;
     QLabel* m_evidence = nullptr;
-    /// 一包多世界时让玩家选进哪个（单世界时隐藏）
-    QComboBox* m_worldCombo = nullptr;
+    /// 当前条目要进的世界目录：固定取第一个存档（2026-11-29 去掉世界下拉）
+    QString m_worldFolder;
     QPushButton* m_launchButton = nullptr;
     QPushButton* m_openButton = nullptr;
 
