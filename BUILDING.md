@@ -43,7 +43,7 @@ cmake --build --preset win-local
 ## 3. 跑测试
 
 ```powershell
-# 全套（约 20–35 秒）。Qt 的 bin 必须在 PATH 里，否则整套 0xc0000135
+# 全套（约 20–30 秒）。Qt 的 bin 必须在 PATH 里，否则整套 0xc0000135
 $env:PATH = "<Qt>/bin;$PWD/build/win-local/vcpkg_installed/x64-windows/bin;" + $env:PATH
 ctest --test-dir build/win-local -C Debug
 
