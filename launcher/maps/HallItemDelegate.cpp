@@ -153,17 +153,23 @@ void HallItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     y += titleMetrics.height() + kLineGap;
 
     // ── chip 行：系列 / 版本 / 难度 / 时长（细边框、不填充）──
-    QStringList chips;
+    // 文本与"要不要强调"分开存：原来是拿 `text == "已入库"` 反推状态，
+    // 文案一改（加个数量、改个措辞）颜色就静默失效，而且读代码的人看不出这里在判状态。
+    struct Chip {
+        QString text;
+        bool emphasized = false;
+    };
+    QList<Chip> chips;
     if (inLibrary)
-        chips.append(QStringLiteral("已入库"));
+        chips.append({ QStringLiteral("已入库"), true });
     if (!item.series.isEmpty())
-        chips.append(item.series);
+        chips.append({ item.series, false });
     if (!item.version.isEmpty())
-        chips.append(item.version);
+        chips.append({ item.version, false });
     if (!item.difficulty.isEmpty())
-        chips.append(difficultyLabel(item.difficulty));
+        chips.append({ difficultyLabel(item.difficulty), false });
     if (!item.length.isEmpty())
-        chips.append(lengthLabel(item.length));
+        chips.append({ lengthLabel(item.length), false });
 
     if (!chips.isEmpty()) {
         QFont chipFont = option.font;
@@ -172,13 +178,13 @@ void HallItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
         const int chipHeight = chipMetrics.height() + 2 /*padding*/ + 2 /*border*/;
         painter->setFont(chipFont);
         int x = textLeft;
-        for (const auto& text : chips) {
-            const int chipWidth = chipMetrics.horizontalAdvance(text) + 2 * 6 + 2;
+        for (const Chip& chip : chips) {
+            const int chipWidth = chipMetrics.horizontalAdvance(chip.text) + 2 * 6 + 2;
             if (x + chipWidth > textLeft + textWidth)
                 break;  // 一行放不下就截断，和原来 QHBoxLayout 的溢出行为一致（不换行）
             const QRect chipRect(x, y, chipWidth, chipHeight);
             // 「已入库」是唯一带颜色的 chip：它回答"我有没有"，别的只是描述
-            QColor color = text == QStringLiteral("已入库") ? accent : body;
+            QColor color = chip.emphasized ? accent : body;
             QColor fill = color;
             fill.setAlpha(36);
             QColor border = color;
@@ -188,7 +194,7 @@ void HallItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
             painter->setBrush(fill);
             painter->drawRoundedRect(chipRect, 4, 4);
             painter->setPen(color);
-            painter->drawText(chipRect, Qt::AlignCenter, text);
+            painter->drawText(chipRect, Qt::AlignCenter, chip.text);
             x += chipWidth + 4;
         }
         painter->setBrush(Qt::NoBrush);

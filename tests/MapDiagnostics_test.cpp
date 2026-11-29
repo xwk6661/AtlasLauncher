@@ -189,6 +189,24 @@ class MapDiagnosticsTest : public QObject {
         QVERIFY(report.contains(QStringLiteral("没有日志")));
     }
 
+    /// 数据根里的 Windows 用户名要换成 `<user>`：诊断包的用途就是贴到公开 issue 上
+    void reportMasksUserName()
+    {
+        maps::MapDiagnostics::Input input;
+        input.dataRoot = QStringLiteral("C:/Users/alice/AppData/Roaming/Atlas/Atlas");
+        const auto plan = maps::MapDiagnostics::plan(input);
+        QCOMPARE(plan.entries.size(), 1);
+        const QString report = QString::fromUtf8(plan.entries.first().data);
+        QVERIFY(report.contains(QStringLiteral("C:/Users/<user>/AppData")));
+        QVERIFY(!report.contains(QStringLiteral("alice")));
+
+        // 便携安装（exe 旁）原样保留 —— 这条路径本身就是排错时要看的信息
+        maps::MapDiagnostics::Input portable;
+        portable.dataRoot = QStringLiteral("E:/Program File/AtlasLaucher");
+        const auto portablePlan = maps::MapDiagnostics::plan(portable);
+        QVERIFY(QString::fromUtf8(portablePlan.entries.first().data).contains(QStringLiteral("E:/Program File/AtlasLaucher")));
+    }
+
     /// 关键行只留最后 limit 条，顺序不变
     void keyLinesAreFilteredAndCapped()
     {

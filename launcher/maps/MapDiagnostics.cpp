@@ -24,6 +24,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QRegularExpression>
 #include <QSet>
 #include <QSysInfo>
 #include <QTextStream>
@@ -101,11 +102,11 @@ QByteArray readTail(const QString& path, int cap, bool* truncated, qint64* sourc
     if (info.size() <= cap)
         return file.readAll();
 
+    if (!file.seek(info.size() - cap))
+        return file.readAll();  // 退化成"读全文"，那就不是截断 —— 别让 report 标成已截断
+
     if (truncated != nullptr)
         *truncated = true;
-
-    if (!file.seek(info.size() - cap))
-        return file.readAll();
 
     QByteArray data = file.read(cap);
     const int newline = data.indexOf('\n');
@@ -123,6 +124,26 @@ QString readText(const QString& path)
     if (!file.open(QIODevice::ReadOnly))
         return {};
     return QString::fromUtf8(file.readAll());
+}
+
+/**
+ * 把路径里的「用户名段」换成 `<user>`。
+ *
+ * 诊断包的用途就是**贴到公开 issue 上**，而数据根在非便携安装时是
+ * `C:\Users\<Windows 账户名>\AppData\Roaming\Atlas\Atlas` —— 账户名经常就是玩家的真名。
+ * 文档承诺的是"不含账号"，路径里带出去的名字算同一件事。
+ *
+ * 只管 `Users` / `home` 这两段（Windows 与 Linux 的标准位置）；
+ * 便携安装（`E:/Program File/AtlasLaucher`）原样保留，那本来就是有用信息。
+ */
+QString maskUserPath(const QString& path)
+{
+    static const QRegularExpression winUsers(QStringLiteral("([\\\\/])Users([\\\\/])([^\\\\/]+)"));
+    static const QRegularExpression posixHome(QStringLiteral("([\\\\/])home([\\\\/])([^\\\\/]+)"));
+    QString masked = path;
+    masked.replace(winUsers, QStringLiteral("\\1Users\\2<user>"));
+    masked.replace(posixHome, QStringLiteral("\\1home\\2<user>"));
+    return masked;
 }
 
 /// `instance.cfg` 是 INI，取一个键的原始值就够了（不值得为它拉 INIFile 进来）
@@ -319,11 +340,11 @@ MapDiagnostics::Plan MapDiagnostics::plan(const Input& input)
     out << "启动器版本: " << (input.launcherVersion.isEmpty() ? QStringLiteral("unknown") : input.launcherVersion) << "\n";
     out << "Qt: 编译 " << QLatin1String(QT_VERSION_STR) << " / 运行 " << QLatin1String(qVersion()) << "\n";
     out << "系统: " << QSysInfo::prettyProductName() << " / " << QSysInfo::currentCpuArchitecture() << "\n";
-    out << "数据根: " << input.dataRoot << "\n";
+    out << "数据根: " << maskUserPath(input.dataRoot) << "\n";
     if (!input.extraNotes.isEmpty()) {
         out << "\n== 调用方上下文 ==\n";
         for (const QString& line : input.extraNotes.split(QLatin1Char('\n')))
-            out << "  " << line << "\n";
+            out << "  " << maskUserPath(line) << "\n";
     }
 
     out << "\n== 实例（" << input.instanceRoots.size() << " 个目录，其中地图实例 " << mapCount << " 个）==\n";
@@ -380,10 +401,13 @@ MapDiagnostics::Plan MapDiagnostics::plan(const Input& input)
 
     out << "\n== 说明 ==\n";
     out << "本包不含账号（accounts.json）、启动器配置（atlas.cfg）与任何游戏内容。\n";
+    out << "数据根路径里的用户名已替换成 <user>（诊断包常被贴到公开 issue 上）。\n";
     if (plan.notes.isEmpty())
         out << "没有需要说明的截断或缺项。\n";
+    // notes 里也会带绝对路径（"没找到 logs/ 目录：C:/Users/…"、"X 只收了尾部（原 …）"），
+    // 界面上给玩家看不需要脱敏，落进 report.txt 就必须脱敏 —— 所以在这层过滤
     for (const QString& note : plan.notes)
-        out << "- " << note << "\n";
+        out << "- " << maskUserPath(note) << "\n";
     out.flush();
 
     Entry reportEntry;
@@ -415,8 +439,10 @@ Result<int> MapDiagnostics::write(const Plan& plan, const QString& outPath)
     for (const Entry& entry : plan.entries) {
         if (const auto added = zip.addFile(entry.zipPath, entry.data); !added) {
             const QString error = added.error();
-            // 先关再删：Windows 上打开着的文件删不掉，残包比没有更糟
-            zip.close();
+            // 先关再删：Windows 上打开着的文件删不掉，残包比没有更糟。
+            // close() 是 [[nodiscard]]，但这里的结果没意义 —— 文件马上就要删掉，
+            // 它"关失败"只说明连收尾都没成功，错误原因用上面那条更准。
+            (void)zip.close();
             FS::deletePath(outPath);
             return std::unexpected{ QStringLiteral("写入 %1 失败：%2").arg(entry.zipPath, error) };
         }

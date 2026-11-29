@@ -418,6 +418,19 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     // handle newly added instances
     connect(APPLICATION->instances(), &InstanceList::instanceSelectRequest, this, &MainWindow::instanceSelectRequest);
 
+    /**
+     * 总游戏时长要跟着实例走，而不是跟着"谁被选中"走。
+     *
+     * `BaseInstance::setMinecraftRunning(false)` 写完 `totalTimePlayed` 会 `emit propertiesChanged()`
+     * （`BaseInstance.cpp:319`），经 `InstanceList::propertiesChanged()` 变成模型的 `dataChanged`。
+     * 原来是靠"选中实例 / 关设置页"顺手刷一次，所以**玩完退出游戏回到启动器，那个数还是启动前的**
+     * ——玩家眼里就是"统计不更新"。增删实例同理。
+     *
+     * 代价是每次 `dataChanged` 都重算一遍（本机 17 个实例，只读内存里的设置对象）。
+     */
+    connect(APPLICATION->instances(), &QAbstractItemModel::dataChanged, this, [this] { updateStatusCenter(); });
+    connect(APPLICATION->instances(), &InstanceList::instancesChanged, this, &MainWindow::updateStatusCenter);
+
     // When the global settings page closes, we want to know about it and update our state
     connect(APPLICATION, &Application::globalSettingsApplied, this, &MainWindow::globalSettingsClosed);
 
@@ -2730,6 +2743,10 @@ void MainWindow::updateStatusCenter()
         m_statusCenter->setText(
             tr("Total playtime: %1")
                 .arg(Time::prettifyDuration(timePlayed, APPLICATION->settings()->get("ShowGameTimeWithoutDays").toBool())));
+    } else {
+        // 归零也要写出来：原来 0 走不进上面那个分支，标签会**一直留着上一次的数**。
+        // 删掉最后一个实例、或把实例搬空之后，"总时长"不减反而不动，比显示 0 更让人怀疑。
+        m_statusCenter->setText(tr("Total playtime: 0s"));
     }
 }
 // "Instance actions" are actions that require an instance to be selected (i.e. "new instance" is not here)

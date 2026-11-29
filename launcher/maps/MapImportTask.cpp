@@ -358,8 +358,23 @@ Result<> MapImportTask::extractEntry(const QString& entryPath, const QString& ta
     QFile out(targetPath);
     if (!out.open(QIODevice::WriteOnly))
         return std::unexpected{ tr("无法写入 %1：%2").arg(targetPath, out.errorString()) };
-    if (out.write(*data) != data->size())
-        return std::unexpected{ tr("写入 %1 时中断").arg(targetPath) };
+    /**
+     * 写失败要**删掉半成品**：这里落的是模组 jar 与资源包 zip，
+     * 半个文件（磁盘满、被杀进程、U 盘拔了）留在 `mods/` 里，下次启动游戏会直接崩，
+     * 而且崩在游戏里、看上去跟启动器无关。宁可不留，让玩家重装一次。
+     */
+    if (out.write(*data) != data->size()) {
+        const QString why = out.errorString();
+        out.close();
+        FS::deletePath(targetPath);
+        return std::unexpected{ tr("写入 %1 时中断（%2），已删除未写完的文件").arg(targetPath, why) };
+    }
+    if (!out.flush()) {
+        const QString why = out.errorString();
+        out.close();
+        FS::deletePath(targetPath);
+        return std::unexpected{ tr("保存 %1 失败（%2），已删除未写完的文件").arg(targetPath, why) };
+    }
     return {};
 }
 

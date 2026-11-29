@@ -206,6 +206,14 @@ MapLinkService::Result MapLinkService::linkInstance(MinecraftInstance* instance,
     }
 
     const QString root = instance->instanceRoot();
+    /**
+     * 先留一份旧关联：实例文件与库索引是两个文件，写第二个时可能失败
+     * （索引被别的进程占着、磁盘满、`map-library.json` 只读）。
+     * 那时如果什么都不做，就变成「实例页显示已关联、本地库页显示未确认」——
+     * 两边各说各话，而且玩家点哪边都会被覆盖，查起来极难。
+     * 所以失败就回滚实例侧，让两边都回到操作前。
+     */
+    const MapHallLink previous = MapHallLink::load(root);
     MapHallLink link;
     link.slug = slug.trimmed();
     link.title = title;
@@ -224,8 +232,14 @@ MapLinkService::Result MapLinkService::linkInstance(MinecraftInstance* instance,
         MapLibrary library;
         library.reload();
         if (!library.setHallLink(file, link.slug, true)) {
+            QString ignored;
+            if (previous.isValid())
+                previous.save(root, &ignored);
+            else
+                MapHallLink::clear(root);
+            result.changed = 0;
             result.ok = false;
-            result.error = tr("实例已关联，但库索引写入失败（%1）。").arg(QDir::toNativeSeparators(MapLibrary::indexPath()));
+            result.error = tr("库索引写入失败，已回滚实例侧的关联（%1）。").arg(QDir::toNativeSeparators(MapLibrary::indexPath()));
             return result;
         }
     }
@@ -244,7 +258,9 @@ MapLinkService::Result MapLinkService::unlinkInstance(MinecraftInstance* instanc
 
     const QString root = instance->instanceRoot();
     const QString file = libraryFileForInstance(root);
-    const bool hadLink = MapHallLink::load(root).isValid();
+    // 同样要留旧关联：库侧写失败时把实例侧改回原样，别留下"半边解除"
+    const MapHallLink previous = MapHallLink::load(root);
+    const bool hadLink = previous.isValid();
     MapHallLink::clear(root);
     if (hadLink)
         result.changed = 1;
@@ -260,8 +276,20 @@ MapLinkService::Result MapLinkService::unlinkInstance(MinecraftInstance* instanc
                 break;
             }
         }
-        if (!current.isEmpty() && library.setHallLink(file, current, false))
-            ++result.changed;
+        if (!current.isEmpty()) {
+            if (library.setHallLink(file, current, false)) {
+                ++result.changed;
+            } else {
+                QString ignored;
+                if (previous.isValid())
+                    previous.save(root, &ignored);
+                result.changed = 0;
+                result.ok = false;
+                result.error =
+                    tr("库索引写入失败，已回滚解除操作（%1）。").arg(QDir::toNativeSeparators(MapLibrary::indexPath()));
+                return result;  // 净变化为零，不发 changed，免得界面白刷一次
+            }
+        }
     }
 
     emit changed();
