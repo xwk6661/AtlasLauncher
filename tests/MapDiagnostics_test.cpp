@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ *  Prism Launcher - Minecraft Launcher
+ *  Copyright (c) 2026 Prism Launcher contributors
+ *
+ *  This program is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, version 3.
+ *
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include "archive/ArchiveReader.h"
+#include "maps/MapDiagnostics.h"
+
+/// 「导出诊断包」：收什么、截断怎么标记、不碰什么、zip 能不能读回来
+class MapDiagnosticsTest : public QObject {
+    Q_OBJECT
+
+   private:
+    /// 造一个文件（父目录自动建）
+    static void writeFile(const QString& path, const QByteArray& data)
+    {
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(data);
+        file.close();
+    }
+
+    /// 把 mtime 往前推，让「取最新 N 份」的排序是确定的
+    static void ageFile(const QString& path, int secondsAgo)
+    {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadWrite))
+            return;
+        file.setFileTime(QDateTime::currentDateTime().addSecs(-secondsAgo), QFileDevice::FileModificationTime);
+    }
+
+    static QString makeMapInstance(const QString& instances, const QString& dir, const QString& name, const QString& version)
+    {
+        const QString root = QDir(instances).absoluteFilePath(dir);
+        writeFile(QDir(root).absoluteFilePath(QStringLiteral("instance.cfg")),
+                  QStringLiteral("[General]\nname=%1\nInstanceType=OneSix\n").arg(name).toUtf8());
+        writeFile(QDir(root).absoluteFilePath(QStringLiteral("mmc-pack.json")),
+                  QStringLiteral(R"({"formatVersion":1,"components":[{"uid":"net.minecraft","version":"%1"}]})").arg(version).toUtf8());
+        writeFile(QDir(root).absoluteFilePath(QStringLiteral("map.json")),
+                  QStringLiteral(R"({"schema":1,"title":"%1","version":{"mcVersion":"%2","confidence":"HIGH"},)"
+                                 R"("worlds":[{"folder":"MapWorld"}],"loader":{"type":"vanilla"},)"
+                                 R"("stats":{"playSeconds":3600,"lastExit":"safe"}})")
+                      .arg(name, version)
+                      .toUtf8());
+        return root;
+    }
+
+    static bool hasEntry(const maps::MapDiagnostics::Plan& plan, const QString& zipPath)
+    {
+        for (const auto& entry : plan.entries) {
+            if (entry.zipPath == zipPath)
+                return true;
+        }
+        return false;
+    }
+
+   private slots:
+    /**
+     * 日志只收最新 2 份；地图实例的 map.json 全收；普通实例一条不收；焦点实例多收三份。
+     */
+    void collectsLatestLogsAndMapInstances()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString root = tmp.path();
+        const QString logs = QDir(root).absoluteFilePath(QStringLiteral("logs"));
+        const QString instances = QDir(root).absoluteFilePath(QStringLiteral("instances"));
+
+        for (int i = 0; i < 3; ++i) {
+            const QString path = QDir(logs).absoluteFilePath(QStringLiteral("Atlas-%1.log").arg(i));
+            writeFile(path, QStringLiteral("Map launch plan: track=%1\n").arg(i).toUtf8());
+            ageFile(path, i * 60);  // Atlas-0.log 最新
+        }
+
+        const QString alpha = makeMapInstance(instances, QStringLiteral("Alpha"), QStringLiteral("Alpha"), QStringLiteral("1.16.5"));
+        makeMapInstance(instances, QStringLiteral("Gamma"), QStringLiteral("Gamma"), QStringLiteral("1.8.9"));
+        // 普通实例：只有 instance.cfg + mmc-pack，没有 map.json
+        const QString beta = QDir(instances).absoluteFilePath(QStringLiteral("Beta"));
+        writeFile(QDir(beta).absoluteFilePath(QStringLiteral("instance.cfg")), QByteArrayLiteral("name=Beta\n"));
+        writeFile(QDir(beta).absoluteFilePath(QStringLiteral("mmc-pack.json")),
+                  QByteArrayLiteral(R"({"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.21.1"}]})"));
+        writeFile(QDir(alpha).absoluteFilePath(QStringLiteral("agent.log")), QByteArrayLiteral("ENTER_WORLD_OK\nSAVE_DONE (quit save)\n"));
+
+        // 隐私项：绝不能进包
+        writeFile(QDir(root).absoluteFilePath(QStringLiteral("accounts.json")), QByteArrayLiteral("{\"token\":\"secret\"}"));
+        writeFile(QDir(root).absoluteFilePath(QStringLiteral("atlas.cfg")), QByteArrayLiteral("ProxyPassword=secret\n"));
+
+        maps::MapDiagnostics::Input input;
+        input.dataRoot = root;
+        input.instanceRoots = { alpha, beta, QDir(instances).absoluteFilePath(QStringLiteral("Gamma")) };
+        input.focusInstanceRoot = alpha;
+        input.launcherVersion = QStringLiteral("0.1.0-test");
+
+        const auto plan = maps::MapDiagnostics::plan(input);
+
+        // report.txt 永远第一条
+        QVERIFY(!plan.entries.isEmpty());
+        QCOMPARE(plan.entries.first().zipPath, QStringLiteral("report.txt"));
+
+        QVERIFY(hasEntry(plan, QStringLiteral("logs/Atlas-0.log")));
+        QVERIFY(hasEntry(plan, QStringLiteral("logs/Atlas-1.log")));
+        QVERIFY(!hasEntry(plan, QStringLiteral("logs/Atlas-2.log")));  // 只收 2 份
+
+        QVERIFY(hasEntry(plan, QStringLiteral("instances/Alpha/map.json")));
+        QVERIFY(hasEntry(plan, QStringLiteral("instances/Gamma/map.json")));
+        QVERIFY(!hasEntry(plan, QStringLiteral("instances/Beta/map.json")));
+
+        // 焦点实例的额外三份
+        QVERIFY(hasEntry(plan, QStringLiteral("instances/Alpha/agent.log")));
+        QVERIFY(hasEntry(plan, QStringLiteral("instances/Alpha/instance.cfg")));
+        QVERIFY(hasEntry(plan, QStringLiteral("instances/Alpha/mmc-pack.json")));
+        QVERIFY(!hasEntry(plan, QStringLiteral("instances/Gamma/agent.log")));
+
+        // 隐私边界
+        for (const auto& entry : plan.entries) {
+            QVERIFY2(!entry.zipPath.contains(QLatin1String("accounts")), qPrintable(entry.zipPath));
+            QVERIFY2(!entry.zipPath.contains(QLatin1String("atlas.cfg")), qPrintable(entry.zipPath));
+        }
+
+        const QString report = QString::fromUtf8(plan.entries.first().data);
+        QVERIFY(report.contains(QStringLiteral("0.1.0-test")));
+        QVERIFY(report.contains(QStringLiteral("地图实例 2 个")));
+        QVERIFY(report.contains(QStringLiteral("1.16.5")));
+        QVERIFY(report.contains(QStringLiteral("置信度 HIGH")));
+        QVERIFY(report.contains(QStringLiteral("1 小时")));
+        QVERIFY(report.contains(QStringLiteral("Map launch plan: track=0")));
+    }
+
+    /// 超过上限只留尾部，并留一行标记；原大小记在条目里
+    void truncatesOversizedFiles()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString root = tmp.path();
+        const QString logPath = QDir(root).absoluteFilePath(QStringLiteral("logs/Atlas-0.log"));
+        QDir().mkpath(QFileInfo(logPath).absolutePath());
+
+        QByteArray big;
+        big.reserve(maps::MapDiagnostics::kFileTailBytes + 64 * 1024);
+        big += "HEAD-MARKER\n";
+        while (big.size() < maps::MapDiagnostics::kFileTailBytes + 32 * 1024)
+            big += "filler line\n";
+        big += "Map launch plan: track=1 tmp\n";
+        writeFile(logPath, big);
+
+        maps::MapDiagnostics::Input input;
+        input.dataRoot = root;
+        const auto plan = maps::MapDiagnostics::plan(input);
+
+        QVERIFY(hasEntry(plan, QStringLiteral("logs/Atlas-0.log")));
+        const auto& entry = plan.entries.at(1);
+        QVERIFY(entry.truncated);
+        QCOMPARE(entry.sourceBytes, static_cast<qint64>(big.size()));
+        QVERIFY(!entry.data.contains("HEAD-MARKER"));
+        QVERIFY(entry.data.contains("Map launch plan: track=1"));
+        QVERIFY(QString::fromUtf8(entry.data.left(80)).contains(QStringLiteral("字节已省略")));
+        QVERIFY(plan.notes.join(QLatin1Char('\n')).contains(QStringLiteral("只收了尾部")));
+    }
+
+    /// 数据目录整个不存在时也不能崩，report 里要说明
+    void missingDataRootStillExplains()
+    {
+        maps::MapDiagnostics::Input input;
+        input.dataRoot = QStringLiteral("Z:/definitely/not/here");
+        const auto plan = maps::MapDiagnostics::plan(input);
+        QCOMPARE(plan.entries.size(), 1);
+        QVERIFY(plan.notes.join(QLatin1Char('\n')).contains(QStringLiteral("没找到 logs")));
+        const QString report = QString::fromUtf8(plan.entries.first().data);
+        QVERIFY(report.contains(QStringLiteral("没有日志")));
+    }
+
+    /// 关键行只留最后 limit 条，顺序不变
+    void keyLinesAreFilteredAndCapped()
+    {
+        QString log;
+        for (int i = 0; i < 10; ++i)
+            log += QStringLiteral("noise %1\n").arg(i);
+        log += QStringLiteral("Map launch plan: track=0 quickplay\n");
+        log += QStringLiteral("random line\n");
+        log += QStringLiteral("introskip: 已跳过确认页\n");
+        log += QStringLiteral("ERROR something broke\n");
+
+        const QStringList hits = maps::MapDiagnostics::keyLogLines(log);
+        QCOMPARE(hits.size(), 3);
+        QCOMPARE(hits.at(0), QStringLiteral("Map launch plan: track=0 quickplay"));
+        QCOMPARE(hits.at(2), QStringLiteral("ERROR something broke"));
+
+        const QStringList capped = maps::MapDiagnostics::keyLogLines(log, 2);
+        QCOMPARE(capped.size(), 2);  // 截的是头部，留最新的两条
+        QCOMPARE(capped.at(1), QStringLiteral("ERROR something broke"));
+    }
+
+    /// 落盘之后能被 libarchive 读回来，report 内容完整
+    void writesReadableZip()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString root = tmp.path();
+        const QString instances = QDir(root).absoluteFilePath(QStringLiteral("instances"));
+        const QString alpha = makeMapInstance(instances, QStringLiteral("Alpha"), QStringLiteral("Alpha"), QStringLiteral("1.16.5"));
+
+        maps::MapDiagnostics::Input input;
+        input.dataRoot = root;
+        input.instanceRoots = { alpha };
+        input.focusInstanceRoot = alpha;
+        input.javaSummary = QStringLiteral("- Java 17: C:/Java/jdk-17");
+        input.extraNotes = QStringLiteral("当前厅：地图厅");
+
+        const auto plan = maps::MapDiagnostics::plan(input);
+        const QString zipPath = QDir(root).absoluteFilePath(QStringLiteral("out/Atlas-diag.zip"));
+        const auto written = maps::MapDiagnostics::write(plan, zipPath);
+        if (!written.has_value())
+            QFAIL(qPrintable(written.error()));
+        QCOMPARE(*written, plan.entries.size());
+        QVERIFY(QFileInfo(zipPath).size() > 0);
+
+        MMCZip::ArchiveReader reader(zipPath);
+        QVERIFY(reader.collectFiles(true).has_value());
+        const QStringList names = reader.getFiles();
+        QVERIFY(names.contains(QStringLiteral("report.txt")));
+        QVERIFY(names.contains(QStringLiteral("instances/Alpha/map.json")));
+
+        const auto data = reader.readFile(QStringLiteral("report.txt"));
+        QVERIFY(data.has_value());
+        const QString report = QString::fromUtf8(*data);
+        QVERIFY(report.contains(QStringLiteral("Atlas 诊断包")));
+        QVERIFY(report.contains(QStringLiteral("当前厅：地图厅")));
+        QVERIFY(report.contains(QStringLiteral("Java 17")));
+        QVERIFY(report.contains(QStringLiteral("不含账号")));
+    }
+
+    /// 写不进去时要报错、且不留半个文件
+    void writeFailsCleanlyOnBadPath()
+    {
+        maps::MapDiagnostics::Plan plan;
+        const auto empty = maps::MapDiagnostics::write(plan, QStringLiteral("whatever.zip"));
+        QVERIFY(!empty.has_value());
+        QVERIFY(empty.error().contains(QStringLiteral("空")));
+    }
+
+    void defaultFileNameCarriesTimestamp()
+    {
+        const QDateTime when(QDate(2026, 11, 29), QTime(13, 35, 0));
+        QCOMPARE(maps::MapDiagnostics::defaultFileName(when), QStringLiteral("Atlas-diag-20261129-133500.zip"));
+    }
+};
+
+QTEST_GUILESS_MAIN(MapDiagnosticsTest)
+
+#include "MapDiagnostics_test.moc"

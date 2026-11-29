@@ -992,5 +992,21 @@
  "只改当前这个厅；两个厅各记一份": "Only changes this hall; each hall remembers its own",
  "按名称": "By name",
  "按最后启动": "By last launch",
- "按游玩时长": "By playtime"
+ "按游玩时长": "By playtime",
+ "诊断": "Diagnostics",
+ "导出诊断包…": "Export diagnostic bundle…",
+ "收集启动器日志、各地图实例的 map.json、当前实例的 agent.log，外加一份环境报告。\n不含账号文件与任何游戏内容，包可以直接附在 issue 里。": "Collects the launcher logs, each map instance's map.json, the focused instance's agent.log and an environment report.\nNo account files and no game content; the bundle can be attached to an issue as-is.",
+ "全局 Java 路径：%1": "Global Java path: %1",
+ "（还没扫描过 Java 列表，本次只记录全局路径）": "(The Java list has not been scanned yet; only the global path is recorded)",
+ "界面语言：%1": "UI language: %1",
+ "分厅显示：%1": "Separate halls: %1",
+ "开": "On",
+ "关": "Off",
+ "焦点实例：%1": "Focused instance: %1",
+ "（无）": "(none)",
+ "保存诊断包": "Save diagnostic bundle",
+ "Zip 压缩包 (*.zip)": "Zip archive (*.zip)",
+ "正在打包…": "Packing…",
+ "导出失败：%1": "Export failed: %1",
+ "已导出 %1 个文件（%2 KB）：%3": "Exported %1 files (%2 KB): %3"
 }

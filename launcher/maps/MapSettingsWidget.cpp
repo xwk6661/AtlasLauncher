@@ -17,6 +17,7 @@
  */
 #include "MapSettingsWidget.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
@@ -35,12 +36,15 @@
 
 #include "Application.h"
 #include "BaseVersionList.h"
+#include "BuildConfig.h"
 #include "HallAPI.h"
 #include "HallProxy.h"
 #include "JavaRecommend.h"
 #include "MapCoverLoader.h"
+#include "MapDiagnostics.h"
 #include "MapTheme.h"
 #include "MapStyle.h"
+#include "java/JavaInstall.h"
 #include "java/JavaInstallList.h"
 #include "minecraft/MinecraftInstance.h"
 #include "settings/SettingsObject.h"
@@ -475,6 +479,107 @@ void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
     for (auto* box : { m_showNotes, m_showWorlds, m_showServers, m_showOtherLogs })
         tabsLayout->addWidget(box);
     layout->addWidget(tabsBox);
+
+    /**
+     * ── 诊断 ──
+     *
+     * 「停在主菜单」「进图黑屏」这两类失败各自只需要一两条关键行，但玩家不知道该发哪个文件
+     * （常常发游戏目录的 `latest.log`，而不是启动器的 `Atlas-0.log`；也常忘了实例根的 `agent.log`）。
+     * 所以这里给一个按钮，把日志 + 各实例 `map.json` + 当前实例的 `agent.log` + 一份环境报告
+     * 打成一个 zip —— 也就是 [07 §2](07-发布清单.md) 的发布阻断项 #1。
+     *
+     * 实例清单直接列 `instances/` 目录，不走 `InstanceList`：出问题时实例列表本身也可能是不全的。
+     */
+    auto* diagBox = new QGroupBox(tr("诊断"), parent);
+    auto* diagLayout = new QVBoxLayout(diagBox);
+    diagLayout->setSpacing(ui::kSpaceS);
+
+    auto* diagRow = new QHBoxLayout();
+    auto* exportButton = new QPushButton(tr("导出诊断包…"), diagBox);
+    auto* diagResult = new QLabel(diagBox);
+    diagResult->setWordWrap(true);
+    diagResult->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    diagRow->addWidget(exportButton);
+    diagRow->addWidget(diagResult, 1);
+    diagLayout->addLayout(diagRow);
+    diagLayout->addWidget(ui::makeMuted(tr("收集启动器日志、各地图实例的 map.json、当前实例的 agent.log，外加一份环境报告。\n"
+                                           "不含账号文件与任何游戏内容，包可以直接附在 issue 里。"),
+                                        diagBox));
+    layout->addWidget(diagBox);
+
+    connect(exportButton, &QPushButton::clicked, this, [this, exportButton, diagResult] {
+        const QString dataRoot = APPLICATION->dataRoot();
+        const QString instancesDir = QDir(dataRoot).absoluteFilePath(QStringLiteral("instances"));
+
+        MapDiagnostics::Input input;
+        input.dataRoot = dataRoot;
+        for (const QFileInfo& info : QDir(instancesDir).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name))
+            input.instanceRoots.append(info.absoluteFilePath());
+
+        // 焦点实例 = 这个设置页对应的实例，或主窗口当前选中的那个
+        QString focus = m_instance != nullptr ? m_instance->instanceRoot() : QString();
+        if (focus.isEmpty()) {
+            const QString selected = APPLICATION->settings()->get("SelectedInstance").toString();
+            if (!selected.isEmpty())
+                focus = QDir(instancesDir).absoluteFilePath(selected);
+        }
+        input.focusInstanceRoot = focus;
+
+        input.launcherVersion = QStringLiteral("%1.%2.%3")
+                                    .arg(BuildConfig.VERSION_MAJOR)
+                                    .arg(BuildConfig.VERSION_MINOR)
+                                    .arg(BuildConfig.VERSION_PATCH);
+        if (!BuildConfig.VERSION_CHANNEL.isEmpty())
+            input.launcherVersion += QStringLiteral("（channel: %1）").arg(BuildConfig.VERSION_CHANNEL);
+        if (!BuildConfig.LAUNCHER_GIT.isEmpty())
+            input.launcherVersion += QStringLiteral("（git: %1）").arg(BuildConfig.LAUNCHER_GIT);
+
+        QStringList javaLines;
+        const QString globalJava = APPLICATION->settings()->get("JavaPath").toString();
+        javaLines << tr("全局 Java 路径：%1").arg(globalJava.isEmpty() ? tr("（未设置）") : globalJava);
+        if (auto* javas = APPLICATION->javalist(); javas != nullptr && javas->isLoaded() && javas->count() > 0) {
+            for (int i = 0; i < javas->count(); ++i) {
+                const auto install = std::dynamic_pointer_cast<JavaInstall>(javas->at(i));
+                if (install == nullptr)
+                    continue;
+                javaLines << QStringLiteral("- %1 ｜ %2 ｜ %3").arg(install->id.toString(), install->arch, install->path);
+            }
+        } else {
+            javaLines << tr("（还没扫描过 Java 列表，本次只记录全局路径）");
+        }
+        input.javaSummary = javaLines.join(QLatin1Char('\n'));
+
+        QStringList context;
+        context << tr("界面语言：%1").arg(APPLICATION->settings()->get("Language").toString());
+        context << tr("分厅显示：%1").arg(APPLICATION->settings()->get("SeparateInstanceHalls").toBool() ? tr("开") : tr("关"));
+        context << tr("焦点实例：%1")
+                       .arg(focus.isEmpty() ? tr("（无）")
+                                            : QDir(dataRoot).relativeFilePath(focus));
+        input.extraNotes = context.join(QLatin1Char('\n'));
+
+        const QString defaultPath =
+            QDir(QDir(dataRoot).absoluteFilePath(QStringLiteral("diagnostics")))
+                .absoluteFilePath(MapDiagnostics::defaultFileName(QDateTime::currentDateTime()));
+        const QString outPath = QFileDialog::getSaveFileName(this, tr("保存诊断包"), defaultPath, tr("Zip 压缩包 (*.zip)"));
+        if (outPath.isEmpty())
+            return;
+
+        exportButton->setEnabled(false);
+        diagResult->setText(tr("正在打包…"));
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const auto plan = MapDiagnostics::plan(input);
+        const auto written = MapDiagnostics::write(plan, outPath);
+        QApplication::restoreOverrideCursor();
+        exportButton->setEnabled(true);
+
+        if (!written.has_value()) {
+            diagResult->setText(tr("导出失败：%1").arg(written.error()));
+            return;
+        }
+        diagResult->setText(tr("已导出 %1 个文件（%2 KB）：%3")
+                                .arg(*written)
+                                .arg(QString::number(QFileInfo(outPath).size() / 1024.0, 'f', 1), outPath));
+    });
 
     auto* hint = new QLabel(tr("地图库保存导入过的原始压缩包（重装要用）；下载页仍然交给系统浏览器。\n"
                                "大厅接口在部分网络下会被重置 —— 「通道 = 自动」会改用本机浏览器去取（不需要代理）。"),

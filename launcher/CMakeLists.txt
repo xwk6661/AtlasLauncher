@@ -755,6 +755,8 @@ endif()
 set(MAPS_SOURCES
     maps/MapTypes.h
     maps/MapHall.h
+    maps/MapDiagnostics.h
+    maps/MapDiagnostics.cpp
     maps/MapTextUtils.h
     maps/MapTextUtils.cpp
     maps/MapOptionsTxt.h
