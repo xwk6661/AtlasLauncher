@@ -329,7 +329,7 @@ void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
                                    "关掉后退回一个网格混排所有实例的旧样子（工具栏上的切换器会隐藏）。"));
     hallsLayout->addWidget(m_separateHalls);
     hallsLayout->addWidget(
-        ui::makeMuted(tr("用工具栏右侧的切换器切换，快捷键 Ctrl+1 / Ctrl+2；停在哪个厅会被记住。"), hallsBox));
+        ui::makeMuted(tr("用工具栏右侧的切换器切换，或走「视图」菜单；停在哪个厅会被记住。"), hallsBox));
     layout->addWidget(hallsBox);
 
     // ── 地图库目录 ──

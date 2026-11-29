@@ -117,8 +117,10 @@ void HallItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     painter->save();
     painter->setClipRect(option.rect);
 
+    const bool selected = (option.state & QStyle::State_Selected) != 0;
+
     // 选中底色与原生行一致（原来行是 item-widget、背景透明，选中底色照样透出来）
-    if (option.state & QStyle::State_Selected)
+    if (selected)
         painter->fillRect(option.rect, option.palette.color(QPalette::Highlight));
 
     const QRect content = option.rect.adjusted(kMarginX, kMarginY, -kMarginX, -kMarginY);
@@ -137,9 +139,21 @@ void HallItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
         return;
     }
 
-    const QColor body = ui::bodyTextColor();
-    const QColor accent = ui::accentColor();
+    /**
+     * 两种颜色都**不跟着 accent 走**。
+     *
+     * accent 就是 palette 的 Highlight —— 选中行的**底色**。chip 与正文都跟着它走时，
+     * 选中行是"同色字压同色底"（Fusion 的蓝底下蓝字直接看不见），未选中的行反倒最显眼，
+     * 等于把"选中"这件事盖掉。「已入库」改用成功绿（语义也更对：这个我有），
+     * 选中行的正文改用 HighlightedText —— 后者是该主题自己保证过对比度的那支颜色，
+     * 深色 / 浅色 / 自定义主题都不用再单独判明暗。
+     */
     const QColor muted = option.palette.color(QPalette::Disabled, QPalette::WindowText);
+    const QColor highlightText = option.palette.color(QPalette::HighlightedText);
+    const QColor textColor = selected ? highlightText : option.palette.color(QPalette::Text);
+    QColor mutedColor = selected ? highlightText : muted;
+    if (selected)
+        mutedColor.setAlpha(170);  // 选中行上仍要分主次，靠透明度而不是换色
 
     int y = content.top();
 
@@ -147,7 +161,7 @@ void HallItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     const QFont titleFont = ui::cardTitleFont(option.font);
     const QFontMetrics titleMetrics(titleFont);
     painter->setFont(titleFont);
-    painter->setPen(option.palette.color(QPalette::Text));
+    painter->setPen(textColor);
     painter->drawText(QRect(textLeft, y, textWidth, titleMetrics.height()), Qt::AlignLeft | Qt::AlignVCenter,
                       titleMetrics.elidedText(item.title, Qt::ElideRight, textWidth));
     y += titleMetrics.height() + kLineGap;
@@ -183,8 +197,9 @@ void HallItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
             if (x + chipWidth > textLeft + textWidth)
                 break;  // 一行放不下就截断，和原来 QHBoxLayout 的溢出行为一致（不换行）
             const QRect chipRect(x, y, chipWidth, chipHeight);
-            // 「已入库」是唯一带颜色的 chip：它回答"我有没有"，别的只是描述
-            QColor color = chip.emphasized ? accent : body;
+            // 「已入库」是唯一带颜色的 chip：它回答"我有没有"，别的只是描述。
+            // 绿与选中底色的冲突由 `inLibraryChipColor` 一处判掉（含"强调色本身就是绿"的主题）。
+            QColor color = chip.emphasized ? ui::inLibraryChipColor(option.palette, selected) : textColor;
             QColor fill = color;
             fill.setAlpha(36);
             QColor border = color;
@@ -212,7 +227,7 @@ void HallItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
 
     painter->setFont(option.font);
     const QFontMetrics metrics(option.font);
-    painter->setPen(muted);
+    painter->setPen(mutedColor);
     if (!stats.isEmpty()) {
         painter->drawText(QRect(textLeft, y, textWidth, metrics.height()), Qt::AlignLeft | Qt::AlignVCenter,
                           metrics.elidedText(stats.join(QStringLiteral("  ·  ")), Qt::ElideRight, textWidth));

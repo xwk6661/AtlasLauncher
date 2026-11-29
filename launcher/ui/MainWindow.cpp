@@ -305,7 +305,21 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         // 「帮助」整条指向上游 wiki；没有自己的文档站时留空，菜单项与工具栏入口一起藏起来
         ui->actionOpenWiki->setVisible(!BuildConfig.WIKI_URL.isEmpty());
 
-        ui->actionCheckUpdate->setVisible(APPLICATION->updaterEnabled());
+        /**
+         * 「检查更新」两种情况下都要能点：
+         *   · 有 updater（`Launcher_BUILD_UPDATER=YES`）—— 走 Qt 更新器；
+         *   · 没有 updater（0.1.0 的便携包就是这样）—— 打开本仓库的 Releases 页，玩家自己下新包。
+         *
+         * 原来只有 `setVisible(updaterEnabled())`：没 updater 时入口**整个消失**，首版有 bug
+         * 玩家只能靠口碑找新包（[07 §2](07-发布清单.md) 阻断项 #2）。
+         *
+         * 为什么不接自更新：便携包没有安装器、也没有代码签名，自动替换 exe 只会让 SmartScreen
+         * 的提示更可疑；多花一次点击换"不会自己把启动器换成坏版本"。
+         */
+        ui->actionCheckUpdate->setVisible(APPLICATION->updaterEnabled() || !BuildConfig.LAUNCHER_GIT.isEmpty());
+        if (!APPLICATION->updaterEnabled() && !BuildConfig.LAUNCHER_GIT.isEmpty()) {
+            ui->actionCheckUpdate->setToolTip(tr("打开 Releases 页，下载最新版本的便携包"));
+        }
 
 #ifndef Q_OS_MAC
         ui->actionAddToPATH->setVisible(false);
@@ -490,7 +504,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     {
         m_hallTabs = new maps::InstanceHallTabs(ui->mainToolBar);
         m_hallTabs->setObjectName(QStringLiteral("instanceHallTabs"));
-        m_hallTabs->setToolTip(tr("地图厅只显示地图实例，整合厅只显示整合包等普通实例（Ctrl+1 / Ctrl+2）"));
+        m_hallTabs->setToolTip(tr("地图厅只显示地图实例，整合厅只显示整合包等普通实例"));
         m_hallTabsAction = ui->mainToolBar->insertWidget(ui->actionAccountsButton, m_hallTabs);
         connect(m_hallTabs, &maps::InstanceHallTabs::hallChanged, this, &MainWindow::setActiveHall);
 
@@ -499,17 +513,18 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         hallGap->setFixedWidth(6);
         m_hallGapAction = ui->mainToolBar->insertWidget(ui->actionAccountsButton, hallGap);
 
-        // 快捷键做成 View 菜单里的动作：工具栏被藏掉（"用菜单栏代替工具栏"）时
-        // 还能切厅；同时用户能在菜单里发现这两个入口。
+        // 菜单里也留两个入口：工具栏被藏掉（"用菜单栏代替工具栏"）时还能切厅，
+        // 平时用户也能在菜单里发现。
+        //
+        // **故意不给快捷键**：Ctrl+1…Ctrl+9 在账号菜单里已经占给"切换账号"了
+        // （见本文件 `updateAccounts` 段），两边同时挂 Ctrl+1 / Ctrl+2 会变成
+        // ambiguous shortcut —— Qt 不报错，只是永远有一边按不动。2026-11-29
+        // 维护者实测就是账号赢了、切厅没反应。
         auto* mapsHallAction = new QAction(tr("地图厅"), this);
-        mapsHallAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+1")));
-        mapsHallAction->setShortcutContext(Qt::WindowShortcut);
         connect(mapsHallAction, &QAction::triggered, this, [this] { setActiveHall(maps::Hall::Maps); });
         ui->viewMenu->addAction(mapsHallAction);
 
         auto* packsHallAction = new QAction(tr("整合厅"), this);
-        packsHallAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+2")));
-        packsHallAction->setShortcutContext(Qt::WindowShortcut);
         connect(packsHallAction, &QAction::triggered, this, [this] { setActiveHall(maps::Hall::Packs); });
         ui->viewMenu->addAction(packsHallAction);
     }
@@ -2223,9 +2238,17 @@ void MainWindow::checkForUpdates()
 {
     if (APPLICATION->updaterEnabled()) {
         APPLICATION->triggerUpdateCheck();
-    } else {
-        qWarning() << "Updater not set up. Cannot check for updates.";
+        return;
     }
+
+    // 没有 updater 时的兜底：把人送到 Releases 页，而不是往日志里写一句就完事
+    if (BuildConfig.LAUNCHER_GIT.isEmpty()) {
+        qWarning() << "Updater not set up and no repository URL; cannot check for updates.";
+        return;
+    }
+    const QString releasesUrl = BuildConfig.LAUNCHER_GIT + QStringLiteral("/releases/latest");
+    qInfo() << "Check for updates: updater disabled, opening" << releasesUrl;
+    DesktopServices::openUrl(QUrl(releasesUrl));
 }
 
 void MainWindow::on_actionSettings_triggered()
@@ -2860,7 +2883,7 @@ void MainWindow::importMapArchive(const QString& archivePath)
         // 这里把"下一步去哪"直接写出来，比只说"没找到世界"有用。
         const QString hint = m_separateHalls
                                  ? tr("这个压缩包里没有找到任何世界。\n"
-                                      "如果它是整合包或资源包，请按 Ctrl+2 切到「整合厅」再导入。")
+                                      "如果它是整合包或资源包，请先切到工具栏右侧的「整合厅」再导入。")
                                  : tr("这个压缩包里没有找到任何世界。");
         CustomMessageBox::selectable(this, tr("导入地图"), hint, QMessageBox::Warning)->show();
         return;

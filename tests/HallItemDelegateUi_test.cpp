@@ -21,6 +21,7 @@
 #include <QTest>
 
 #include "maps/HallItemDelegate.h"
+#include "maps/MapTheme.h"
 
 /**
  * 大厅列表行（delegate）的冒烟：不验观感，只验"画得出来、尺寸对、越界不炸"。
@@ -110,6 +111,30 @@ class HallItemDelegateUiTest : public QObject {
         // 选中行整行铺底色，右上角（文字列右侧的空白处）必须有像素
         QVERIFY(qAlpha(plain.pixel(620, 5)) == 0);
         QVERIFY(qAlpha(selected.pixel(620, 5)) > 0);
+    }
+
+    void inLibraryChipAvoidsAccentColor()
+    {
+        // 强调色是蓝（Fusion 默认）：绿 chip 与底色不同色相，直接用成功绿
+        QPalette blue;
+        blue.setColor(QPalette::Highlight, QColor(0x2a, 0x82, 0xda));
+        blue.setColor(QPalette::HighlightedText, Qt::white);
+        const QColor onBlue = maps::ui::inLibraryChipColor(blue, true);
+        QCOMPARE(onBlue.name(), maps::ui::successColor().name());
+        QVERIFY(onBlue != blue.color(QPalette::Highlight));
+    }
+
+    void inLibraryChipFallsBackOnGreenAccent()
+    {
+        // dark 主题的 Highlight 本身就是绿：绿 chip 落在绿底上等于没有，必须退到 HighlightedText。
+        // 这里直接拿 chip 自己那支绿当底色，不依赖跑测试时用的是深色还是浅色主题。
+        const QColor green = maps::ui::successColor();
+        QPalette sameGreen;
+        sameGreen.setColor(QPalette::Highlight, green);
+        sameGreen.setColor(QPalette::HighlightedText, Qt::black);
+        QCOMPARE(maps::ui::inLibraryChipColor(sameGreen, true).name(), QStringLiteral("#000000"));
+        // 未选中的行没有底色冲突，仍是绿的
+        QCOMPARE(maps::ui::inLibraryChipColor(sameGreen, false).name(), green.name());
     }
 
     void outOfRangeRowDoesNotCrash()

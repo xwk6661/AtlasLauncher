@@ -123,9 +123,40 @@ inline QString warningColorName()
 }
 
 /// 成功提示色（与置信度 High 同一档绿）
+inline QColor successColor()
+{
+    return confidenceColor(Confidence::High);
+}
+
+/// 同上，给需要塞进 QSS 的地方用
 inline QString successColorName()
 {
-    return confidenceColor(Confidence::High).name();
+    return successColor().name();
+}
+
+/**
+ * 「已入库」chip 的前景色。
+ *
+ * 默认成功绿；但**主题的强调色本身就是绿**时（`dark` 主题的 Highlight 是 `#96db59`），
+ * 选中行整行铺的就是这个绿，绿 chip 落在绿底上等于没有 —— 这时换成 HighlightedText，
+ * 那是主题自己保证过对比度的那支颜色，不用我们再判明暗。
+ *
+ * `selected` 只影响这一支：未选中的行不需要考虑底色。
+ */
+inline QColor inLibraryChipColor(const QPalette& palette, bool selected)
+{
+    const QColor green = successColor();
+    if (!selected)
+        return green;
+
+    const QColor highlight = palette.color(QPalette::Highlight);
+    const int dr = green.red() - highlight.red();
+    const int dg = green.green() - highlight.green();
+    const int db = green.blue() - highlight.blue();
+    // 70 大致是"同色相不同深浅"与"不同色相"的分界，与 chip 上 36/255 的填充透明度一起看够用
+    if (dr * dr + dg * dg + db * db < 70 * 70)
+        return palette.color(QPalette::HighlightedText);
+    return green;
 }
 
 }  // namespace maps::ui
