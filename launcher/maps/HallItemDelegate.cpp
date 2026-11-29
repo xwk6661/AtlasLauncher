@@ -155,7 +155,7 @@ void HallItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     // ── chip 行：系列 / 版本 / 难度 / 时长（细边框、不填充）──
     QStringList chips;
     if (inLibrary)
-        chips.append(QObject::tr("已入库"));
+        chips.append(QStringLiteral("已入库"));
     if (!item.series.isEmpty())
         chips.append(item.series);
     if (!item.version.isEmpty())
@@ -178,7 +178,7 @@ void HallItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
                 break;  // 一行放不下就截断，和原来 QHBoxLayout 的溢出行为一致（不换行）
             const QRect chipRect(x, y, chipWidth, chipHeight);
             // 「已入库」是唯一带颜色的 chip：它回答"我有没有"，别的只是描述
-            QColor color = text == QObject::tr("已入库") ? accent : body;
+            QColor color = text == QStringLiteral("已入库") ? accent : body;
             QColor fill = color;
             fill.setAlpha(36);
             QColor border = color;
