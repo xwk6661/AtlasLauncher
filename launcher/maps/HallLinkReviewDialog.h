@@ -21,6 +21,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QList>
+#include <QSet>
 
 #include "HallCache.h"
 #include "MapLibrary.h"
@@ -80,6 +81,13 @@ class HallLinkReviewDialog : public QDialog {
     QHash<QString, QJsonObject> m_snapshotRows;
     /// 每行对应的库条目（表格行号 → 条目；右键/勾选时按行取）
     QList<LibraryItem> m_rows;
+    /**
+     * 这些条目的 slug 在站上已经找不到（大厅刷新后下架 / 改了 slug）。
+     *
+     * 它们可能是 `verified:true` 的（当年确认过，图后来下架了），所以不能靠
+     * "未确认"这一个口径筛出来 —— 单独记一份，勾选后默认就是"解除关联"。
+     */
+    QSet<QString> m_orphanFiles;
 };
 
 }  // namespace maps

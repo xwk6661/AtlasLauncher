@@ -16,6 +16,7 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "MapLibraryPanel.h"
+#include "MapLinkService.h"
 
 #include "MapTheme.h"
 #include "MapStyle.h"
@@ -638,6 +639,16 @@ MapLibraryPanel::MapLibraryPanel(QWidget* parent) : QWidget(parent)
         rebuildTable();
     }, Qt::QueuedConnection);
 
+    /**
+     * 别人（实例页 / 导入任务）通过 MapLinkService 改了关联：本页手里的 m_items 是旧快照，
+     * 必须重新读盘再重建，否则会出现"库说未确认、实例页说已关联"（[06 §162] 三·3）。
+     */
+    connect(MapLinkService::instance(), &MapLinkService::changed, this, [this] {
+        m_library.reload();
+        rebuildCategories();
+        rebuildTable();
+    }, Qt::QueuedConnection);
+
     refresh();
 }
 
@@ -652,6 +663,12 @@ void MapLibraryPanel::refresh()
     m_library.reload();
     rebuildCategories();
     rebuildTable();
+}
+
+int MapLibraryPanel::orphanLinkCount() const
+{
+    // 缓存里没有这张图了 = 站上下架或改了 slug；只在缓存已同步时才算（否则全库都像孤儿）
+    return MapLinkService::orphanLinks(m_library.items()).size();
 }
 
 int MapLibraryPanel::autoLinkUnassigned()
@@ -1404,10 +1421,7 @@ void MapLibraryPanel::showGroupContextMenu(const QString& groupKey, const QPoint
         QAction* relink = menu.addAction(tr("更换 CTM 地图关联…"));
         connect(relink, &QAction::triggered, this, [this, files] { pickHallMap(files); });
         QAction* unlink = menu.addAction(tr("解除 CTM 地图关联"));
-        connect(unlink, &QAction::triggered, this, [this, files] {
-            for (const auto& file : files)
-                m_library.setHallLink(file, QString(), false);
-        });
+        connect(unlink, &QAction::triggered, this, [this, files] { MapLinkService::instance()->unlinkLibraryFiles(files); });
     }
 
     menu.addSeparator();
@@ -1486,7 +1500,7 @@ void MapLibraryPanel::showStandaloneMenu(const QString& file, const QPoint& glob
     QAction* standalone = groupMenu->addAction(tr("独立成图（不关联）"));
     standalone->setCheckable(true);
     standalone->setChecked(item.hallSlug.isEmpty());
-    connect(standalone, &QAction::triggered, this, [this, file] { m_library.setHallLink(file, QString(), false); });
+    connect(standalone, &QAction::triggered, this, [this, file] { MapLinkService::instance()->unlinkLibraryFiles({ file }); });
 
     groupMenu->addSeparator();
     // 现有图组：有大厅关联的按 slug 挂，没有的按英文名（本地分组）合
@@ -1510,7 +1524,8 @@ void MapLibraryPanel::showStandaloneMenu(const QString& file, const QPoint& glob
         QAction* action = groupMenu->addAction(tr("%1（%2）").arg(slugNames.value(slug), slug));
         action->setCheckable(true);
         action->setChecked(slug == item.hallSlug);
-        connect(action, &QAction::triggered, this, [this, file, slug] { m_library.setHallLink(file, slug, false); });
+        connect(action, &QAction::triggered, this,
+                [this, file, slug] { MapLinkService::instance()->linkLibraryFiles({ file }, slug); });
     }
 
     QList<QString> locals = localNames.keys();
@@ -1521,7 +1536,7 @@ void MapLibraryPanel::showStandaloneMenu(const QString& file, const QPoint& glob
         QAction* action = groupMenu->addAction(tr("%1（本地分组）").arg(localNames.value(name)));
         connect(action, &QAction::triggered, this, [this, file, name] {
             // 本地分组的键是英文名：先解除大厅关联，再把英文名对齐，两条命令都走原子写
-            m_library.setHallLink(file, QString(), false);
+            MapLinkService::instance()->unlinkLibraryFiles({ file });
             m_library.setEnglishName(file, name);
         });
     }
@@ -1538,7 +1553,8 @@ void MapLibraryPanel::showStandaloneMenu(const QString& file, const QPoint& glob
     connect(hallLinkAction, &QAction::triggered, this, [this, file] { pickHallMap({ file }); });
     if (!item.hallSlug.isEmpty()) {
         QAction* unlinkAction = menu.addAction(tr("解除 CTM 地图关联"));
-        connect(unlinkAction, &QAction::triggered, this, [this, file] { m_library.setHallLink(file, QString(), false); });
+        connect(unlinkAction, &QAction::triggered, this,
+                [this, file] { MapLinkService::instance()->unlinkLibraryFiles({ file }); });
     }
 
     menu.addSeparator();
@@ -2116,11 +2132,13 @@ void MapLibraryPanel::pickHallMap(const QStringList& files)
 
     // 组标题上选的关联对整个组生效：同一张图的几个语言版本必须锚在同一个 slug 上，
     // 否则分组又会散开。界面上点过就算人工确认（verified），自动匹配永远不写 true。
+    // 走 MapLinkService：库侧写完之后，用这些包的实例的 hall-link.json 一起改过来。
     const QString slug = current->data(Qt::UserRole).toString();
     if (slug.isEmpty())
         return;
-    for (const auto& file : files)
-        m_library.setHallLink(file, slug, true);
+    const auto result = MapLinkService::instance()->linkLibraryFiles(files, slug);
+    if (!result.ok)
+        QMessageBox::warning(this, tr("关联失败"), result.error);
 }
 
 }  // namespace maps

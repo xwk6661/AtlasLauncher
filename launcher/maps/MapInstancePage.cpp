@@ -62,6 +62,7 @@
 #include "MapCoverLoader.h"
 #include "MapHallLink.h"
 #include "MapLibrary.h"
+#include "MapLinkService.h"
 #include "MapMeta.h"
 #include "MapImportTask.h"
 #include "MapRepository.h"
@@ -452,7 +453,8 @@ QWidget* MapInstancePage::buildAboutPage()
     connect(m_aboutUnlinkButton, &QPushButton::clicked, this, [this] {
         if (m_instance == nullptr)
             return;
-        MapHallLink::clear(m_instance->instanceRoot());
+        // 两侧一起解除：删 hall-link.json + 库条目降回"未确认"（slug 留着，改它只能在库页做）
+        MapLinkService::instance()->unlinkInstance(m_instance);
         m_link = MapHallLink{};
         refreshHallTabs();
     });
@@ -654,22 +656,14 @@ void MapInstancePage::linkTo(const HallItem& item)
     if (m_instance == nullptr)
         return;
 
-    m_link.slug = item.slug;
-    m_link.mapUuid = item.mapUuid;
-    m_link.title = item.title;
-    m_link.linkedAt = QDateTime::currentDateTimeUtc();
-    QString error;
-    if (!m_link.save(m_instance->instanceRoot(), &error)) {
-        CustomMessageBox::selectable(this, tr("关联失败"), error, QMessageBox::Critical)->show();
+    // 唯一写入口：同时写 hall-link.json 与库条目（verified=true），并通知本地库页刷新
+    const auto result = MapLinkService::instance()->linkInstance(m_instance, item.slug, item.title, item.mapUuid);
+    if (!result.ok) {
+        CustomMessageBox::selectable(this, tr("关联失败"), result.error, QMessageBox::Critical)->show();
         return;
     }
 
-    // 库里对应的那个包跟着转成"已确认"：这条关联是玩家自己点的，不是匹配器猜的
-    const auto meta = MapMeta::load(m_instance->instanceRoot());
-    const QString libraryFile = QFileInfo(meta.archive.libraryCopy).fileName();
-    if (!libraryFile.isEmpty())
-        MapLibrary::markHallVerified(libraryFile, item.slug);
-
+    m_link = MapHallLink::load(m_instance->instanceRoot());
     refreshHallTabs();
 }
 

@@ -18,6 +18,7 @@
 #include "HallLinkReviewDialog.h"
 
 #include <QComboBox>
+#include <QColor>
 #include <QDialogButtonBox>
 #include <QHeaderView>
 #include <QHBoxLayout>
@@ -32,6 +33,7 @@
 
 #include "HallCache.h"
 #include "HallMatcher.h"
+#include "MapLinkService.h"
 
 namespace maps {
 
@@ -92,6 +94,14 @@ HallLinkReviewDialog::HallLinkReviewDialog(MapLibrary* library, QWidget* parent)
 
     buildRows();
 
+    if (!m_orphanFiles.isEmpty()) {
+        m_hint->setText(tr("这些条目是自动匹配的（索引里记作未确认），程序只给建议、不替你确认。\n"
+                           "勾选 = 认可当前关联；想换成别的条目，在右侧下拉里改。「改归属」会把这张图并到新条目所在的那一组，"
+                           "只确认则分组不变。\n"
+                           "另有 %1 个包的关联在大厅里已经找不到（图下架或改了 slug），标红那几行默认就是「解除关联」。")
+                            .arg(m_orphanFiles.size()));
+    }
+
     m_summary = new QLabel(this);
     layout->addWidget(m_summary);
 
@@ -135,9 +145,17 @@ QString HallLinkReviewDialog::hallTitle(const QString& slug, bool* cacheValid) c
 void HallLinkReviewDialog::buildRows()
 {
     m_rows.clear();
+    m_orphanFiles.clear();
     if (m_library != nullptr) {
+        // 站上已经找不到的 slug：可能是 verified:true（确认过、图后来下架），单独收一份
+        for (const auto& orphan : MapLinkService::orphanLinks(m_library->items())) {
+            for (const auto& file : orphan.files)
+                m_orphanFiles.insert(file);
+        }
+
         for (const auto& item : m_library->items()) {
-            if (item.hallSlug.isEmpty() || item.hallVerified)
+            const bool orphan = m_orphanFiles.contains(item.file);
+            if (item.hallSlug.isEmpty() || (item.hallVerified && !orphan))
                 continue;
             m_rows.append(item);
         }
@@ -151,6 +169,7 @@ void HallLinkReviewDialog::buildRows()
 
     for (int row = 0; row < m_rows.size(); ++row) {
         const auto& item = m_rows.at(row);
+        const bool orphan = m_orphanFiles.contains(item.file);
 
         auto* check = new QTableWidgetItem();
         check->setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled);
@@ -167,7 +186,12 @@ void HallLinkReviewDialog::buildRows()
                                         ? (currentTitle.isEmpty() ? tr("%1（缓存里找不到这条）").arg(item.hallSlug) : currentTitle)
                                         : tr("%1（大厅缓存还没同步）").arg(item.hallSlug);
         auto* current = new QTableWidgetItem(currentText);
-        current->setToolTip(tr("slug：%1\n未确认：这只是自动匹配的结论，站上条目可能不是这张图。").arg(item.hallSlug));
+        current->setToolTip(orphan ? tr("slug：%1\n大厅里已经找不到这张图了（下架或改了 slug）。"
+                                        "勾选后默认解除关联。")
+                                         .arg(item.hallSlug)
+                                   : tr("slug：%1\n未确认：这只是自动匹配的结论，站上条目可能不是这张图。").arg(item.hallSlug));
+        if (orphan)
+            current->setForeground(QColor(0xC0, 0x50, 0x40));
         m_table->setItem(row, COL_CURRENT, current);
 
         HallMatchQuery query;
@@ -181,6 +205,10 @@ void HallLinkReviewDialog::buildRows()
         QString evidenceText;
         if (!cacheValid) {
             evidenceText = tr("大厅缓存未同步，无法复核");
+        } else if (orphan) {
+            evidenceText = candidates.isEmpty()
+                               ? tr("站上已找不到这张图，也没有相近的候选")
+                               : tr("站上已找不到这张图　★ 最接近的是　%1").arg(candidateLine(candidates.first()));
         } else if (candidates.isEmpty()) {
             evidenceText = tr("没有匹配到候选");
         } else if (candidates.first().slug == item.hallSlug) {
@@ -204,10 +232,13 @@ void HallLinkReviewDialog::buildRows()
             target->addItem(tr("改为：%1").arg(candidateLine(candidate)), candidate.slug);
         }
         m_table->setCellWidget(row, COL_TARGET, target);
+        // 孤儿行默认就是「解除关联」：这条 slug 在站上已经不存在，留着只会继续错
+        if (orphan)
+            target->setCurrentIndex(1);
         connect(target, &QComboBox::currentIndexChanged, this, [this] { updateSummary(); });
 
         // 只有「证据支持当前关联」的行才默认勾上：批量确认最容易犯的错是闭眼全选
-        const bool supported = cacheValid && !candidates.isEmpty() && candidates.first().slug == item.hallSlug &&
+        const bool supported = !orphan && cacheValid && !candidates.isEmpty() && candidates.first().slug == item.hallSlug &&
                                candidates.first().score >= 0.75;
         check->setCheckState(supported ? Qt::Checked : Qt::Unchecked);
         if (!supported)
@@ -272,6 +303,20 @@ void HallLinkReviewDialog::applySelection()
         return;
     }
 
+    // 库索引已经一次写完了，这里把结论投影到实例的 hall-link.json
+    // （同一 slug 的文件合成一次调用；解除的那批也要清掉实例侧的链接）
+    QHash<QString, QStringList> bySlug;
+    for (const auto& edit : edits)
+        bySlug[edit.hallSlug].append(edit.file);
+    for (auto it = bySlug.constBegin(); it != bySlug.constEnd(); ++it) {
+        QString linkError;
+        MapLinkService::projectToInstances(it.value(), it.key(), !it.key().isEmpty(), &linkError);
+        if (!linkError.isEmpty()) {
+            QMessageBox::warning(this, tr("待确认的大厅关联"), tr("实例侧的关联没写全：%1").arg(linkError));
+            break;
+        }
+    }
+
     m_changed = changed;
     if (changed == 0) {
         QMessageBox::information(this, tr("待确认的大厅关联"), tr("这些条目本来就是已确认状态，没有需要写入的改动。"));
@@ -286,7 +331,9 @@ int HallLinkReviewDialog::review(MapLibrary* library, QWidget* parent)
     if (library == nullptr)
         return 0;
 
-    if (library->unverifiedHallLinkCount() == 0) {
+    // 除了"未确认"，站上已经找不到的关联也要列出来（它们可能早就 verified:true 了）
+    const bool hasOrphan = !MapLinkService::orphanLinks(library->items()).isEmpty();
+    if (library->unverifiedHallLinkCount() == 0 && !hasOrphan) {
         QMessageBox::information(parent, tr("待确认的大厅关联"),
                                  tr("没有待确认的关联 —— 所有条目都人工确认过了。"));
         return 0;

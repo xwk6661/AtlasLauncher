@@ -36,6 +36,7 @@ set(TEST_SOURCES
     DownloadSource_test.cpp
     RequestRetry_test.cpp
     AssetIndexCache_test.cpp
+    MapLinkService_test.cpp
 )
 
 # NOTE(@getchoo): Very funny way of aliasing the Qt generated `main` test functions to respective filenames

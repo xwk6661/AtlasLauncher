@@ -976,5 +976,13 @@
  "记点什么：卡在哪、该装哪些模组、下次从哪继续…（支持 **粗体**、- 列表、`代码`、## 标题、[链接](网址)）": "Jot down anything: where you got stuck, which mods to install, where to resume… (supports **bold**, - lists, `code`, ## headings, [links](url))",
  "还没有内容": "Nothing here yet",
  "预览": "Preview",
- "按 Markdown 渲染笔记：标题 / 粗体 / 斜体 / 列表 / 代码 / 链接。\n编辑与保存的仍然是原始 Markdown 文本。": "Render the note as Markdown: headings / bold / italic / lists / code / links.\nYou still edit and save the raw Markdown text."
+ "按 Markdown 渲染笔记：标题 / 粗体 / 斜体 / 列表 / 代码 / 链接。\n编辑与保存的仍然是原始 Markdown 文本。": "Render the note as Markdown: headings / bold / italic / lists / code / links.\nYou still edit and save the raw Markdown text.",
+ "这些条目是自动匹配的（索引里记作未确认），程序只给建议、不替你确认。\n勾选 = 认可当前关联；想换成别的条目，在右侧下拉里改。「改归属」会把这张图并到新条目所在的那一组，只确认则分组不变。\n另有 %1 个包的关联在大厅里已经找不到（图下架或改了 slug），标红那几行默认就是「解除关联」。": "These entries were matched automatically (recorded as unconfirmed in the index); the program only suggests, it never decides for you.\nChecking a row = you accept the current link; to pick another map, use the drop-down on the right. \"Reassign\" merges this map into the target's group, while a plain confirmation keeps the grouping.\n%1 pack(s) point at a map the hall no longer has (taken down or renamed slug); those red rows default to \"unlink\".",
+ "slug：%1\n大厅里已经找不到这张图了（下架或改了 slug）。勾选后默认解除关联。": "slug: %1\nThe hall no longer has this map (taken down or its slug changed). Checking the row defaults to unlinking it.",
+ "站上已找不到这张图，也没有相近的候选": "This map is gone from the hall, and no close candidate was found",
+ "站上已找不到这张图　★ 最接近的是　%1": "This map is gone from the hall | closest match: %1",
+ "实例侧的关联没写全：%1": "The instance-side links were not all written: %1",
+ "把自动匹配、还没人工确认的关联一次列出来：\n认可就批量确认；不认可就改归属或解除。\n另有 %1 个包的关联在大厅里已经找不到（标红）。": "List the automatically matched, not-yet-confirmed links in one place:/nconfirm the good ones in bulk, reassign or unlink the rest.\n%1 pack(s) point at a map the hall no longer has (shown in red).",
+ "没有可关联的目标。": "There is nothing to link to.",
+ "实例已关联，但库索引写入失败（%1）。": "The instance is linked, but writing the library index failed (%1)."
 }

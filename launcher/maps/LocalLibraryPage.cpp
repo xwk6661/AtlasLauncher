@@ -32,6 +32,7 @@
 #include "MapImportDialog.h"
 #include "MapImportTask.h"
 #include "MapLibraryPanel.h"
+#include "MapLinkService.h"
 #include "MapPageIcons.h"
 #include "ui/dialogs/CustomMessageBox.h"
 #include "ui/dialogs/NewInstanceDialog.h"
@@ -135,6 +136,15 @@ void LocalLibraryPage::openedImpl()
     }
 
     updateReviewButton();
+
+    // 大厅刷新后下架 / 改 slug 的关联：留一行日志，方便查"为什么这张图没有作者/系列"
+    const auto orphans = MapLinkService::orphanLinks(m_library->library()->items());
+    if (!orphans.isEmpty()) {
+        QStringList slugs;
+        for (const auto& orphan : orphans)
+            slugs << orphan.slug;
+        qInfo() << "Map link: 库里有" << orphans.size() << "个关联在大厅里已经找不到：" << slugs.join(QStringLiteral(", "));
+    }
 }
 
 void LocalLibraryPage::updateReviewButton()
@@ -142,10 +152,18 @@ void LocalLibraryPage::updateReviewButton()
     if (m_reviewButton == nullptr || m_library == nullptr)
         return;
 
+    // 待办 = 自动匹配还没确认的 + 关联的图在站上已经找不到的（下架/改 slug）
     const int pending = m_library->unverifiedLinkCount();
-    m_reviewButton->setText(pending > 0 ? tr("待确认关联 (%1)…").arg(pending) : tr("待确认关联…"));
+    const int orphans = m_library->orphanLinkCount();
+    const int total = pending + orphans;
+    if (orphans > 0)
+        m_reviewButton->setToolTip(tr("把自动匹配、还没人工确认的关联一次列出来：\n"
+                                      "认可就批量确认；不认可就改归属或解除。\n"
+                                      "另有 %1 个包的关联在大厅里已经找不到（标红）。")
+                                       .arg(orphans));
+    m_reviewButton->setText(total > 0 ? tr("待确认关联 (%1)…").arg(total) : tr("待确认关联…"));
     // 0 条时置灰：点进去也只是一句「都确认过了」，不如直接不给点
-    m_reviewButton->setEnabled(pending > 0);
+    m_reviewButton->setEnabled(total > 0);
 }
 
 void LocalLibraryPage::importFromPath(const QString& path)

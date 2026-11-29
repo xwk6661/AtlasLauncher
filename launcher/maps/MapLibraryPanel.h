@@ -58,6 +58,8 @@ class MapLibraryPanel : public QWidget {
     MapLibrary* library() { return &m_library; }
     /// 还挂着「未确认」关联的条目数（页面按钮显示待办量）
     int unverifiedLinkCount() const { return m_library.unverifiedHallLinkCount(); }
+    /// 关联到的 slug 在站上已经找不到的条目数（下架 / 改 slug）；大厅缓存没同步时为 0
+    int orphanLinkCount() const;
 
    signals:
     /// 想导入某张库里的图（绝对路径）

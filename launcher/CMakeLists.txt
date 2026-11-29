@@ -799,6 +799,8 @@ set(MAPS_SOURCES
     maps/MapInfoCard.cpp
     maps/MapHallLink.h
     maps/MapHallLink.cpp
+    maps/MapLinkService.h
+    maps/MapLinkService.cpp
     maps/HallAPI.h
     maps/HallAPI.cpp
     maps/MapRepository.h

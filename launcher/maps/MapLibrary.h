@@ -169,13 +169,8 @@ class MapLibrary : public QObject {
 
     /// 还挂着「未确认」关联的条目数（界面用它显示"待确认 N 条"）
     int unverifiedHallLinkCount() const;
-    /**
-     * 把某条目的关联标成"人工确认"（实例页点过「关联到 CTM 地图」后调用）。
-     *
-     * 静态方法、只改一个字段、不 reload：实例页手里只有实例，没有库页面对象；
-     * 为了标记一个 bool 去扫一遍库目录不划算。条目不在索引里就返回 false（不算错）。
-     */
-    static bool markHallVerified(const QString& file, const QString& hallSlug);
+    // 原来的 `markHallVerified()`（静态、只改一个 bool、绕过内存态与 changed）已在 2026-11-29 删除：
+    // 关联的唯一写入口是 `MapLinkService`（[06 §163](06-变更记录.md)）。
     /// 改写语言变体（原版/官中/汉化、整包/资源包、来源）
     bool setVariant(const QString& file, const variant::Info& info);
     /// 改索引里的英文名。没有大厅关联时，分组键就是它 —— 用来把包合并到某个本地分组
