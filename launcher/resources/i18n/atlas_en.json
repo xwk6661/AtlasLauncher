@@ -971,7 +971,6 @@
  "实例侧的关联没写全：%1": "The instance-side links were not all written: %1",
  "把自动匹配、还没人工确认的关联一次列出来：\n认可就批量确认；不认可就改归属或解除。\n另有 %1 个包的关联在大厅里已经找不到（标红）。": "List the automatically matched, not-yet-confirmed links in one place:/nconfirm the good ones in bulk, reassign or unlink the rest.\n%1 pack(s) point at a map the hall no longer has (shown in red).",
  "没有可关联的目标。": "There is nothing to link to.",
- "实例已关联，但库索引写入失败（%1）。": "The instance is linked, but writing the library index failed (%1).",
  "整合包实例": "modpack instances",
  "地图实例": "map instances",
  "「%1」里只有%2 —— 实例属于哪个厅由 map.json 决定，拖过来不会换厅。": "\"%1\" only contains %2 — which hall an instance belongs to is decided by its map.json, so dragging will not move it between halls.",
@@ -997,5 +996,7 @@
  "导出失败：%1": "Export failed: %1",
  "已导出 %1 个文件（%2 KB）：%3": "Exported %1 files (%2 KB): %3",
  "写入 %1 时中断（%2），已删除未写完的文件": "Writing %1 was interrupted (%2); the incomplete file was removed",
- "保存 %1 失败（%2），已删除未写完的文件": "Could not save %1 (%2); the incomplete file was removed"
+ "保存 %1 失败（%2），已删除未写完的文件": "Could not save %1 (%2); the incomplete file was removed",
+ "库索引写入失败，已回滚实例侧的关联（%1）。": "Could not write the library index; the instance-side link was rolled back (%1).",
+ "库索引写入失败，已回滚解除操作（%1）。": "Could not write the library index; the unlink was rolled back (%1)."
 }
