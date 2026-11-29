@@ -12,6 +12,7 @@
 | --- | --- | --- |
 | Windows | 10 1809+ / 11 x64 | 目前只支持 Windows x64 |
 | Visual Studio 2022 | 17.8+，含 **MSVC v143** 与 **Windows 10/11 SDK** | 只装 Build Tools 也可以 |
+| C++ 标准 | **C++23** | `CMakeLists.txt` 里是 `CMAKE_CXX_STANDARD 23` + `CMAKE_CXX_STANDARD_REQUIRED`；MSVC 由 CMake 映射成 `/std:c++latest`，**VS 17.8 以下编不过**（不是"警告后降级"，是直接失败） |
 | CMake | ≥ 3.28 | 预设用到 `version: 8` 字段 |
 | Ninja | 任意近期版本 | 生成器是 `Ninja Multi-Config` |
 | Qt | **6.8.x `msvc2022_64`** | 需要 Core / Gui / Widgets / Network / NetworkAuth / OpenGL / Svg / Xml / Concurrent |
@@ -20,6 +21,11 @@
 
 Qt 的 `bin` 目录必须能被 CMake 找到（`CMAKE_PREFIX_PATH`），否则 configure 会在
 `find_package(Qt6)` 处停下。
+
+> **别为了"让它先编过"把标准降到 C++20。** 代码里用了 C++23 的 `std::expected`
+> （`launcher/Result.h` 的 `Result<T, E>`；`maps/` 的每个 `Result<>` 返回值和 `TRY` / `TRY_OR_LOG`
+> 都建立在它上面）。降到 20 不是"少个特性"，而是在 `Result.h` 处一次性炸出上百条模板错误，
+> 真正的原因只写在最前面那一行。要换旧工具链，先升 VS。
 
 ## 2. 三步构建
 

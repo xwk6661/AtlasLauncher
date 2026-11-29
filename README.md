@@ -89,7 +89,8 @@ Atlas-<版本>-win64-release.zip    解压即用，无需安装
 
 ## 从源码构建
 
-需要 Windows + VS2022 + Qt 6.8 + CMake 3.28+。完整步骤见 [`BUILDING.md`](BUILDING.md)。
+需要 Windows x64 + VS2022 **17.8+**（C++23，代码用了 `std::expected`）+ Qt 6.8 + CMake 3.28+。
+完整步骤见 [`BUILDING.md`](BUILDING.md)。
 
 ```powershell
 git clone --recursive https://github.com/xwk6661/AtlasLauncher.git
