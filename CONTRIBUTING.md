@@ -59,7 +59,7 @@ PR 模板里会要求你勾选档位。只到 L0 的改动也可以提，但要*
 
 ```powershell
 cmake --build --preset win-local
-ctest --test-dir build/win-local -C Debug      # 期望 36/36（基线数字见 docs/atlas/04 §1）
+ctest --test-dir build/win-local -C Debug      # 期望 37/37（基线数字见 docs/atlas/04 §1）
 git status                                     # 工作区应干净
 ```
 
