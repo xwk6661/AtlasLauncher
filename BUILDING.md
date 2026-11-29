@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | Windows | 10 1809+ / 11 x64 | 目前只支持 Windows x64 |
 | Visual Studio 2022 | 17.8+，含 **MSVC v143** 与 **Windows 10/11 SDK** | 只装 Build Tools 也可以 |
-| C++ 标准 | **C++23** | `CMakeLists.txt` 里是 `CMAKE_CXX_STANDARD 23` + `CMAKE_CXX_STANDARD_REQUIRED`；MSVC 由 CMake 映射成 `/std:c++latest`，**VS 17.8 以下编不过**（不是"警告后降级"，是直接失败） |
+| C++ 标准 | **C++23** | `CMakeLists.txt` 里是 `CMAKE_CXX_STANDARD 23` + `CMAKE_CXX_STANDARD_REQUIRED`，MSVC 由 CMake 映射成 `/std:c++latest`，**没有"降级回退"**：工具链不支持就是编译失败。用到的 `std::expected` 需要 MSVC 19.34（VS 17.4）以上 |
 | CMake | ≥ 3.28 | 预设用到 `version: 8` 字段 |
 | Ninja | 任意近期版本 | 生成器是 `Ninja Multi-Config` |
 | Qt | **6.8.x `msvc2022_64`** | 需要 Core / Gui / Widgets / Network / NetworkAuth / OpenGL / Svg / Xml / Concurrent |
