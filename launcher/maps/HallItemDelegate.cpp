@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ *  Prism Launcher - Minecraft Launcher
+ *  Copyright (c) 2026 Prism Launcher contributors
+ *
+ *  This program is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, version 3.
+ *
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+#include "HallItemDelegate.h"
+
+#include <QApplication>
+#include <QPainter>
+#include <QPixmapCache>
+
+#include "MapCoverLoader.h"
+#include "MapStyle.h"
+#include "MapTextUtils.h"
+#include "MapTheme.h"
+
+namespace maps {
+namespace {
+
+constexpr int kMarginX = 12;   // 原 HallRow 的 contentsMargins
+constexpr int kMarginY = 10;
+constexpr int kGap = 12;       // 封面与文字列之间
+constexpr int kLineGap = 3;    // 文字列内部行距
+constexpr int kCoverW = 132;   // AIO .hall-row-cover
+constexpr int kCoverH = 74;
+
+/// 占位封面按标题缓存：不缓存的话每帧都要重画一遍色块与首字母
+QPixmap cachedPlaceholder(const QString& title)
+{
+    const QString key = QStringLiteral("hallph:%1:%2x%3").arg(title).arg(kCoverW).arg(kCoverH);
+    QPixmap pixmap;
+    if (QPixmapCache::find(key, &pixmap))
+        return pixmap;
+    pixmap = MapCoverLoader::placeholderCover(title, kCoverW, kCoverH);
+    QPixmapCache::insert(key, pixmap);
+    return pixmap;
+}
+
+QString difficultyLabel(const QString& value)
+{
+    if (value == QLatin1String("very easy"))
+        return QObject::tr("非常简单");
+    if (value == QLatin1String("easy"))
+        return QObject::tr("简单");
+    if (value == QLatin1String("medium"))
+        return QObject::tr("中等");
+    if (value == QLatin1String("hard"))
+        return QObject::tr("困难");
+    if (value == QLatin1String("very hard"))
+        return QObject::tr("极难");
+    return value;
+}
+
+QString lengthLabel(const QString& value)
+{
+    if (value == QLatin1String("short"))
+        return QObject::tr("短");
+    if (value == QLatin1String("medium"))
+        return QObject::tr("中");
+    if (value == QLatin1String("long"))
+        return QObject::tr("长");
+    if (value == QLatin1String("very long"))
+        return QObject::tr("超长");
+    return value;
+}
+
+}  // namespace
+
+HallItemDelegate::HallItemDelegate(const QList<HallItem>* items, const QSet<QString>* localSlugs,
+                                   const QHash<QString, QPixmap>* covers, QObject* parent)
+    : QStyledItemDelegate(parent), m_items(items), m_localSlugs(localSlugs), m_covers(covers)
+{
+}
+
+int HallItemDelegate::rowHeight()
+{
+    return kCoverH + 2 * kMarginY;
+}
+
+QPixmap HallItemDelegate::coverFor(const HallItem& item) const
+{
+    if (m_covers != nullptr) {
+        const auto it = m_covers->constFind(item.coverUrl);
+        if (it != m_covers->constEnd() && !it->isNull())
+            return *it;
+    }
+    return cachedPlaceholder(item.title);
+}
+
+QSize HallItemDelegate::sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const
+{
+    Q_UNUSED(option)
+    Q_UNUSED(index)
+    return { 0, rowHeight() };
+}
+
+void HallItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const
+{
+    if (m_items == nullptr || index.row() < 0 || index.row() >= m_items->size())
+        return;
+
+    const HallItem& item = m_items->at(index.row());
+    const bool inLibrary = m_localSlugs != nullptr && m_localSlugs->contains(item.slug);
+
+    painter->save();
+    painter->setClipRect(option.rect);
+
+    // 选中底色与原生行一致（原来行是 item-widget、背景透明，选中底色照样透出来）
+    if (option.state & QStyle::State_Selected)
+        painter->fillRect(option.rect, option.palette.color(QPalette::Highlight));
+
+    const QRect content = option.rect.adjusted(kMarginX, kMarginY, -kMarginX, -kMarginY);
+    const QRect coverRect(content.left(), content.top(), kCoverW, kCoverH);
+
+    const QPixmap cover = coverFor(item);
+    if (!cover.isNull()) {
+        const QPixmap scaled = cover.scaled(kCoverW, kCoverH, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+        painter->drawPixmap(coverRect, scaled, QRect(0, 0, kCoverW, kCoverH));
+    }
+
+    const int textLeft = coverRect.right() + 1 + kGap;
+    const int textWidth = qMax(0, content.right() - textLeft + 1);
+    if (textWidth <= 0) {
+        painter->restore();
+        return;
+    }
+
+    const QColor body = ui::bodyTextColor();
+    const QColor accent = ui::accentColor();
+    const QColor muted = option.palette.color(QPalette::Disabled, QPalette::WindowText);
+
+    int y = content.top();
+
+    // ── 标题：强字重、单行、尾部省略 ──
+    const QFont titleFont = ui::cardTitleFont(option.font);
+    const QFontMetrics titleMetrics(titleFont);
+    painter->setFont(titleFont);
+    painter->setPen(option.palette.color(QPalette::Text));
+    painter->drawText(QRect(textLeft, y, textWidth, titleMetrics.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                      titleMetrics.elidedText(item.title, Qt::ElideRight, textWidth));
+    y += titleMetrics.height() + kLineGap;
+
+    // ── chip 行：系列 / 版本 / 难度 / 时长（细边框、不填充）──
+    QStringList chips;
+    if (inLibrary)
+        chips.append(QObject::tr("已入库"));
+    if (!item.series.isEmpty())
+        chips.append(item.series);
+    if (!item.version.isEmpty())
+        chips.append(item.version);
+    if (!item.difficulty.isEmpty())
+        chips.append(difficultyLabel(item.difficulty));
+    if (!item.length.isEmpty())
+        chips.append(lengthLabel(item.length));
+
+    if (!chips.isEmpty()) {
+        QFont chipFont = option.font;
+        chipFont.setPixelSize(11);
+        const QFontMetrics chipMetrics(chipFont);
+        const int chipHeight = chipMetrics.height() + 2 /*padding*/ + 2 /*border*/;
+        painter->setFont(chipFont);
+        int x = textLeft;
+        for (const auto& text : chips) {
+            const int chipWidth = chipMetrics.horizontalAdvance(text) + 2 * 6 + 2;
+            if (x + chipWidth > textLeft + textWidth)
+                break;  // 一行放不下就截断，和原来 QHBoxLayout 的溢出行为一致（不换行）
+            const QRect chipRect(x, y, chipWidth, chipHeight);
+            // 「已入库」是唯一带颜色的 chip：它回答"我有没有"，别的只是描述
+            QColor color = text == QObject::tr("已入库") ? accent : body;
+            QColor fill = color;
+            fill.setAlpha(36);
+            QColor border = color;
+            border.setAlpha(90);
+
+            painter->setPen(QPen(border, 1));
+            painter->setBrush(fill);
+            painter->drawRoundedRect(chipRect, 4, 4);
+            painter->setPen(color);
+            painter->drawText(chipRect, Qt::AlignCenter, text);
+            x += chipWidth + 4;
+        }
+        painter->setBrush(Qt::NoBrush);
+        y += chipHeight + kLineGap;
+    }
+
+    // ── 数据行：★评分 · 平均时长 · 游玩人数 ──
+    QStringList stats;
+    if (item.rating >= 0)
+        stats.append(QStringLiteral("★ %1").arg(item.rating, 0, 'f', 1));
+    if (item.minutes > 0)
+        stats.append(text::formatPlaytime(static_cast<int>(item.minutes)));
+    if (item.plays > 0)
+        stats.append(QObject::tr("%1 人玩过").arg(item.plays));
+
+    painter->setFont(option.font);
+    const QFontMetrics metrics(option.font);
+    painter->setPen(muted);
+    if (!stats.isEmpty()) {
+        painter->drawText(QRect(textLeft, y, textWidth, metrics.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                          metrics.elidedText(stats.join(QStringLiteral("  ·  ")), Qt::ElideRight, textWidth));
+        y += metrics.height() + kLineGap;
+    }
+
+    // ── 一句话简介 ──
+    if (!item.subtitle.isEmpty() && y + metrics.height() <= content.bottom())
+        painter->drawText(QRect(textLeft, y, textWidth, metrics.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                          metrics.elidedText(item.subtitle, Qt::ElideRight, textWidth));
+
+    painter->restore();
+}
+
+}  // namespace maps

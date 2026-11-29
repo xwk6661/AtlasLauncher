@@ -85,3 +85,12 @@ target_link_libraries(LauncherUiTests PRIVATE
 )
 ecm_mark_as_test(LauncherUiTests)
 add_test(NAME MapInstanceBarUi COMMAND LauncherUiTests)
+
+# 大厅列表行（delegate）的冒烟：只验画得出来 / 尺寸 / 越界，观感由人看
+add_executable(HallItemDelegateUiTests HallItemDelegateUi_test.cpp)
+target_link_libraries(HallItemDelegateUiTests PRIVATE
+    Launcher_logic
+    Qt${QT_VERSION_MAJOR}::Test
+    Qt${QT_VERSION_MAJOR}::Widgets
+)
+add_test(NAME HallItemDelegateUi COMMAND HallItemDelegateUiTests)

@@ -57,6 +57,7 @@
 #include "BaseInstance.h"
 #include "InstanceList.h"
 #include "MapArchiveScanner.h"
+#include "HallItemDelegate.h"
 #include "MapImportDialog.h"
 #include "MapHallLink.h"
 #include "MapImportTask.h"
@@ -146,100 +147,6 @@ int lengthRank(const QString& value)
     return index < 0 ? order.size() : index;
 }
 
-
-/// 列表里的行：照 AIO `.hall-row` 的四栏（封面 / 标题+chip+一句话 / 数据 / 动作）
-class HallRow : public QWidget {
-   public:
-    explicit HallRow(const HallItem& item, bool inLibrary, QWidget* parent = nullptr) : QWidget(parent)
-    {
-        auto* layout = new QHBoxLayout(this);
-        layout->setContentsMargins(12, 10, 12, 10);
-        layout->setSpacing(12);
-
-        m_cover = new QLabel(this);
-        m_cover->setFixedSize(ROW_COVER_W, ROW_COVER_H);
-        m_cover->setAlignment(Qt::AlignCenter);
-        // 先摆占位图：封面多半取不到，空着比"难看"更糟
-        m_cover->setPixmap(makePlaceholderCover(item.title, ROW_COVER_W, ROW_COVER_H));
-        layout->addWidget(m_cover);
-
-        auto* text = new QVBoxLayout();
-        text->setSpacing(3);
-
-        // 标题：强字重、不换行（过长的省略）
-        auto* title = new QLabel(item.title, this);
-        title->setFont(ui::cardTitleFont(title->font()));
-        title->setWordWrap(false);
-        title->setTextInteractionFlags(Qt::NoTextInteraction);
-        text->addWidget(title);
-
-        // chip 行：系列 / 版本 / 难度 / 时长（AIO 的 .hall-chip：细边框、不填充）
-        QStringList chips;
-        if (inLibrary)
-            chips.append(QStringLiteral("已入库"));
-        if (!item.series.isEmpty())
-            chips.append(item.series);
-        if (!item.version.isEmpty())
-            chips.append(item.version);
-        if (!item.difficulty.isEmpty())
-            chips.append(item.difficulty);
-        if (!item.length.isEmpty())
-            chips.append(item.length);
-
-        if (!chips.isEmpty()) {
-            auto* chipRow = new QHBoxLayout();
-            chipRow->setContentsMargins(0, 0, 0, 0);
-            chipRow->setSpacing(4);
-            for (const auto& chipText : chips) {
-                auto* chip = new QLabel(chipText, this);
-                // 「已入库」是唯一带颜色的 chip：它回答"我有没有"，别的只是描述
-                const bool highlight = chipText == QStringLiteral("已入库");
-                chip->setStyleSheet(ui::chipStyle(highlight ? ui::accentColor() : ui::bodyTextColor()));
-                chipRow->addWidget(chip);
-            }
-            chipRow->addStretch(1);
-            text->addLayout(chipRow);
-        }
-
-        // 数据行：★评分 · 平均时长 · 游玩人数（AIO 的 .hall-row-stats）
-        QStringList stats;
-        if (item.rating >= 0)
-            stats.append(QStringLiteral("★ %1").arg(item.rating, 0, 'f', 1));
-        if (item.minutes > 0)
-            stats.append(formatLength(item.minutes));
-        if (item.plays > 0)
-            stats.append(QStringLiteral("%1 人玩过").arg(item.plays));
-        if (!stats.isEmpty()) {
-            auto* statsLabel = new QLabel(stats.join(QStringLiteral("  ·  ")), this);
-            statsLabel->setEnabled(false);
-            text->addWidget(statsLabel);
-        }
-
-        if (!item.subtitle.isEmpty()) {
-            auto* blurb = new QLabel(item.subtitle, this);
-            blurb->setWordWrap(false);
-            blurb->setEnabled(false);
-            text->addWidget(blurb);
-        }
-        text->addStretch(1);
-        layout->addLayout(text, 1);
-
-        // 点击要落到 QListWidget 上，行内控件不抢选中
-        setAttribute(Qt::WA_TransparentForMouseEvents);
-    }
-
-    void setCover(const QPixmap& source)
-    {
-        if (source.isNull())
-            return;
-        const QPixmap scaled =
-            source.scaled(ROW_COVER_W, ROW_COVER_H, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-        m_cover->setPixmap(scaled.copy(0, 0, ROW_COVER_W, ROW_COVER_H));
-    }
-
-   private:
-    QLabel* m_cover = nullptr;
-};
 
 QPixmap cropTo(const QPixmap& source, int width, int height)
 {
@@ -440,6 +347,8 @@ void MapHallPage::buildUi()
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_list->setFrameShape(QFrame::NoFrame);
+    // 行是画出来的（不是 item-widget）：2287 行也只有可见的十几行参与绘制（04 P2 #33）
+    m_list->setItemDelegate(new HallItemDelegate(&m_items, &m_localSlugs, &m_covers, m_list));
     m_leftStack->addWidget(m_list);
 
     /**
@@ -875,15 +784,14 @@ void MapHallPage::onSearchDone(const QList<HallItem>& items)
         seen.insert(item.slug);
         m_items.append(item);
 
+        // 行本身不建控件：尺寸交给 delegate（见 HallItemDelegate），2287 行也只有可见的十几行在画
         auto* row = new QListWidgetItem(m_list);
-        row->setSizeHint(QSize(0, ROW_COVER_H + 20));
-        auto* widget = new HallRow(item, m_localSlugs.contains(item.slug), m_list);
-        m_list->setItemWidget(row, widget);
-        if (m_covers.contains(item.coverUrl))
-            widget->setCover(m_covers.value(item.coverUrl));
-        else
+        row->setSizeHint(QSize(0, HallItemDelegate::rowHeight()));
+        if (!m_covers.contains(item.coverUrl))
             requestCover(item.coverUrl);
     }
+    // 新行与封面都在 m_items / m_covers 里，delegate 直接读；这里只要重画
+    m_list->viewport()->update();
 
     // facets 要在 search 之后取：HallAPI 只有一个在途请求，同时发会互相 abort
     if (!m_facetsRequested) {
@@ -1350,13 +1258,8 @@ void MapHallPage::applyCover(const QString& url, const QPixmap& pixmap)
     // 只留缩略图：原图动辄几 MB（AIO 实测 158 MiB → 2.98 MiB）
     m_covers.insert(url, cropTo(pixmap, 288, ROW_COVER_H * 2));
 
-    // 回填所有引用这个 url 的行
-    for (int i = 0; i < m_list->count() && i < m_items.size(); ++i) {
-        if (m_items.at(i).coverUrl != url)
-            continue;
-        if (auto* widget = dynamic_cast<HallRow*>(m_list->itemWidget(m_list->item(i))))
-            widget->setCover(m_covers.value(url));
-    }
+    // 行是画出来的，封面在 m_covers 里；受影响的只有可见的十几行，整块重画最省事
+    m_list->viewport()->update();
 
     const int current = m_list->currentRow();
     if (current >= 0 && current < m_items.size() && m_items.at(current).coverUrl == url)
@@ -1635,6 +1538,9 @@ void MapHallPage::reloadLocalLibrary()
         if (!item.hallSlug.isEmpty())
             m_localSlugs.insert(item.hallSlug);
     }
+    // 「已入库」chip 是画出来的：库变了要让列表重画一次
+    if (m_list != nullptr)
+        m_list->viewport()->update();
 
     // 当前选中行也跟着变（库可能在别的页面里刚改过）
     updateLocalAction();

@@ -819,6 +819,8 @@ set(MAPS_SOURCES
     maps/MapLibraryPanel.cpp
     maps/HallLinkReviewDialog.h
     maps/HallLinkReviewDialog.cpp
+    maps/HallItemDelegate.h
+    maps/HallItemDelegate.cpp
     maps/MapImportDialog.h
     maps/MapImportDialog.cpp
     maps/MapGalleryPage.h
