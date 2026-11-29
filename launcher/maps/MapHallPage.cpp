@@ -905,7 +905,7 @@ void MapHallPage::onDetail(const HallDetail& detail)
         stats.append(tr("%1 人玩过").arg(item.plays));
     for (const auto& text : stats) {
         auto* chip = new QLabel(text, m_statBox);
-        chip->setStyleSheet(ui::chipStyle(ui::accentColor()));
+        chip->setStyleSheet(ui::chipStyle(ui::tagColor()));
         m_statRow->insertWidget(m_statRow->count() - 1, chip);
     }
 

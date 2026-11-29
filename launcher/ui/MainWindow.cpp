@@ -572,11 +572,18 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     // TODO: refresh accounts here?
     // auto accounts = APPLICATION->accounts();
 
+    /**
+     * 「检查更新」的信号**必须无条件接上**。
+     *
+     * 原来这条 connect 写在 `if (updaterEnabled())` 里面：没有 updater 的包里按钮是显示的
+     * （见上面 `setVisible`），但没人接它的 triggered —— 点下去什么都不发生，也不报错。
+     * 现在两种情况都由 `checkForUpdates()` 自己分派：有 updater 走更新器，没有就开 Releases 页。
+     */
+    connect(ui->actionCheckUpdate, &QAction::triggered, this, &MainWindow::checkForUpdates);
+
     if (APPLICATION->updaterEnabled()) {
         bool updatesAllowed = APPLICATION->updatesAreAllowed();
         updatesAllowedChanged(updatesAllowed);
-
-        connect(ui->actionCheckUpdate, &QAction::triggered, this, &MainWindow::checkForUpdates);
 
         // set up the updater object.
         auto updater = APPLICATION->updater();

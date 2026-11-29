@@ -47,6 +47,11 @@ class ThemeManager {
     QDir getApplicationThemesFolder();
     QDir getCatPacksFolder();
     void applyCurrentlySelectedTheme(bool initial = false);
+    /**
+     * 把「强调色」覆盖到当前 palette 上（Highlight / HighlightedText）。
+     * 在主题应用完之后调用；设置页改完也调它即时生效。
+     */
+    void applyAccentColor();
     void setIconTheme(const QString& name);
     void setApplicationTheme(const QString& name, bool initial = false);
 

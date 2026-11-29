@@ -667,6 +667,14 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         // 自动抓过图标的实例 id：避免每次启动都重复打网络（2026-11-27）
         m_settings->registerSetting("IconFetchAttempted", QStringList());
         m_settings->registerSetting("ApplicationTheme", QString());
+        /**
+         * 强调色（选中行的底色、焦点框、菜单高亮）：green / blue / system。
+         *
+         * 默认 green —— 与 Prism 自己的主题一致；Fusion 与 System 主题原本给的是 Windows 蓝。
+         * 只改 palette 的 Highlight / HighlightedText，其余颜色仍由主题决定
+         * （`ThemeManager::applyAccentColor()`）。`system` = 不动，跟着主题走。
+         */
+        m_settings->registerSetting("ApplicationAccent", QString("green"));
         m_settings->registerSetting("BackgroundCat", QString("kitteh"));
 
         // Remembered state

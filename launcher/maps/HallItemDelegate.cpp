@@ -144,7 +144,7 @@ void HallItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
      *
      * accent 就是 palette 的 Highlight —— 选中行的**底色**。chip 与正文都跟着它走时，
      * 选中行是"同色字压同色底"（Fusion 的蓝底下蓝字直接看不见），未选中的行反倒最显眼，
-     * 等于把"选中"这件事盖掉。「已入库」改用成功绿（语义也更对：这个我有），
+     * 等于把"选中"这件事盖掉。「已入库」改用固定的标签蓝（见 `tagColor()`），
      * 选中行的正文改用 HighlightedText —— 后者是该主题自己保证过对比度的那支颜色，
      * 深色 / 浅色 / 自定义主题都不用再单独判明暗。
      */

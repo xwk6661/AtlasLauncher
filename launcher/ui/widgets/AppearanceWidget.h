@@ -46,6 +46,7 @@ class AppearanceWidget : public QWidget {
    private:
     void applyIconTheme(int index);
     void applyWidgetTheme(int index);
+    void applyAccentColor(int index);
     void applyCatTheme(int index);
     void loadThemeSettings();
 

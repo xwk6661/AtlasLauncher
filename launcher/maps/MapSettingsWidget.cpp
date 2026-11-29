@@ -23,6 +23,7 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -324,12 +325,11 @@ void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
     auto* hallsLayout = new QVBoxLayout(hallsBox);
     hallsLayout->setSpacing(ui::kSpaceS);
 
-    m_separateHalls = new QCheckBox(tr("地图实例和整合包实例分两个厅显示"), hallsBox);
-    m_separateHalls->setToolTip(tr("地图厅只显示有 map.json 的地图实例，整合厅显示其余全部实例。\n"
-                                   "关掉后退回一个网格混排所有实例的旧样子（工具栏上的切换器会隐藏）。"));
+    m_separateHalls = new QCheckBox(tr("地图实例与整合包实例分两个厅显示"), hallsBox);
+    m_separateHalls->setToolTip(tr("地图厅只列有 map.json 的实例，整合厅列其余实例。\n"
+                                   "关掉后回到一个网格混排全部实例（工具栏上的切换器会隐藏）。"));
     hallsLayout->addWidget(m_separateHalls);
-    hallsLayout->addWidget(
-        ui::makeMuted(tr("用工具栏右侧的切换器切换，或走「视图」菜单；停在哪个厅会被记住。"), hallsBox));
+    hallsLayout->addWidget(ui::makeMuted(tr("切换：工具栏右侧的分段控件，或「视图」菜单。"), hallsBox));
     layout->addWidget(hallsBox);
 
     // ── 地图库目录 ──
@@ -339,8 +339,11 @@ void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
 
     auto* libraryRow = new QHBoxLayout();
     m_libraryDir = new QLineEdit(libraryBox);
-    m_libraryDir->setPlaceholderText(tr("留空 = 启动器数据目录下的 maps"));
-    m_libraryDir->setToolTip(tr("导入过的原始压缩包存在这里，重装地图要用；换成别的位置时旧包不会自动搬。"));
+    m_libraryDir->setPlaceholderText(tr("留空则使用数据目录下的 maps"));
+    m_libraryDir->setToolTip(tr("导入过的原始压缩包存在这里，重装地图要用。\n"
+                                "换成别的位置时旧包不会自动搬。\n\n"
+                                "导入对话框里的游戏设置（语言、键位、云、视野…）逐次确认，"
+                                "上次的选择会被记住并作为下一次的默认值。"));
     auto* browseLibrary = new QPushButton(tr("浏览…"), libraryBox);
     libraryRow->addWidget(m_libraryDir, 1);
     libraryRow->addWidget(browseLibrary);
@@ -353,21 +356,13 @@ void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
     layout->addWidget(libraryBox);
 
     /**
-     * 「导入时的游戏设置」不再是设置页里的一组开关。
+     * 「导入时的游戏设置」不在这个页面里。
      *
-     * 这些值只在**新建实例**那一刻有意义，而设置页要提前替未来的某次导入做决定，
-     * 玩家看不到"这次导入到底会写什么"。现在整套控件搬到了导入对话框里
-     * （逐次可见、逐次可改），这里只留一句指路；勾过的选择会被记住，
-     * 键仍是 `MapOptions*` 那一组，所以老配置照常生效。
+     * 那些值只在**新建实例**那一刻有意义，而设置页要提前替未来的某次导入做决定，
+     * 玩家看不到"这次导入到底会写什么"。整套控件搬到了导入对话框里（逐次可见、逐次可改），
+     * 就在这里不再留一段说明文字 —— 悬空的一段话夹在两个分组之间，既不像设置项，
+     * 也没有地方可点（2026-11-29 维护者截图指出）。指路文案放进上面「地图库」的 tooltip。
      */
-    auto* optionsHint = new QLabel(tr("导入时的游戏设置（语言、键位、云、视野…）在导入对话框里逐项确认；\n"
-                                      "上次的选择会被记住，下次导入自动带上。"),
-                                   parent);
-    optionsHint->setWordWrap(true);
-    optionsHint->setEnabled(false);
-    optionsHint->setToolTip(tr("版本判不出来时，语言与键位一律跳过 ——\n"
-                               "两代写法互不兼容，写错会让蹲/跑静默回到默认键位。"));
-    layout->addWidget(optionsHint);
 
     // ── 大厅 ──
     auto* hallBox = new QGroupBox(tr("地图大厅"), parent);
@@ -379,7 +374,8 @@ void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
 
     m_hallEndpoint = new QLineEdit(hallBox);
     m_hallEndpoint->setPlaceholderText(QStringLiteral("https://qtxjbukjyuylqjgiphxs.supabase.co"));
-    m_hallEndpoint->setToolTip(tr("留空 = 官方地址；用反向代理时填基地址即可。"));
+    m_hallEndpoint->setToolTip(tr("留空则使用官方地址；走反向代理时填基地址。"));
+    m_hallEndpoint->setPlaceholderText(QStringLiteral("https://qtxjbukjyuylqjgiphxs.supabase.co"));
     hallForm->addRow(tr("数据地址"), m_hallEndpoint);
 
     /**
@@ -388,16 +384,22 @@ void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
      * 浏览器走 ECH 能过，Qt 的 TLS 栈过不去（见 BrowserFetch.h）。
      */
     m_hallTransport = new QComboBox(hallBox);
-    m_hallTransport->addItem(tr("自动（先直连，被拦就改用本机浏览器）"), QStringLiteral("auto"));
-    m_hallTransport->addItem(tr("只用网络（有可用代理时最稳）"), QStringLiteral("network"));
-    m_hallTransport->addItem(tr("只用浏览器（启动 Edge/Chrome 取数据，较慢）"), QStringLiteral("browser"));
+    m_hallTransport->addItem(tr("自动"), QStringLiteral("auto"));
+    m_hallTransport->addItem(tr("仅网络"), QStringLiteral("network"));
+    m_hallTransport->addItem(tr("仅浏览器"), QStringLiteral("browser"));
+    m_hallTransport->setItemData(0, tr("先直连；连接被重置时改用本机浏览器取数"), Qt::ToolTipRole);
+    m_hallTransport->setItemData(1, tr("只用 Qt 网络栈；有可用代理时最快"), Qt::ToolTipRole);
+    m_hallTransport->setItemData(2, tr("只用本机 Edge / Chrome 取数，较慢但能过 SNI 封锁"), Qt::ToolTipRole);
     hallForm->addRow(tr("通道"), m_hallTransport);
 
     // 大厅出口：auto 会先探活再用（环境变量里的代理常常是别的程序留下的死地址）
     m_hallProxyMode = new QComboBox(hallBox);
-    m_hallProxyMode->addItem(tr("自动（环境变量 → 系统代理，先探活）"), QStringLiteral("auto"));
-    m_hallProxyMode->addItem(tr("手动指定"), QStringLiteral("manual"));
-    m_hallProxyMode->addItem(tr("始终直连"), QStringLiteral("off"));
+    m_hallProxyMode->addItem(tr("自动"), QStringLiteral("auto"));
+    m_hallProxyMode->addItem(tr("手动"), QStringLiteral("manual"));
+    m_hallProxyMode->addItem(tr("直连"), QStringLiteral("off"));
+    m_hallProxyMode->setItemData(0, tr("依次尝试环境变量与系统代理，先探活再用"), Qt::ToolTipRole);
+    m_hallProxyMode->setItemData(1, tr("只用下面填写的代理地址"), Qt::ToolTipRole);
+    m_hallProxyMode->setItemData(2, tr("不经过任何代理"), Qt::ToolTipRole);
     hallForm->addRow(tr("代理"), m_hallProxyMode);
 
     m_hallProxyUrl = new QLineEdit(hallBox);
@@ -469,15 +471,18 @@ void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
 
     // ── 控制台页签 ──
     // 一个地图一个实例，世界/服务器/备注/其他日志这四页在启动器里基本用不上，默认收起。
-    auto* tabsBox = new QGroupBox(tr("控制台页签（重开实例窗口后生效）"), parent);
-    auto* tabsLayout = new QVBoxLayout(tabsBox);
-    tabsLayout->setSpacing(6);
-    m_showNotes = new QCheckBox(tr("显示「备注」页"), tabsBox);
-    m_showWorlds = new QCheckBox(tr("显示「世界」页"), tabsBox);
-    m_showServers = new QCheckBox(tr("显示「服务器」页"), tabsBox);
-    m_showOtherLogs = new QCheckBox(tr("显示「其他日志」页"), tabsBox);
-    for (auto* box : { m_showNotes, m_showWorlds, m_showServers, m_showOtherLogs })
-        tabsLayout->addWidget(box);
+    auto* tabsBox = new QGroupBox(tr("控制台页签"), parent);
+    auto* tabsLayout = new QGridLayout(tabsBox);
+    tabsLayout->setSpacing(ui::kSpaceS);
+    m_showNotes = new QCheckBox(tr("备注"), tabsBox);
+    m_showWorlds = new QCheckBox(tr("世界"), tabsBox);
+    m_showServers = new QCheckBox(tr("服务器"), tabsBox);
+    m_showOtherLogs = new QCheckBox(tr("其他日志"), tabsBox);
+    tabsLayout->addWidget(m_showNotes, 0, 0);
+    tabsLayout->addWidget(m_showWorlds, 0, 1);
+    tabsLayout->addWidget(m_showServers, 1, 0);
+    tabsLayout->addWidget(m_showOtherLogs, 1, 1);
+    tabsLayout->addWidget(ui::makeMuted(tr("重开实例窗口后生效。"), tabsBox), 2, 0, 1, 2);
     layout->addWidget(tabsBox);
 
     /**
@@ -502,8 +507,7 @@ void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
     diagRow->addWidget(exportButton);
     diagRow->addWidget(diagResult, 1);
     diagLayout->addLayout(diagRow);
-    diagLayout->addWidget(ui::makeMuted(tr("收集启动器日志、各地图实例的 map.json、当前实例的 agent.log，外加一份环境报告。\n"
-                                           "不含账号文件与任何游戏内容，包可以直接附在 issue 里。"),
+    diagLayout->addWidget(ui::makeMuted(tr("含启动器日志、地图配置与实例环境报告；不含账号与游戏文件，可直接附在 issue 里。"),
                                         diagBox));
     layout->addWidget(diagBox);
 
@@ -581,12 +585,6 @@ void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
                                 .arg(QString::number(QFileInfo(outPath).size() / 1024.0, 'f', 1), outPath));
     });
 
-    auto* hint = new QLabel(tr("地图库保存导入过的原始压缩包（重装要用）；下载页仍然交给系统浏览器。\n"
-                               "大厅接口在部分网络下会被重置 —— 「通道 = 自动」会改用本机浏览器去取（不需要代理）。"),
-                            parent);
-    hint->setWordWrap(true);
-    hint->setEnabled(false);
-    layout->addWidget(hint);
 }
 
 void MapSettingsWidget::loadSettings()

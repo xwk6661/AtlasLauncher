@@ -856,7 +856,7 @@ void MapInstancePage::reload()
             m_badgeRow->addWidget(chip);
             ++chipCount;
         };
-        addChip(m_meta.version.mcVersion, ui::accentColor());
+        addChip(m_meta.version.mcVersion, ui::tagColor());
         if (!m_meta.loader.type.isEmpty() && m_meta.loader.type != QLatin1String("vanilla")) {
             addChip(m_meta.loader.version.isEmpty()
                         ? m_meta.loader.type

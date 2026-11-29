@@ -135,28 +135,38 @@ inline QString successColorName()
 }
 
 /**
+ * 「已入库」标签的固定蓝。
+ *
+ * 它曾经直接用 `accentColor()`（= palette Highlight），但强调色后来改成绿色了：
+ * 标签是**信息**（"这个包我有"），不该跟着"选中"这个交互状态走 —— 否则换一次强调色，
+ * 标签的含义也跟着变。给一支写死的蓝，两套强调色下都读得出来。
+ */
+inline QColor tagColor()
+{
+    return isDarkTheme() ? QColor(0x79, 0xb8, 0xf3) : QColor(0x1f, 0x6f, 0xb2);
+}
+
+/**
  * 「已入库」chip 的前景色。
  *
- * 默认成功绿；但**主题的强调色本身就是绿**时（`dark` 主题的 Highlight 是 `#96db59`），
- * 选中行整行铺的就是这个绿，绿 chip 落在绿底上等于没有 —— 这时换成 HighlightedText，
- * 那是主题自己保证过对比度的那支颜色，不用我们再判明暗。
- *
- * `selected` 只影响这一支：未选中的行不需要考虑底色。
+ * 默认标签蓝；但强调色被设成蓝色（外观设置里有这个选项）时，选中行整行铺的就是这个蓝，
+ * 蓝 chip 落在蓝底上等于没有 —— 这时换成 HighlightedText，那是主题自己保证过对比度的颜色。
+ * `selected` 只在选中行才需要判。
  */
 inline QColor inLibraryChipColor(const QPalette& palette, bool selected)
 {
-    const QColor green = successColor();
+    const QColor tag = tagColor();
     if (!selected)
-        return green;
+        return tag;
 
     const QColor highlight = palette.color(QPalette::Highlight);
-    const int dr = green.red() - highlight.red();
-    const int dg = green.green() - highlight.green();
-    const int db = green.blue() - highlight.blue();
+    const int dr = tag.red() - highlight.red();
+    const int dg = tag.green() - highlight.green();
+    const int db = tag.blue() - highlight.blue();
     // 70 大致是"同色相不同深浅"与"不同色相"的分界，与 chip 上 36/255 的填充透明度一起看够用
     if (dr * dr + dg * dg + db * db < 70 * 70)
         return palette.color(QPalette::HighlightedText);
-    return green;
+    return tag;
 }
 
 }  // namespace maps::ui

@@ -388,7 +388,7 @@ void MapInstanceBar::showMapCard(MinecraftInstance* instance)
     m_rowsBox->setVisible(true);
 
     // 徽章：版本 / 加载器
-    addChip(meta.version.isKnown() ? meta.version.mcVersion : tr("版本未知"), ui::accentColor());
+    addChip(meta.version.isKnown() ? meta.version.mcVersion : tr("版本未知"), ui::tagColor());
     // 汉化版与原版是两个实例，名字可能一样 —— 用一枚语言徽章先把它们分开
     if (meta.variant.kind == variant::Kind::Localized)
         addChip(meta.variant.summary(), ui::bodyTextColor());
@@ -482,7 +482,7 @@ void MapInstanceBar::showWorldCard(MinecraftInstance* instance, const QStringLis
     m_edit->setEnabled(true);
     m_detailHead->setVisible(true);
     m_rowsBox->setVisible(true);
-    addChip(version, ui::accentColor());
+    addChip(version, ui::tagColor());
     addChip(entry.loaderVersion.isEmpty()
                 ? entry.loaderName
                 : QStringLiteral("%1 %2").arg(entry.loaderName, entry.loaderVersion),

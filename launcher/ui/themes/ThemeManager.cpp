@@ -272,6 +272,10 @@ void ThemeManager::setApplicationTheme(const QString& name, bool initial)
         setTitlebarColorOfAllWindowsOnMac(qApp->palette().window().color());
 
         m_logColors = theme->logColorScheme();
+
+        // 主题刚把 palette 铺了一遍（Highlight 是它自己的），强调色必须叠在这之后。
+        // 放在这里而不是 applyCurrentlySelectedTheme 里：菜单「切换主题」走的是本函数。
+        applyAccentColor();
     } else {
         themeWarningLog() << "Tried to set invalid theme:" << name;
     }
@@ -288,6 +292,43 @@ void ThemeManager::applyCurrentlySelectedTheme(bool initial)
     }
     setApplicationTheme(applicationTheme, initial);
     themeDebugLog() << "<> Application theme set.";
+}
+
+/**
+ * 强调色只覆盖 palette 里的两个角色（Highlight / HighlightedText），其余交给主题。
+ *
+ * 为什么放在主题应用之后、而不是各页面自己算：选中底色是全局的（实例网格、列表、菜单、
+ * 焦点框都吃这两支颜色），只有一个入口才不会出现"大厅是绿的、实例网格还是蓝的"。
+ * `system` 直接返回，等于让主题（或系统）说了算。
+ */
+void ThemeManager::applyAccentColor()
+{
+    auto* settings = APPLICATION ? APPLICATION->settings() : nullptr;
+    if (settings == nullptr)
+        return;
+
+    const QString accent = settings->get("ApplicationAccent").toString();
+    QPalette palette = qApp->palette();
+    const bool dark = palette.color(QPalette::Window).lightness() < 128;
+
+    QColor highlight;
+    QColor onHighlight;
+    if (accent == QLatin1String("green")) {
+        // 与 Prism 自己的 dark / bright 两套主题同一档（浅底用稍深一点的绿）
+        highlight = dark ? QColor(0x96, 0xdb, 0x59) : QColor(0x89, 0xcf, 0x54);
+        onHighlight = Qt::black;
+    } else if (accent == QLatin1String("blue")) {
+        highlight = QColor(0x2a, 0x82, 0xda);
+        onHighlight = Qt::white;
+    } else {
+        return;  // system
+    }
+
+    for (QPalette::ColorGroup group : { QPalette::Active, QPalette::Inactive, QPalette::Disabled }) {
+        palette.setColor(group, QPalette::Highlight, highlight);
+        palette.setColor(group, QPalette::HighlightedText, onHighlight);
+    }
+    qApp->setPalette(palette);
 }
 
 QString ThemeManager::getCatPack(const QString& catName)

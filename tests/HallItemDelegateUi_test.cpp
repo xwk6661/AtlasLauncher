@@ -113,28 +113,28 @@ class HallItemDelegateUiTest : public QObject {
         QVERIFY(qAlpha(selected.pixel(620, 5)) > 0);
     }
 
-    void inLibraryChipAvoidsAccentColor()
+    void inLibraryChipKeepsTagColorOnGreenAccent()
     {
-        // 强调色是蓝（Fusion 默认）：绿 chip 与底色不同色相，直接用成功绿
-        QPalette blue;
-        blue.setColor(QPalette::Highlight, QColor(0x2a, 0x82, 0xda));
-        blue.setColor(QPalette::HighlightedText, Qt::white);
-        const QColor onBlue = maps::ui::inLibraryChipColor(blue, true);
-        QCOMPARE(onBlue.name(), maps::ui::successColor().name());
-        QVERIFY(onBlue != blue.color(QPalette::Highlight));
+        // 默认强调色是绿：标签蓝与选中底色不同色相，标签就用自己的蓝，不跟着强调色变
+        QPalette green;
+        green.setColor(QPalette::Highlight, QColor(0x96, 0xdb, 0x59));
+        green.setColor(QPalette::HighlightedText, Qt::black);
+        const QColor onGreen = maps::ui::inLibraryChipColor(green, true);
+        QCOMPARE(onGreen.name(), maps::ui::tagColor().name());
+        QVERIFY(onGreen != green.color(QPalette::Highlight));
+        // 未选中的行本来就只看标签色
+        QCOMPARE(maps::ui::inLibraryChipColor(green, false).name(), maps::ui::tagColor().name());
     }
 
-    void inLibraryChipFallsBackOnGreenAccent()
+    void inLibraryChipFallsBackOnBlueAccent()
     {
-        // dark 主题的 Highlight 本身就是绿：绿 chip 落在绿底上等于没有，必须退到 HighlightedText。
-        // 这里直接拿 chip 自己那支绿当底色，不依赖跑测试时用的是深色还是浅色主题。
-        const QColor green = maps::ui::successColor();
-        QPalette sameGreen;
-        sameGreen.setColor(QPalette::Highlight, green);
-        sameGreen.setColor(QPalette::HighlightedText, Qt::black);
-        QCOMPARE(maps::ui::inLibraryChipColor(sameGreen, true).name(), QStringLiteral("#000000"));
-        // 未选中的行没有底色冲突，仍是绿的
-        QCOMPARE(maps::ui::inLibraryChipColor(sameGreen, false).name(), green.name());
+        // 强调色设成蓝（外观设置里可选）时，蓝标签落在蓝底上等于没有 —— 必须退到 HighlightedText。
+        // 底色直接用标签自己的蓝，不依赖跑测试时用的是深色还是浅色主题。
+        const QColor tag = maps::ui::tagColor();
+        QPalette sameBlue;
+        sameBlue.setColor(QPalette::Highlight, tag);
+        sameBlue.setColor(QPalette::HighlightedText, Qt::white);
+        QCOMPARE(maps::ui::inLibraryChipColor(sameBlue, true).name(), QStringLiteral("#ffffff"));
     }
 
     void outOfRangeRowDoesNotCrash()

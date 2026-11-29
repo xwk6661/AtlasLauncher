@@ -63,13 +63,20 @@ AppearanceWidget::AppearanceWidget(bool themesOnly, QWidget* parent)
     m_ui->instanceIconBezelComboBox->addItem(tr("既定配色"));
     m_ui->instanceIconBezelComboBox->addItem(tr("跟随边缘色"));
 
+    // 强调色：data 是设置值（green / blue / system），顺序与 applySettings 无关（按 data 存取）
+    m_ui->accentColorComboBox->addItem(tr("绿色"), QStringLiteral("green"));
+    m_ui->accentColorComboBox->addItem(tr("蓝色"), QStringLiteral("blue"));
+    m_ui->accentColorComboBox->addItem(tr("跟随主题"), QStringLiteral("system"));
+
     if (themesOnly) {
         m_ui->catPackLabel->hide();
         m_ui->catPackComboBox->hide();
         m_ui->catPackFolder->hide();
         m_ui->settingsBox->hide();
-        m_ui->instanceIconBezelLabel->hide();  // 主题编辑器里只挑主题，这一项与它无关
+        m_ui->instanceIconBezelLabel->hide();  // 主题编辑器里只挑主题，这两项与它无关
         m_ui->instanceIconBezelComboBox->hide();
+        m_ui->accentColorLabel->hide();
+        m_ui->accentColorComboBox->hide();
         m_ui->consolePreview->hide();
         m_ui->catPreview->hide();
         loadThemeSettings();
@@ -84,6 +91,7 @@ AppearanceWidget::AppearanceWidget(bool themesOnly, QWidget* parent)
     connect(m_ui->fontSizeBox, &QSpinBox::valueChanged, this, &AppearanceWidget::updateConsolePreview);
     connect(m_ui->consoleFont, &QFontComboBox::currentFontChanged, this, &AppearanceWidget::updateConsolePreview);
 
+    connect(m_ui->accentColorComboBox, &QComboBox::currentIndexChanged, this, &AppearanceWidget::applyAccentColor);
     connect(m_ui->iconsComboBox, &QComboBox::currentIndexChanged, this, &AppearanceWidget::applyIconTheme);
     connect(m_ui->widgetStyleComboBox, &QComboBox::currentIndexChanged, this, &AppearanceWidget::applyWidgetTheme);
     connect(m_ui->catPackComboBox, &QComboBox::currentIndexChanged, this, &AppearanceWidget::applyCatTheme);
@@ -120,6 +128,7 @@ void AppearanceWidget::applySettings()
     settings->set("InstanceIconBezelStyle", QString::fromLatin1(kBezelValues[qBound(0, bezelIndex, 2)]));
     auto catFit = m_ui->catFitComboBox->currentIndex();
     settings->set("CatFit", catFit == 0 ? "fit" : catFit == 1 ? "fill" : "strech");
+    settings->set("ApplicationAccent", m_ui->accentColorComboBox->currentData().toString());
 }
 
 void AppearanceWidget::loadSettings()
@@ -153,6 +162,10 @@ void AppearanceWidget::loadSettings()
 
     auto catFit = settings->get("CatFit").toString();
     m_ui->catFitComboBox->setCurrentIndex(catFit == "fit" ? 0 : catFit == "fill" ? 1 : 2);
+
+    const QString accent = settings->get("ApplicationAccent").toString();
+    const int accentIndex = m_ui->accentColorComboBox->findData(accent);
+    m_ui->accentColorComboBox->setCurrentIndex(accentIndex < 0 ? 0 : accentIndex);
 }
 
 void AppearanceWidget::retranslateUi()
@@ -182,6 +195,17 @@ void AppearanceWidget::applyWidgetTheme(int index)
     }
 
     updateConsolePreview();
+}
+
+void AppearanceWidget::applyAccentColor(int index)
+{
+    auto* settings = APPLICATION->settings();
+    const QString accent = m_ui->accentColorComboBox->itemData(index).toString();
+    if (settings->get("ApplicationAccent").toString() == accent)
+        return;
+    settings->set("ApplicationAccent", accent);
+    // 即时生效：重走一次主题应用（它内部会铺主题 palette，再叠强调色）
+    APPLICATION->themeManager()->applyCurrentlySelectedTheme();
 }
 
 void AppearanceWidget::applyCatTheme(int index)
