@@ -44,6 +44,17 @@ class InstanceProxyModel : public QSortFilterProxyModel {
     /// 关掉分厅（设置里的回退开关）：两个厅都接受全部实例
     void setAcceptAll(bool acceptAll);
 
+    /**
+     * 这个厅用的排序设置键（`InstSortModeMaps` / `InstSortModePacks`）。
+     *
+     * 两个厅共用一个 `InstSortMode` 时会互相干扰：地图厅按"最后启动"排，整合厅跟着变
+     * （[04 P2 #42](04-进度与待办.md) ④）。各厅一个键，键里空串 = 跟随全局设置页的
+     * `InstSortMode`（老行为，也是从没改过排序的人的默认）。
+     */
+    static QString sortModeKey(maps::Hall hall);
+    /// 实际生效的排序：本厅的键优先，空则回落到全局 `InstSortMode`
+    static QString effectiveSortMode(maps::Hall hall);
+
    protected:
     QVariant data(const QModelIndex& index, int role) const override;
     bool lessThan(const QModelIndex& left, const QModelIndex& right) const override;

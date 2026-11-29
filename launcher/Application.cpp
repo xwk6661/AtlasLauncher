@@ -897,6 +897,9 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
 
         // Instance
         m_settings->registerSetting("InstSortMode", "Name");
+        // 两个厅各记一份排序（空 = 跟随上面那条全局设置，老行为）
+        m_settings->registerSetting("InstSortModeMaps", "");
+        m_settings->registerSetting("InstSortModePacks", "");
         m_settings->registerSetting("InstRenamingMode", "AskEverytime");
         m_settings->registerSetting("EditInstanceOnDoubleClick", false);
         m_settings->registerSetting("SelectedInstance", QString());

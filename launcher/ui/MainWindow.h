@@ -306,8 +306,31 @@ class MainWindow : public QMainWindow {
     /// 在当前厅里选中；实例属于另一个厅时返回 false
     bool selectInActiveHall(const QString& id);
 
+    /**
+     * 分厅之后的三件"跨厅"事（[04 P2 #42](04-进度与待办.md)）：
+     *   - 拖放守卫：目标组里只有另一个厅的实例时，拒绝并说明"拖过去不会换厅"；
+     *   - 折叠状态按厅存：键前缀 `maps::` / `packs::`，同名组在两厅各自折叠；
+     *   - `map.json` 被外部增删后重新判定归属：窗口重新获得焦点时比一次指纹，
+     *     变了就让两个厅各自 invalidate 一遍，不用重启。
+     */
+    bool canDropIntoGroup(const QString& group, maps::Hall hall);
+    static QString hallKeyPrefix(maps::Hall hall);
+    /// 当前"哪些实例算地图实例"的快照；用来判断要不要重算归属
+    QString hallMembershipFingerprint() const;
+    void refreshHallMembershipIfChanged();
+    /// 视图菜单里的「排序方式」（作用于当前厅，两个厅各记一份）
+    void buildHallSortMenu();
+    void applyHallSortMode(const QString& mode);
+    void updateHallSortMenu();
+
     HallUi m_halls[2];
     maps::Hall m_activeHall = maps::Hall::Maps;
+    /// 上一次算出来的「地图实例 id 列表」，用于发现 map.json 被外部增删
+    QString m_hallFingerprint;
+    /// 视图菜单里「排序方式」的三个勾选项（作用于当前厅）
+    QAction* m_sortNameAction = nullptr;
+    QAction* m_sortLastLaunchAction = nullptr;
+    QAction* m_sortPlaytimeAction = nullptr;
     maps::InstanceHallTabs* m_hallTabs = nullptr;
     /// 工具栏里的显隐只能走 QWidgetAction（直接 setVisible 会被 QToolBar 摘掉，回不来）
     QAction* m_hallTabsAction = nullptr;

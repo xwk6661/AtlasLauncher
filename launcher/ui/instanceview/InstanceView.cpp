@@ -657,6 +657,12 @@ void InstanceView::dropEvent(QDropEvent* event)
                 viewport()->update();
                 return;
             }
+            // 分厅时由宿主判定"这个组能不能放"：跨厅拖拽靠拖动实现不了，直接拦掉并给理由
+            if (m_fDropGuard && !m_fDropGuard(group->text)) {
+                event->ignore();
+                viewport()->update();
+                return;
+            }
             auto instanceId = QString::fromUtf8(mimedata->data("application/x-instanceid"));
             auto instanceList = APPLICATION->instances();
             instanceList->setInstanceGroup(instanceId, group->text);

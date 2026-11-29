@@ -59,6 +59,16 @@ class InstanceView : public QAbstractItemView {
     using visibilityFunction = std::function<bool(const QString&)>;
     void setSourceOfGroupCollapseStatus(visibilityFunction f) { m_fVisibility = f; }
 
+    /**
+     * 拖进分组前的守卫：返回 false = 这一放不改分组，由宿主负责解释原因。
+     *
+     * 分厅之后，"拖到某个组"有两种含义：真的换分组，或者（玩家以为是）把实例搬到另一个厅。
+     * 后者不可能靠拖动实现（厅由实例根有没有 `map.json` 决定），所以拦下来并说明，
+     * 而不是默默改个分组、看起来"没反应"（[04 P2 #42](04-进度与待办.md) ①）。
+     */
+    using groupDropGuard = std::function<bool(const QString&)>;
+    void setGroupDropGuard(groupDropGuard guard) { m_fDropGuard = guard; }
+
     /// return geometry rectangle occupied by the specified model item
     QRect geometryRect(const QModelIndex& index) const;
     /// return visual rectangle occupied by the specified model item
@@ -123,6 +133,7 @@ class InstanceView : public QAbstractItemView {
     void scheduleLayoutIfVisible();
 
     visibilityFunction m_fVisibility;
+    groupDropGuard m_fDropGuard;
 
     // geometry
     int m_leftMargin = 5;

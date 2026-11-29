@@ -519,6 +519,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         // 先把 m_activeHall 设成另一厅，保证下面的 applyHall() 一定会跑（它会换页、回填工具栏）
         m_activeHall = maps::Hall::Packs;
         applyHall(static_cast<maps::Hall>(qBound(0, APPLICATION->settings()->get("InstanceHall").toInt(), 1)), false);
+
+        // 视图菜单里的「排序方式」：作用于当前厅，两厅各记一份（04 P2 #42 ④）
+        buildHallSortMenu();
+        // 记下启动时的归属快照；之后靠窗口重新获得焦点来发现 map.json 的外部增删
+        m_hallFingerprint = hallMembershipFingerprint();
     }
 
     // Use undocumented property... https://stackoverflow.com/questions/7121718/create-a-scrollbar-in-a-submenu-qt
@@ -1759,9 +1764,21 @@ void MainWindow::buildHall(maps::Hall hall)
             });
 
     hallView->setModel(hallProxy);
-    hallView->setSourceOfGroupCollapseStatus(
-        [](const QString& groupName) -> bool { return APPLICATION->instances()->isGroupCollapsed(groupName); });
-    connect(hallView, &InstanceView::groupStateChanged, APPLICATION->instances(), &InstanceList::on_GroupStateChanged);
+    /**
+     * 折叠状态按厅分开存（`maps::组名` / `packs::组名`）。
+     *
+     * 之前两厅共用一个键：地图厅把 `Default` 收起来，整合厅的 `Default` 也跟着收，
+     * 而且这个"联动"完全看不出因果（[04 P2 #42](04-进度与待办.md) ②）。
+     * 老数据是不带前缀的键，升级后各组的折叠状态回到默认（展开）—— 只影响一次观感。
+     */
+    hallView->setSourceOfGroupCollapseStatus([hall](const QString& groupName) -> bool {
+        return APPLICATION->instances()->isGroupCollapsed(hallKeyPrefix(hall) + groupName);
+    });
+    connect(hallView, &InstanceView::groupStateChanged, this, [hall](const QString& group, bool collapsed) {
+        APPLICATION->instances()->on_GroupStateChanged(hallKeyPrefix(hall) + group, collapsed);
+    });
+    // 跨厅拖拽：目标组里只有另一个厅的实例时拦下来（拖动改不了厅，别让人以为"没反应"）
+    hallView->setGroupDropGuard([this, hall](const QString& group) { return canDropIntoGroup(group, hall); });
     connect(hallView, &InstanceView::activated, this, &MainWindow::instanceActivated);
     // setModel() 会新建 selectionModel，所以这条必须放在 setModel 之后
     connect(hallView->selectionModel(), &QItemSelectionModel::currentChanged, this,
@@ -1787,6 +1804,130 @@ void MainWindow::buildHall(maps::Hall hall)
     hallUiRef.view = hallView;
     hallUiRef.proxy = hallProxy;
     hallUiRef.empty = empty;
+}
+
+QString MainWindow::hallKeyPrefix(maps::Hall hall)
+{
+    return hall == maps::Hall::Maps ? QStringLiteral("maps::") : QStringLiteral("packs::");
+}
+
+bool MainWindow::canDropIntoGroup(const QString& group, maps::Hall hall)
+{
+    if (!m_separateHalls)
+        return true;  // 混合模式：分组本来就不分厅
+
+    auto* instances = APPLICATION->instances();
+    if (instances == nullptr)
+        return true;
+
+    bool hasSameHall = false;
+    bool hasOtherHall = false;
+    for (int i = 0; i < instances->count(); ++i) {
+        auto* instance = instances->at(i);
+        if (instance == nullptr)
+            continue;
+        if (instances->getInstanceGroup(instance->id()) != group)
+            continue;
+        if (maps::hallOfInstanceRoot(instance->instanceRoot()) == hall)
+            hasSameHall = true;
+        else
+            hasOtherHall = true;
+    }
+
+    // 组里已经有本厅的实例（组跨两厅），或者是空组/新建组 —— 正常改分组
+    if (hasSameHall || !hasOtherHall)
+        return true;
+
+    const QString only = hall == maps::Hall::Maps ? tr("整合包实例") : tr("地图实例");
+    statusBar()->showMessage(tr("「%1」里只有%2 —— 实例属于哪个厅由 map.json 决定，拖过来不会换厅。").arg(group, only),
+                             8000);
+    return false;
+}
+
+QString MainWindow::hallMembershipFingerprint() const
+{
+    auto* instances = APPLICATION->instances();
+    if (instances == nullptr)
+        return {};
+
+    QStringList mapIds;
+    for (int i = 0; i < instances->count(); ++i) {
+        auto* instance = instances->at(i);
+        if (instance == nullptr)
+            continue;
+        if (maps::isMapInstanceRoot(instance->instanceRoot()))
+            mapIds.append(instance->id());
+    }
+    mapIds.sort();
+    return mapIds.join(QLatin1Char('\n'));
+}
+
+void MainWindow::refreshHallMembershipIfChanged()
+{
+    const QString current = hallMembershipFingerprint();
+    if (current == m_hallFingerprint)
+        return;
+    m_hallFingerprint = current;
+
+    // map.json 被外部增删（玩家手动删掉、从别处拷进来一个实例）：两个厅各自重算一遍过滤，
+    // 卡片当场换厅，不用重启（[04 P2 #42](04-进度与待办.md) ③）
+    for (auto& hall : m_halls) {
+        if (hall.proxy != nullptr)
+            hall.proxy->invalidate();
+    }
+    updateHallCounts();
+
+    // 选中的那个实例可能已经换厅了：右侧栏留在原地会显示"当前厅里没有的实例"
+    if (m_selectedInstance != nullptr && maps::hallOfInstanceRoot(m_selectedInstance->instanceRoot()) != m_activeHall) {
+        hallUi(m_activeHall).selectedId.clear();
+        clearSelectionUi();
+    }
+    qInfo() << "Instance hall: map.json 变化，两厅归属已重算（地图实例" << current.count(QLatin1Char('\n')) + (current.isEmpty() ? 0 : 1)
+            << "个）";
+}
+
+void MainWindow::buildHallSortMenu()
+{
+    if (ui->viewMenu == nullptr || m_sortNameAction != nullptr)
+        return;
+
+    auto* sortMenu = ui->viewMenu->addMenu(tr("排序方式（当前厅）"));
+    sortMenu->menuAction()->setToolTip(tr("只改当前这个厅；两个厅各记一份"));
+
+    const auto addMode = [this, sortMenu](const QString& label, const QString& mode) {
+        auto* action = sortMenu->addAction(label);
+        action->setCheckable(true);
+        connect(action, &QAction::triggered, this, [this, mode] { applyHallSortMode(mode); });
+        return action;
+    };
+    m_sortNameAction = addMode(tr("按名称"), QStringLiteral("Name"));
+    m_sortLastLaunchAction = addMode(tr("按最后启动"), QStringLiteral("LastLaunch"));
+    m_sortPlaytimeAction = addMode(tr("按游玩时长"), QStringLiteral("Playtime"));
+    updateHallSortMenu();
+}
+
+void MainWindow::applyHallSortMode(const QString& mode)
+{
+    if (APPLICATION == nullptr || APPLICATION->settings() == nullptr)
+        return;
+    APPLICATION->settings()->set(InstanceProxyModel::sortModeKey(m_activeHall), mode);
+
+    auto& hall = hallUi(m_activeHall);
+    if (hall.proxy != nullptr) {
+        hall.proxy->invalidate();
+        hall.proxy->sort(0);
+    }
+    updateHallSortMenu();
+}
+
+void MainWindow::updateHallSortMenu()
+{
+    if (m_sortNameAction == nullptr)
+        return;
+    const QString mode = InstanceProxyModel::effectiveSortMode(m_activeHall);
+    m_sortNameAction->setChecked(mode == QLatin1String("Name"));
+    m_sortLastLaunchAction->setChecked(mode == QLatin1String("LastLaunch"));
+    m_sortPlaytimeAction->setChecked(mode == QLatin1String("Playtime"));
 }
 
 void MainWindow::updateHallCounts()
@@ -1903,6 +2044,9 @@ void MainWindow::applyHall(maps::Hall hall, bool rememberCurrent)
     m_activeHall = hall;
     view = target.view;
     proxymodel = target.proxy;
+
+    // 排序是"每个厅各记一份"：切过去要把勾选状态换成这个厅的
+    updateHallSortMenu();
 
     if (m_hallStack != nullptr)
         m_hallStack->setCurrentWidget(target.page);
@@ -2294,6 +2438,10 @@ void MainWindow::changeEvent(QEvent* event)
     if (event->type() == QEvent::LanguageChange) {
         retranslateUi();
     }
+    // 回到启动器窗口时比一次"哪些实例还是地图实例"：玩家可能刚在资源管理器里
+    // 删掉/放进了一个 map.json，卡片应当当场换厅（04 P2 #42 ③）
+    if (event->type() == QEvent::ActivationChange && isActiveWindow())
+        refreshHallMembershipIfChanged();
     QMainWindow::changeEvent(event);
 }
 

@@ -47,6 +47,22 @@ void InstanceProxyModel::setAcceptAll(bool acceptAll)
     invalidateFilter();
 }
 
+QString InstanceProxyModel::sortModeKey(maps::Hall hall)
+{
+    return hall == maps::Hall::Maps ? QStringLiteral("InstSortModeMaps") : QStringLiteral("InstSortModePacks");
+}
+
+QString InstanceProxyModel::effectiveSortMode(maps::Hall hall)
+{
+    if (APPLICATION == nullptr || APPLICATION->settings() == nullptr)
+        return QStringLiteral("Name");
+    const QString own = APPLICATION->settings()->get(sortModeKey(hall)).toString();
+    if (!own.isEmpty())
+        return own;
+    const QString global = APPLICATION->settings()->get("InstSortMode").toString();
+    return global.isEmpty() ? QStringLiteral("Name") : global;
+}
+
 bool InstanceProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const
 {
     if (m_acceptAll)
@@ -96,7 +112,7 @@ bool InstanceProxyModel::subSortLessThan(const QModelIndex& left, const QModelIn
 {
     BaseInstance* pdataLeft = static_cast<BaseInstance*>(left.internalPointer());
     BaseInstance* pdataRight = static_cast<BaseInstance*>(right.internalPointer());
-    QString sortMode = APPLICATION->settings()->get("InstSortMode").toString();
+    const QString sortMode = effectiveSortMode(m_hall);
     if (sortMode == "LastLaunch") {
         return pdataLeft->lastLaunch() > pdataRight->lastLaunch();
     } else if (sortMode == "Playtime") {
