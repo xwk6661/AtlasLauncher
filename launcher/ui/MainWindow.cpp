@@ -2702,7 +2702,30 @@ void MainWindow::checkInstancePathForProblems()
 void MainWindow::updateStatusCenter()
 {
     m_statusCenter->setVisible(APPLICATION->settings()->get("ShowGlobalGameTime").toBool());
-    int64_t timePlayed = APPLICATION->playtimeSettings()->get("TotalPlayTime").toLongLong();
+
+    /**
+     * 总游戏时长 = 各实例累计时长之和，而不是 `playtime.cfg` 里那个 `TotalPlayTime` 计数器。
+     *
+     * 计数器记的是"本启动器自己跑过的会话"流水：启动 +1 次、退出累加一次；而实例的
+     * `totalTimePlayed` 才是玩家会拿去对照的那份（实例页「游戏时间」、排序、卡片）。
+     * 2026-11-29 实测两者差了一倍 —— 计数器 143,243 秒（39 时 47 分），实例合计
+     * 251,332 秒（69 时 49 分）：差在**从别处搬来的历史时长**。`migrateTotalPlayTime()`
+     * 只在迁移那天播种过一次，之后手工写进 `instance.cfg` 的历史（Final Paradox 31 时、
+     * RC4 26 时是最明显的两条）再也进不了流水，于是总数看着"少了一半"。
+     *
+     * 按实例求和还有一个好处：删掉实例，总数跟着减，与界面里看到的东西始终一致。
+     * 代价是每次重算 N 次（N = 实例数，本机 17 个），`totalTimePlayed()` 只是读内存里的
+     * 设置对象，不用碰磁盘。见 [06 §167](06-变更记录.md)。
+     */
+    qint64 timePlayed = 0;
+    if (auto* list = APPLICATION->instances(); list != nullptr) {
+        const int count = list->count();
+        for (int i = 0; i < count; ++i) {
+            if (auto* instance = list->at(i))
+                timePlayed += instance->totalTimePlayed();
+        }
+    }
+
     if (timePlayed > 0) {
         m_statusCenter->setText(
             tr("Total playtime: %1")
