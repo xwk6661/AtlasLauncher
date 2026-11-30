@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ *  Prism Launcher - Minecraft Launcher
+ *  Copyright (c) 2026 Prism Launcher contributors
+ *
+ *  This program is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, version 3.
+ *
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+#include "MapProjectArchive.h"
+
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+
+#include "FileSystem.h"
+#include "MapMeta.h"
+#include "minecraft/MinecraftInstance.h"
+
+namespace maps::archive {
+namespace {
+
+constexpr auto kMarker = "archived.json";
+constexpr auto kGroupMaps = "已完成";
+constexpr auto kGroupPacks = "已归档";
+
+bool removeTree(const QString& path, qint64* freed)
+{
+    if (path.isEmpty() || !QFileInfo::exists(path))
+        return true;
+
+    if (freed != nullptr)
+        *freed += directoryBytes(path);
+
+    if (!FS::deletePath(path)) {
+        qWarning() << "MapProjectArchive: 无法删除" << path;
+        return false;
+    }
+    return true;
+}
+
+bool isSafeRelativePath(const QString& path)
+{
+    if (path.isEmpty() || path.startsWith(QLatin1Char('/')) || path.startsWith(QLatin1Char('\\')))
+        return false;
+    if (path.contains(QStringLiteral("..")))
+        return false;
+    return true;
+}
+
+QString indexPath(const QString& instanceRoot, const QString& game)
+{
+    const QStringList candidates = {
+        FS::PathCombine(instanceRoot, QStringLiteral("mrpack"), QStringLiteral("modrinth.index.json")),
+        FS::PathCombine(game, QStringLiteral("modrinth.index.json")),
+        FS::PathCombine(instanceRoot, QStringLiteral("modrinth.index.json")),
+    };
+    for (const auto& candidate : candidates) {
+        if (QFileInfo::exists(candidate))
+            return candidate;
+    }
+    return {};
+}
+
+}  // namespace
+
+QString markerFileName()
+{
+    return QString::fromLatin1(kMarker);
+}
+
+QString gameRoot(const QString& instanceRoot)
+{
+    const QString dotMinecraft = FS::PathCombine(instanceRoot, QStringLiteral(".minecraft"));
+    if (QFileInfo(dotMinecraft).isDir())
+        return dotMinecraft;
+
+    const QString minecraft = FS::PathCombine(instanceRoot, QStringLiteral("minecraft"));
+    if (QFileInfo(minecraft).isDir())
+        return minecraft;
+
+    return {};
+}
+
+QString gameRoot(MinecraftInstance* instance)
+{
+    if (instance == nullptr)
+        return {};
+    const QString root = instance->gameRoot();
+    return QFileInfo(root).isDir() ? root : gameRoot(instance->instanceRoot());
+}
+
+qint64 directoryBytes(const QString& path)
+{
+    if (path.isEmpty() || !QFileInfo::exists(path))
+        return 0;
+
+    const QFileInfo info(path);
+    if (info.isFile())
+        return info.size();
+
+    qint64 total = 0;
+    QDirIterator it(path, QDir::Files | QDir::Hidden | QDir::System | QDir::NoSymLinks, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        it.next();
+        total += it.fileInfo().size();
+    }
+    return total;
+}
+
+bool isArchived(const QString& instanceRoot)
+{
+    if (instanceRoot.isEmpty())
+        return false;
+    return QFileInfo::exists(FS::PathCombine(instanceRoot, markerFileName()));
+}
+
+Info readInfo(const QString& instanceRoot)
+{
+    Info info;
+    if (instanceRoot.isEmpty())
+        return info;
+
+    QFile file(FS::PathCombine(instanceRoot, markerFileName()));
+    if (!file.open(QIODevice::ReadOnly))
+        return info;
+
+    const auto document = QJsonDocument::fromJson(file.readAll());
+    if (!document.isObject())
+        return info;
+
+    const auto root = document.object();
+    info.valid = true;
+    info.schema = root.value(QStringLiteral("schema")).toInt(1);
+    info.kind = root.value(QStringLiteral("kind")).toString() == QLatin1String("pack") ? Kind::Pack : Kind::Map;
+    info.archivedAt = QDateTime::fromString(root.value(QStringLiteral("archivedAt")).toString(), Qt::ISODate);
+    info.previousGroup = root.value(QStringLiteral("previousGroup")).toString();
+    info.freedBytes = static_cast<qint64>(root.value(QStringLiteral("freedBytes")).toDouble());
+    info.keptBytes = static_cast<qint64>(root.value(QStringLiteral("keptBytes")).toDouble());
+    info.limited = root.value(QStringLiteral("limited")).toBool(false);
+    info.pending = root.value(QStringLiteral("pending")).toBool(false);
+
+    for (const auto& value : root.value(QStringLiteral("officialFiles")).toArray()) {
+        const auto item = value.toObject();
+        OfficialFile entry;
+        entry.path = item.value(QStringLiteral("path")).toString();
+        entry.url = item.value(QStringLiteral("url")).toString();
+        entry.sha1 = item.value(QStringLiteral("sha1")).toString();
+        entry.size = static_cast<qint64>(item.value(QStringLiteral("size")).toDouble());
+        if (!entry.path.isEmpty())
+            info.officialFiles.append(entry);
+    }
+    return info;
+}
+
+bool writeInfo(const QString& instanceRoot, const Info& info, QString* error)
+{
+    if (instanceRoot.isEmpty()) {
+        if (error != nullptr)
+            *error = QStringLiteral("实例目录为空");
+        return false;
+    }
+
+    QJsonObject root;
+    root.insert(QStringLiteral("schema"), info.schema);
+    root.insert(QStringLiteral("kind"), info.kind == Kind::Pack ? QStringLiteral("pack") : QStringLiteral("map"));
+    root.insert(QStringLiteral("archivedAt"), info.archivedAt.toString(Qt::ISODate));
+    root.insert(QStringLiteral("previousGroup"), info.previousGroup);
+    root.insert(QStringLiteral("freedBytes"), static_cast<double>(info.freedBytes));
+    root.insert(QStringLiteral("keptBytes"), static_cast<double>(info.keptBytes));
+    root.insert(QStringLiteral("limited"), info.limited);
+    root.insert(QStringLiteral("pending"), info.pending);
+
+    QJsonArray files;
+    for (const auto& file : info.officialFiles) {
+        QJsonObject item;
+        item.insert(QStringLiteral("path"), file.path);
+        item.insert(QStringLiteral("url"), file.url);
+        item.insert(QStringLiteral("sha1"), file.sha1);
+        item.insert(QStringLiteral("size"), static_cast<double>(file.size));
+        files.append(item);
+    }
+    root.insert(QStringLiteral("officialFiles"), files);
+
+    QSaveFile output(FS::PathCombine(instanceRoot, markerFileName()));
+    if (!output.open(QIODevice::WriteOnly)) {
+        if (error != nullptr)
+            *error = QStringLiteral("无法写入归档标记：%1").arg(output.errorString());
+        return false;
+    }
+    output.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    if (!output.commit()) {
+        if (error != nullptr)
+            *error = QStringLiteral("归档标记保存失败：%1").arg(output.errorString());
+        return false;
+    }
+    return true;
+}
+
+void clearInfo(const QString& instanceRoot)
+{
+    if (instanceRoot.isEmpty())
+        return;
+    const QString path = FS::PathCombine(instanceRoot, markerFileName());
+    if (QFileInfo::exists(path) && !QFile::remove(path))
+        qWarning() << "MapProjectArchive: 无法删除归档标记" << path;
+}
+
+bool hasModrinthIndex(const QString& instanceRoot)
+{
+    return !indexPath(instanceRoot, gameRoot(instanceRoot)).isEmpty();
+}
+
+QList<OfficialFile> modrinthMods(const QString& instanceRoot)
+{
+    QList<OfficialFile> files;
+
+    QFile file(indexPath(instanceRoot, gameRoot(instanceRoot)));
+    if (!file.open(QIODevice::ReadOnly))
+        return files;
+
+    const auto document = QJsonDocument::fromJson(file.readAll());
+    if (!document.isObject())
+        return files;
+
+    for (const auto& value : document.object().value(QStringLiteral("files")).toArray()) {
+        const auto item = value.toObject();
+        const QString path = item.value(QStringLiteral("path")).toString();
+        if (!path.startsWith(QLatin1String("mods/")) || !isSafeRelativePath(path))
+            continue;
+
+        OfficialFile mod;
+        mod.path = path;
+        mod.size = static_cast<qint64>(item.value(QStringLiteral("fileSize")).toDouble());
+        mod.sha1 = item.value(QStringLiteral("hashes")).toObject().value(QStringLiteral("sha1")).toString();
+        const auto downloads = item.value(QStringLiteral("downloads")).toArray();
+        if (!downloads.isEmpty())
+            mod.url = downloads.first().toString();
+        files.append(mod);
+    }
+    return files;
+}
+
+SizeEstimate measure(const QString& instanceRoot, const QString& game, bool isMap)
+{
+    SizeEstimate estimate;
+    if (instanceRoot.isEmpty() || game.isEmpty())
+        return estimate;
+
+    qint64 freed = directoryBytes(FS::PathCombine(game, QStringLiteral("logs"))) +
+                   directoryBytes(FS::PathCombine(game, QStringLiteral("crash-reports")));
+
+    if (isMap) {
+        freed += directoryBytes(FS::PathCombine(game, QStringLiteral("saves")));
+    } else {
+        const auto mods = modrinthMods(instanceRoot);
+        if (mods.isEmpty()) {
+            estimate.limited = true;
+        } else {
+            for (const auto& mod : mods) {
+                const QFileInfo info(QDir(game).filePath(mod.path));
+                if (info.isFile())
+                    freed += info.size();
+            }
+        }
+    }
+
+    estimate.freedBytes = freed;
+    estimate.keptBytes = qMax<qint64>(0, directoryBytes(game) - freed);
+    return estimate;
+}
+
+qint64 estimateFreedBytes(MinecraftInstance* instance, bool* limited)
+{
+    if (limited != nullptr)
+        *limited = false;
+    if (instance == nullptr)
+        return 0;
+
+    const QString root = instance->instanceRoot();
+    const QString game = gameRoot(instance);
+    if (game.isEmpty())
+        return 0;
+
+    const bool isMap = QFileInfo::exists(FS::PathCombine(root, MapMeta::fileName()));
+    const auto estimate = measure(root, game, isMap);
+    if (limited != nullptr)
+        *limited = estimate.limited;
+    return estimate.freedBytes;
+}
+
+Result<Stats> archive(MinecraftInstance* instance, const QString& previousGroup)
+{
+    if (instance == nullptr)
+        return std::unexpected{QStringLiteral("没有选中实例")};
+
+    const QString root = instance->instanceRoot();
+    const QString game = gameRoot(instance);
+    if (game.isEmpty())
+        return std::unexpected{QStringLiteral("找不到实例的游戏目录")};
+
+    const bool isMap = QFileInfo::exists(FS::PathCombine(root, MapMeta::fileName()));
+
+    Info info;
+    info.valid = true;
+    info.kind = isMap ? Kind::Map : Kind::Pack;
+    info.archivedAt = QDateTime::currentDateTimeUtc();
+    info.previousGroup = previousGroup;
+    info.pending = true;
+
+    QStringList targets;
+    if (isMap) {
+        targets = {
+            FS::PathCombine(game, QStringLiteral("saves")),
+            FS::PathCombine(game, QStringLiteral("logs")),
+            FS::PathCombine(game, QStringLiteral("crash-reports")),
+        };
+    } else {
+        info.officialFiles = modrinthMods(root);
+        info.limited = info.officialFiles.isEmpty();
+
+        for (const auto& mod : info.officialFiles) {
+            if (isSafeRelativePath(mod.path))
+                targets.append(QDir(game).filePath(mod.path));
+        }
+        targets.append(FS::PathCombine(game, QStringLiteral("logs")));
+        targets.append(FS::PathCombine(game, QStringLiteral("crash-reports")));
+    }
+
+    // 先立档案再动内容：中途断电也不会出现"内容没了、记录也没了"
+    QString error;
+    if (!writeInfo(root, info, &error))
+        return std::unexpected{error};
+
+    Stats stats;
+    stats.limited = info.limited;
+    bool failed = false;
+    for (const auto& target : targets) {
+        if (QFileInfo::exists(target))
+            ++stats.fileCount;
+        if (!removeTree(target, &stats.freedBytes))
+            failed = true;
+    }
+
+    info.freedBytes = stats.freedBytes;
+    const qint64 remaining = directoryBytes(game);
+    info.keptBytes = qMax<qint64>(0, remaining);
+    info.pending = failed;
+    if (!writeInfo(root, info, &error))
+        return std::unexpected{error};
+
+    if (failed)
+        return std::unexpected{QStringLiteral("部分文件没能删除，归档未完成；可重试，或直接重新安装")};
+
+    stats.keptBytes = info.keptBytes;
+    return stats;
+}
+
+QString archivedGroup(Hall hall)
+{
+    return QString::fromUtf8(hall == Hall::Maps ? kGroupMaps : kGroupPacks);
+}
+
+bool isArchivedGroupName(const QString& name)
+{
+    return name == QString::fromUtf8(kGroupMaps) || name == QString::fromUtf8(kGroupPacks);
+}
+
+}  // namespace maps::archive

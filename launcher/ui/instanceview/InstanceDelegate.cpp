@@ -36,6 +36,7 @@
 #include "InstanceDelegate.h"
 #include <QApplication>
 #include <QDebug>
+#include <QFileInfo>
 #include <QFontMetrics>
 #include <QPainter>
 #include <QRegularExpression>
@@ -48,8 +49,10 @@
 
 #include "Application.h"
 #include "BaseInstance.h"
+#include "FileSystem.h"
 #include "InstanceList.h"
 #include "icons/IconUtils.h"
+#include "maps/MapProjectArchive.h"
 #include "maps/SeriesNames.h"
 
 namespace {
@@ -107,9 +110,10 @@ int tagBlockHeight(const QFont& base)
  * 放在名字下面而不是上面：图标的视觉重心本来就在上半格，标签压在上面会把名字往下推，
  * 一排实例看起来像"标签是主体、名字是注脚"；放下面等于给名字加一条脚注。
  */
-void drawInstanceTag(QPainter* painter, const QStyleOptionViewItem& opt, const InstanceTag& tag, const QRect& textRect, int top)
+void drawInstanceTag(QPainter* painter, const QStyleOptionViewItem& opt, const InstanceTag& tag, const QRect& textRect, int top,
+                     const QString& overrideLabel = {})
 {
-    if (!tag.valid)
+    if (!tag.valid && overrideLabel.isEmpty())
         return;
 
     const QFont font = tagFont(opt.font);
@@ -138,7 +142,8 @@ void drawInstanceTag(QPainter* painter, const QStyleOptionViewItem& opt, const I
 
     // 表里的系列名可能比"代码"长（`Untold Stories 9`）：放不下就省略，绝不撑破格子
     const int maxTextWidth = qMax(12, textRect.width() - 2 * kTagPadH - 4);
-    const QString text = metrics.elidedText(maps::series::displayLabel(tag.tag), Qt::ElideRight, maxTextWidth);
+    const QString text = metrics.elidedText(overrideLabel.isEmpty() ? maps::series::displayLabel(tag.tag) : overrideLabel,
+                                            Qt::ElideRight, maxTextWidth);
 
     const int width = qMin(metrics.horizontalAdvance(text) + 2 * kTagPadH, textRect.width() - 2);
     const int height = metrics.height() + 2 * kTagPadV;
@@ -250,6 +255,14 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     // 实例名（数据）一个字都不改：标签仍然在名字里，改名/搜索/拖拽都按原名走。
     const InstanceTag tag = splitInstanceTag(index.data().toString());
 
+    auto* instance = static_cast<BaseInstance*>(index.data(InstanceList::InstancePointerRole).value<void*>());
+    const bool archived = instance != nullptr && maps::archive::isArchived(instance->instanceRoot());
+    QString archiveLabel;
+    if (archived) {
+        const bool isMap = QFileInfo::exists(FS::PathCombine(instance->instanceRoot(), QStringLiteral("map.json")));
+        archiveLabel = isMap ? tr("已完成") : tr("已归档");
+    }
+
     painter->save();
     painter->setClipRect(opt.rect);
 
@@ -285,7 +298,6 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     {
         iconbox.setHeight(iconSize);
         // 外轮廓每个实例可以各设各的（instance.cfg 的 iconOutline），空值才看全局默认
-        const auto* instance = static_cast<BaseInstance*>(index.data(InstanceList::InstancePointerRole).value<void*>());
         const QString outline = instance != nullptr ? instance->iconOutline() : QString();
         const auto bezel = IconUtils::resolveBezelStyle(outline);
         // 玩家在「更改图标 → 外轮廓」里手选过的，一律照办（自动判据只管默认值）
@@ -344,11 +356,11 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
         line.draw(painter, position);
     }
 
-    // 标签画在名字**下方**：名字先落地，系列作为脚注跟一行
-    drawInstanceTag(painter, opt, tag, textRect, int(layoutRect.top() + height) + kTagGap);
+    // 标签画在名字**下方**：名字先落地，系列作为脚注跟一行。
+    // 已归档时改成状态标签（已完成 / 已归档），系列代码让位 —— 归档区里"还能不能玩"更重要。
+    drawInstanceTag(painter, opt, tag, textRect, int(layoutRect.top() + height) + kTagGap, archiveLabel);
 
     // FIXME: this really has no business of being here. Make generic.
-    auto instance = (BaseInstance*)index.data(InstanceList::InstancePointerRole).value<void*>();
     if (instance) {
         drawBadges(painter, opt, instance, mode, state);
     }
@@ -362,6 +374,8 @@ QSize ListViewDelegate::sizeHint(const QStyleOptionViewItem& option, const QMode
     initStyleOption(&opt, index);
 
     const InstanceTag tag = splitInstanceTag(index.data().toString());
+    auto* instance = static_cast<BaseInstance*>(index.data(InstanceList::InstancePointerRole).value<void*>());
+    const bool archived = instance != nullptr && maps::archive::isArchived(instance->instanceRoot());
 
     opt.features |= QStyleOptionViewItem::WrapText;
     opt.text = tag.valid ? tag.name : index.data().toString();
@@ -374,7 +388,7 @@ QSize ListViewDelegate::sizeHint(const QStyleOptionViewItem& option, const QMode
     QSize szz = viewItemTextSize(&opt);
     height += szz.height();
     // 标签占的那一行也要算进格子高度，否则下一行的图标会压到标签上
-    if (tag.valid)
+    if (tag.valid || archived)
         height += tagBlockHeight(option.font);
     // FIXME: maybe the icon items could scale and keep proportions?
     QSize sz(100, height);

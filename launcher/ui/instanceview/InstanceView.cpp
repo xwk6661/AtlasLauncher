@@ -50,6 +50,7 @@
 #include <QtMath>
 
 #include "VisualGroup.h"
+#include "maps/MapProjectArchive.h"
 #include "ui/themes/CatPainter.h"
 #include "ui/themes/ThemeManager.h"
 
@@ -218,7 +219,23 @@ void InstanceView::updateGeometries()
     }
 
     qDeleteAll(m_groups);
-    m_groups = cats.values();
+    /**
+     * 「已完成 / 已归档」永远排在本厅最底部。
+     *
+     * 分组本身是 QMap<LocaleString> 按名字排的，中文组名落在哪取决于本机排序；
+     * 归档区的意义就是"日常不打扰"，所以这里显式把它们挪到最后，
+     * 而不是指望 locale 恰好把「已」排到字母后面。
+     */
+    QList<VisualGroup*> ordered;
+    QList<VisualGroup*> archived;
+    for (auto* group : cats.values()) {
+        if (maps::archive::isArchivedGroupName(group->text))
+            archived.append(group);
+        else
+            ordered.append(group);
+    }
+    ordered.append(archived);
+    m_groups = ordered;
     updateScrollbar();
     viewport()->update();
 }

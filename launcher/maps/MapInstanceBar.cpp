@@ -37,6 +37,7 @@
 #include "HallCache.h"
 #include "MapHallLink.h"
 #include "MapMeta.h"
+#include "MapProjectArchive.h"
 #include "MapTextUtils.h"
 #include "ModPresetDialog.h"
 #include "MapNotes.h"
@@ -105,6 +106,9 @@ QString creatorText(const QJsonValue& value)
 MapInstanceBar::MapInstanceBar(QWidget* parent) : QWidget(parent)
 {
     buildUi();
+    // 与「正常项目」同一档宽度：归档卡少了模组预设/编辑，内容会把侧栏撑窄，
+    // 这里兜一个下限，切到归档项目时版式不跳。
+    setMinimumWidth(240);
     setVisible(false);
 }
 
@@ -139,6 +143,13 @@ void MapInstanceBar::buildUi()
     connect(m_launch, &QPushButton::clicked, this, [this] {
         if (m_instanceId.isEmpty())
             return;
+
+        // 已归档：内容已经删掉，主按钮改成「重新安装」，不再尝试启动
+        if (m_archived) {
+            emit reinstallRequested(m_instanceId);
+            return;
+        }
+
         // 一张地图一个主世界：不再提供"选哪个存档"的下拉（2026-11-29 维护者要求去掉）
         emit launchRequested(m_instanceId, m_selectedWorld);
     });
@@ -275,6 +286,12 @@ void MapInstanceBar::clearRows()
 
 void MapInstanceBar::refreshLaunchButton(bool running)
 {
+    if (m_archived) {
+        m_launch->setText(tr("重新安装"));
+        m_launch->setEnabled(true);
+        return;
+    }
+
     if (running) {
         m_launch->setText(tr("游戏运行中…"));
         m_launch->setEnabled(false);
@@ -293,6 +310,7 @@ void MapInstanceBar::showEmptyState()
     m_instance = nullptr;
     m_selectedWorld.clear();
     m_isMapInstance = false;
+    m_archived = false;
 
     clearChips();
     m_alias->setVisible(false);
@@ -334,17 +352,24 @@ bool MapInstanceBar::updateInstance(MinecraftInstance* instance)
 
     const QString root = instance->instanceRoot();
     const bool isMapInstance = QFile::exists(FS::PathCombine(root, MapMeta::fileName()));
+    const bool archived = archive::isArchived(root);
     const QStringList worlds = scanWorldFolders(root);
 
     // 既不是导入出来的地图、又一个存档都没有 —— 不打扰原生操作栏
-    if (!isMapInstance && worlds.isEmpty())
+    // 例外：已归档的地图仍要显示卡片（否则玩家找不到「重新安装」）
+    if (!isMapInstance && worlds.isEmpty() && !archived)
         return false;
 
     m_instanceId = instance->id();
     m_instance = instance;
     m_isMapInstance = isMapInstance;
+    m_archived = archived;
+    // 两个次要动作都保留位置：归档后「模组预设」禁用、「编辑实例」仍可用来改评分/笔记，
+    // 这样侧栏的宽度与按钮行高度和正常项目一致。
     m_presets->setVisible(isMapInstance);
     m_edit->setVisible(isMapInstance);
+    m_presets->setEnabled(!archived);
+    m_edit->setEnabled(true);
 
     clearRows();
     clearChips();
@@ -360,7 +385,7 @@ bool MapInstanceBar::updateInstance(MinecraftInstance* instance)
     m_runningHook = connect(instance, &BaseInstance::runningStatusChanged, this,
                             [this](bool running) { refreshLaunchButton(running); });
     refreshLaunchButton(instance->isRunning());
-    if (!instance->isRunning() && !instance->canLaunch()) {
+    if (!archived && !instance->isRunning() && !instance->canLaunch()) {
         // 缺核心文件 / Java 没配好：直接说清楚，别让玩家点了没反应
         m_launch->setEnabled(false);
         m_launch->setText(tr("需要先补全游戏文件"));
@@ -382,7 +407,7 @@ void MapInstanceBar::showMapCard(MinecraftInstance* instance)
     }
     // 从「空占位」切回来时把骨架恢复成可用的
     m_chipBox->setVisible(true);
-    m_presets->setEnabled(true);
+    m_presets->setEnabled(!m_archived);
     m_edit->setEnabled(true);
     m_detailHead->setVisible(true);
     m_rowsBox->setVisible(true);
@@ -397,6 +422,11 @@ void MapInstanceBar::showMapCard(MinecraftInstance* instance)
                 ? entry.loaderName
                 : QStringLiteral("%1 %2").arg(entry.loaderName, entry.loaderVersion),
             ui::bodyTextColor());
+
+    if (m_archived) {
+        // 归档状态是一枚固定的成功绿标签：不随强调色走，选中行上也读得出来
+        addChip(tr("已完成"), ui::successColor());
+    }
     // 置信度（LOW / HIGH）只留在导入确认与实例「地图」页；侧栏是日常操作区，不摆判定细节
 
     // 主世界固定取第一个：不再提供"选哪个存档"的下拉（2026-11-29 维护者要求去掉）
@@ -426,6 +456,11 @@ void MapInstanceBar::showMapCard(MinecraftInstance* instance)
     const auto& stats = meta.stats;
     setRow(tr("游玩"), formatPlayTime(stats.playSeconds), tr("累计游玩时长（含本次）"));
     setRow(tr("上次"), formatWhen(stats.lastPlayed));
+    if (m_archived) {
+        const auto info = archive::readInfo(instance->instanceRoot());
+        if (info.archivedAt.isValid())
+            setRow(tr("归档于"), formatWhen(info.archivedAt), tr("内容已清理，记录与本地库包保留"));
+    }
     if (meta.archive.size > 0) {
         setRow(tr("包体积"), QStringLiteral("%1 MB").arg(meta.archive.size / 1024.0 / 1024.0, 0, 'f', 1),
                meta.archive.path);
@@ -462,7 +497,9 @@ void MapInstanceBar::showMapCard(MinecraftInstance* instance)
     }
     if (!notices.isEmpty()) {
         m_notice->setText(notices.join(QStringLiteral("\n")));
-        m_notice->setStyleSheet(QStringLiteral("color: %1;").arg(ui::noticeColorName()));
+        // 只有归档这一条时用成功色；还有别的风险提示就退回警示色
+        const bool onlyArchived = m_archived && notices.size() == 1;
+        m_notice->setStyleSheet(QStringLiteral("color: %1;").arg(onlyArchived ? ui::successColorName() : ui::noticeColorName()));
         m_notice->setVisible(true);
     }
 }
@@ -478,7 +515,7 @@ void MapInstanceBar::showWorldCard(MinecraftInstance* instance, const QStringLis
         version = tr("版本未知");
 
     m_chipBox->setVisible(true);
-    m_presets->setEnabled(true);
+    m_presets->setEnabled(!m_archived);
     m_edit->setEnabled(true);
     m_detailHead->setVisible(true);
     m_rowsBox->setVisible(true);
@@ -487,6 +524,9 @@ void MapInstanceBar::showWorldCard(MinecraftInstance* instance, const QStringLis
                 ? entry.loaderName
                 : QStringLiteral("%1 %2").arg(entry.loaderName, entry.loaderVersion),
             ui::bodyTextColor());
+
+    if (m_archived)
+        addChip(tr("已归档"), ui::successColor());
 
     // 与地图卡片同一口径：只用第一个存档，不提供下拉
     m_selectedWorld = worlds.isEmpty() ? QString() : worlds.first();

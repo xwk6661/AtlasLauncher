@@ -78,6 +78,8 @@ class MapInstanceBar : public QWidget {
 
    signals:
     void launchRequested(const QString& instanceId, const QString& worldFolder);
+    /// 已归档：主按钮变成「重新安装」
+    void reinstallRequested(const QString& instanceId);
 
    private:
     void buildUi();
@@ -115,6 +117,7 @@ class MapInstanceBar : public QWidget {
     MinecraftInstance* m_instance = nullptr;
     QString m_selectedWorld;
     bool m_isMapInstance = false;
+    bool m_archived = false;
     QMetaObject::Connection m_runningHook;
 };
 

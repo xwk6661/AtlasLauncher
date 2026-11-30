@@ -30,6 +30,7 @@
 #include "FileSystem.h"
 #include "JavaRecommend.h"
 #include "MapOptionsTxt.h"
+#include "MapProjectArchive.h"
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/PackProfile.h"
 #include "settings/SettingsObject.h"
@@ -358,6 +359,16 @@ MapLaunchPrep::Plan MapLaunchPrep::prepareForLaunch(MinecraftInstance* instance,
     Plan plan;
     if (instance == nullptr)
         return plan;
+
+    // 已归档的实例（地图与整合包都算）：内容已经清掉，启动一定失败。
+    // 在碰任何设置/Agent 之前就返回，避免给一个空实例注入参数。
+    if (archive::isArchived(instance->instanceRoot())) {
+        plan.applicable = true;
+        plan.archived = true;
+        plan.track = Track::Plain;
+        plan.reason = QStringLiteral("项目已归档，进度已清理；请点「重新安装」");
+        return plan;
+    }
 
     // 每次启动先清空上一次的运行时注入：属性不会落盘，但同一个实例对象会复用 ——
     // 不清的话，从地图实例切到「普通启动」时 agent 还会被带上。

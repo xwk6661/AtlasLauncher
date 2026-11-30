@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ *  Prism Launcher - Minecraft Launcher
+ *  Copyright (c) 2026 Prism Launcher contributors
+ *
+ *  This program is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, version 3.
+ *
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+#include "MapProjectRestoreTask.h"
+
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFileInfo>
+
+#include "Application.h"
+#include "FileSystem.h"
+#include "net/ChecksumValidator.h"
+#include "net/NetJob.h"
+#include "net/Request.h"
+
+namespace maps::archive {
+
+PackRestoreTask::PackRestoreTask(QString instanceRoot, Info info, QObject* parent)
+    : Task(), m_instanceRoot(std::move(instanceRoot)), m_info(std::move(info))
+{
+    if (parent != nullptr)
+        setParent(parent);
+}
+
+PackRestoreTask::~PackRestoreTask()
+{
+    // 任务被取消/对话框关掉时，别让 NetJob 在析构后继续往文件里写
+    if (m_job != nullptr)
+        m_job->abort();
+}
+
+void PackRestoreTask::executeTask()
+{
+    setAbortable(true);
+    setAbortButtonText(tr("取消"));
+    setStatus(tr("正在检查整合包文件…"));
+
+    if (m_info.officialFiles.isEmpty()) {
+        // limited 归档只清了日志；内容还在，等于已经装好
+        emitSucceeded();
+        return;
+    }
+
+    const QString game = gameRoot(m_instanceRoot);
+    if (game.isEmpty()) {
+        emitFailed(tr("找不到实例的游戏目录，无法重新安装。"));
+        return;
+    }
+
+    auto* job = new NetJob(QStringLiteral("ProjectRestore"), APPLICATION->network(), 6);
+    job->setParent(this);
+    job->setAskRetry(false);
+    job->setMaxTries(2);
+
+    int queued = 0;
+    for (const auto& file : m_info.officialFiles) {
+        if (file.path.isEmpty())
+            continue;
+
+        const QString target = QDir(game).filePath(file.path);
+        const QFileInfo existing(target);
+        if (existing.isFile() && file.size > 0 && existing.size() == file.size)
+            continue;
+
+        if (file.url.isEmpty()) {
+            emitFailed(tr("归档清单里缺少下载地址：%1").arg(file.path));
+            return;
+        }
+
+        if (!FS::ensureFolderPathExists(QFileInfo(target).absolutePath())) {
+            emitFailed(tr("无法创建目录：%1").arg(QFileInfo(target).absolutePath()));
+            return;
+        }
+
+        auto request = Net::Request::makeFile(QUrl(file.url), target);
+        if (!file.sha1.isEmpty())
+            request->addValidator(new Net::ChecksumValidator(QCryptographicHash::Sha1, file.sha1));
+        if (!job->addNetAction(request)) {
+            emitFailed(tr("无法准备下载：%1").arg(file.path));
+            return;
+        }
+        ++queued;
+    }
+
+    if (queued == 0) {
+        emitSucceeded();
+        return;
+    }
+
+    m_job = job;
+    connect(job, &Task::succeeded, this, [this] { emitSucceeded(); });
+    connect(job, &Task::failed, this, [this](const QString& reason) {
+        emitFailed(reason.isEmpty() ? tr("整合包文件下载失败，请检查网络后重试。") : reason);
+    });
+    connect(job, &Task::progress, this, &Task::setProgress);
+    connect(job, &Task::status, this, &Task::setStatus);
+
+    setStatus(tr("正在下载 %1 个文件…").arg(queued));
+    job->start();
+}
+
+bool PackRestoreTask::abort()
+{
+    if (m_job != nullptr)
+        return m_job->abort();
+    return false;
+}
+
+}  // namespace maps::archive

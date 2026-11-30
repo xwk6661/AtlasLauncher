@@ -54,6 +54,8 @@ class MapLaunchPrep {
         int enterDelay = 1;
         /// 这个实例到底是不是地图实例（有 map.json）。false 时其余字段无意义。
         bool applicable = false;
+        /// 已归档：内容被清掉，只能「重新安装」，绝不启动
+        bool archived = false;
     };
 
     /// worldFolder 为空 = 用主世界（meta.worlds[0]）

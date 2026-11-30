@@ -270,6 +270,16 @@ class MainWindow : public QMainWindow {
 
     void handleInstanceRename(const QString& before, const QString& after);
 
+    // ── 归档 / 清理空间（maps/MapProjectArchive）────────────────
+    /// 选中实例的「清理空间…」：默认归档，删除在二级确认里
+    void cleanupSelectedInstance();
+    /// 把归档项目装回来（地图重解存档 / 整合包重下官方模组），成功后回原分组
+    void reinstallInstance(MinecraftInstance* instance);
+    /// 彻底删除实例目录与归档标记（不走回收站，否则没省空间）
+    void purgeInstance(MinecraftInstance* instance);
+    /// 归档成功后把实例移进底部「已完成 / 已归档」组并默认折叠
+    void moveToArchivedGroup(MinecraftInstance* instance, const QString& group, bool collapse);
+
    private:
     Ui::MainWindow* ui;
     // these are managed by Qt's memory management model!

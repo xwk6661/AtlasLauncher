@@ -70,6 +70,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPointer>
+#include <QCoreApplication>
 #include <QProgressDialog>
 #include <QUuid>
 #include <QShortcut>
@@ -123,6 +124,9 @@
 #include "maps/MapImportTask.h"
 #include "maps/MapLaunchPrep.h"
 #include "maps/MapMeta.h"
+#include "maps/MapCleanupDialog.h"
+#include "maps/MapProjectArchive.h"
+#include "maps/MapProjectRestoreTask.h"
 #include "maps/MapRepository.h"
 #include "minecraft/launch/MinecraftTarget.h"
 #include "ui/dialogs/ExportInstanceDialog.h"
@@ -265,6 +269,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         if (m_mapBarAction != nullptr)
             m_mapBarAction->setVisible(false);
         connect(m_mapBar, &maps::MapInstanceBar::launchRequested, this, &MainWindow::launchMapInstance);
+        connect(m_mapBar, &maps::MapInstanceBar::reinstallRequested, this, [this](const QString& id) {
+            if (auto* instance = APPLICATION->instances()->getInstanceById(id))
+                reinstallInstance(instance);
+        });
 
         m_instanceToolBarTopSeparator = ui->instanceToolBar->insertSeparator(ui->actionLaunchInstance);
 
@@ -358,6 +366,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         ui->actionSettings->setShortcut(QKeySequence::Preferences);
         ui->actionUndoTrashInstance->setShortcut(QKeySequence::Undo);
         ui->actionDeleteInstance->setShortcuts({ QKeySequence(tr("Backspace")), QKeySequence::Delete });
+        // 行为已改成「先归档、删除要二级确认」，文案也跟着改，避免"点删除却弹出归档"
+        ui->actionDeleteInstance->setText(tr("归档实例…"));
+        ui->actionDeleteInstance->setToolTip(tr("归档（默认）或彻底删除选中的项目"));
         ui->actionCloseWindow->setShortcut(QKeySequence::Close);
         connect(ui->actionCloseWindow, &QAction::triggered, APPLICATION, &Application::closeCurrentWindow);
 
@@ -636,6 +647,10 @@ void MainWindow::retranslateUi()
 
     ui->retranslateUi(this);
 
+    // 上游的文案是「删除实例」，这里的实际行为是「归档实例…」（默认归档）
+    ui->actionDeleteInstance->setText(tr("归档实例…"));
+    ui->actionDeleteInstance->setToolTip(tr("归档（默认）或彻底删除选中的项目"));
+
     MinecraftAccountPtr defaultAccount = APPLICATION->accounts()->defaultAccount();
     if (defaultAccount) {
         auto profileLabel = profileInUseFilter(defaultAccount->displayName(), defaultAccount->isInUse());
@@ -725,6 +740,25 @@ void MainWindow::showInstanceContextMenu(const QPoint& pos)
         actions.removeLast();
 
         actions.prepend(ui->actionRenameInstance);
+
+        // 「删除实例」不再直接出现在右键菜单里：统一收进「归档实例…」，
+        // 默认归档、删除在二级确认。Delete 键走同一个入口（见 on_actionDeleteInstance_triggered）。
+        actions.removeOne(ui->actionDeleteInstance);
+
+        auto* actionCleanup = new QAction(tr("归档实例…"), menu);
+        const bool archived = m_selectedInstance != nullptr && maps::archive::isArchived(m_selectedInstance->instanceRoot());
+        actionCleanup->setText(archived ? tr("删除项目…") : tr("归档实例…"));
+        connect(actionCleanup, &QAction::triggered, this, &MainWindow::cleanupSelectedInstance);
+        actions.insert(2, actionCleanup);
+
+        if (archived) {
+            auto* actionReinstall = new QAction(tr("重新安装…"), menu);
+            connect(actionReinstall, &QAction::triggered, this, [this] {
+                if (m_selectedInstance != nullptr)
+                    reinstallInstance(m_selectedInstance);
+            });
+            actions.insert(2, actionReinstall);
+        }
 
         // 「更改图标」收成子菜单：挑图标 / 获取图标（四个来源）/ 外轮廓（每个实例一份）
         auto* iconMenu = new QMenu(tr("更改图标"), menu);
@@ -1971,11 +2005,22 @@ void MainWindow::updateHallCounts()
         auto& hall = m_halls[i];
         if (hall.proxy == nullptr)
             continue;
-        const int count = hall.proxy->rowCount();
+
+        // 顶部计数只算「还能直接玩」的项目；已归档的写在底部折叠组的标题上。
+        // 空态页仍按总行数判断：只剩归档项目时不能退回"一个实例都没有"的空态。
+        int active = 0;
+        const int rows = hall.proxy->rowCount();
+        for (int row = 0; row < rows; ++row) {
+            auto* instance = static_cast<MinecraftInstance*>(
+                hall.proxy->index(row, 0).data(InstanceList::InstancePointerRole).value<void*>());
+            if (instance == nullptr || !maps::archive::isArchived(instance->instanceRoot()))
+                ++active;
+        }
+
         if (m_hallTabs != nullptr)
-            m_hallTabs->setCount(static_cast<maps::Hall>(i), count);
+            m_hallTabs->setCount(static_cast<maps::Hall>(i), active);
         if (hall.page != nullptr)
-            hall.page->setCurrentIndex(count == 0 ? 1 : 0);
+            hall.page->setCurrentIndex(rows == 0 ? 1 : 0);
     }
 }
 
@@ -2380,9 +2425,15 @@ void MainWindow::on_actionAbout_triggered()
 
 void MainWindow::on_actionDeleteInstance_triggered()
 {
-    if (!m_selectedInstance) {
+    // 「删除」不再直接动手：地图与整合包都先走「归档实例…」，默认归档、删除在二级确认。
+    // 这样 Delete 键与右键菜单的行为一致，也不会有"点了删除才发现记录没了"。
+    cleanupSelectedInstance();
+}
+
+void MainWindow::cleanupSelectedInstance()
+{
+    if (m_selectedInstance == nullptr)
         return;
-    }
 
     if (m_selectedInstance->isRunning()) {
         CustomMessageBox::selectable(this, tr("Cannot Delete Running Instance"),
@@ -2392,33 +2443,147 @@ void MainWindow::on_actionDeleteInstance_triggered()
             ->exec();
         return;
     }
-    auto id = m_selectedInstance->id();
 
-    QString shortcutStr;
-    auto shortcuts = m_selectedInstance->shortcuts();
-    if (!shortcuts.isEmpty())
-        shortcutStr = tr(" and its %n registered shortcut(s)", "", shortcuts.size());
-    auto response = CustomMessageBox::selectable(this, tr("Confirm Deletion"),
-                                                 tr("You are about to delete \"%1\"%2.\n"
-                                                    "This may be permanent and will completely delete the instance.\n\n"
-                                                    "Are you sure?")
-                                                     .arg(m_selectedInstance->name(), shortcutStr),
-                                                 QMessageBox::Warning, QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
-                        ->exec();
+    if (maps::archive::isArchived(m_selectedInstance->instanceRoot())) {
+        purgeInstance(m_selectedInstance);
+        return;
+    }
 
-    if (response != QMessageBox::Yes)
+    maps::MapCleanupDialog dialog(m_selectedInstance, this);
+    if (dialog.exec() != QDialog::Accepted || dialog.choice() == maps::MapCleanupDialog::Choice::Cancel)
+        return;
+
+    if (dialog.choice() == maps::MapCleanupDialog::Choice::Delete) {
+        purgeInstance(m_selectedInstance);
+        return;
+    }
+
+    auto* instance = m_selectedInstance;
+    const QString id = instance->id();
+    const QString root = instance->instanceRoot();
+    const QString previousGroup = APPLICATION->instances()->getInstanceGroup(id);
+
+    QProgressDialog progress(tr("正在归档…"), QString(), 0, 0, this);
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setCancelButton(nullptr);
+    progress.setMinimumDuration(0);
+    progress.show();
+    QCoreApplication::processEvents();
+
+    const auto result = maps::archive::archive(instance, previousGroup);
+    progress.close();
+
+    if (!result) {
+        // 标记已经写下去了，内容可能删了一半：先按已归档摆好，别让玩家再点到「启动」
+        if (maps::archive::isArchived(root))
+            moveToArchivedGroup(instance, maps::archive::archivedGroup(maps::hallOfInstanceRoot(root)), true);
+        CustomMessageBox::selectable(this, tr("归档未完成"), result.error(), QMessageBox::Warning, QMessageBox::Ok)->exec();
+        return;
+    }
+
+    const auto hall = maps::hallOfInstanceRoot(root);
+    const QString group = maps::archive::archivedGroup(hall);
+    moveToArchivedGroup(instance, group, true);
+
+    statusBar()->showMessage(tr("已归档「%1」，释放 %2 MiB。").arg(instance->name()).arg(result->freedBytes / (1024.0 * 1024.0), 0, 'f', 1),
+                             8000);
+}
+
+void MainWindow::moveToArchivedGroup(MinecraftInstance* instance, const QString& group, bool collapse)
+{
+    if (instance == nullptr)
+        return;
+
+    const QString id = instance->id();
+    APPLICATION->instances()->setInstanceGroup(id, group);
+
+    if (collapse) {
+        const auto hall = maps::hallOfInstanceRoot(instance->instanceRoot());
+        APPLICATION->instances()->on_GroupStateChanged(hallKeyPrefix(hall) + group, true);
+    }
+
+    updateHallCounts();
+    refreshCurrentInstance();
+    if (view != nullptr)
+        view->update();
+}
+
+void MainWindow::purgeInstance(MinecraftInstance* instance)
+{
+    if (instance == nullptr)
+        return;
+
+    const QString id = instance->id();
+
+    QMessageBox box(QMessageBox::Warning, tr("彻底删除项目"),
+                    tr("要彻底删除「%1」吗？\n\n"
+                       "会一起删掉：存档与实例内容、评分、笔记、游玩时长、关联与设置。\n"
+                       "这一步不可恢复；只想腾空间请用「归档」。")
+                        .arg(instance->name()),
+                    QMessageBox::NoButton, this);
+    auto* deleteButton = box.addButton(tr("彻底删除"), QMessageBox::DestructiveRole);
+    auto* cancelButton = box.addButton(tr("取消"), QMessageBox::RejectRole);
+    box.setDefaultButton(cancelButton);
+    box.exec();
+    if (box.clickedButton() != deleteButton)
         return;
 
     if (!checkLinkedInstances(id, this, tr("Deleting")))
         return;
 
-    if (APPLICATION->instances()->trashInstance(id)) {
-        ui->actionUndoTrashInstance->setEnabled(APPLICATION->instances()->trashedSomething());
-    } else {
-        APPLICATION->instances()->deleteInstance(id);
-    }
     APPLICATION->settings()->set("SelectedInstance", QString());
+    m_selectedInstance = nullptr;
+    APPLICATION->instances()->deleteInstance(id);
     selectionBad();
+    updateHallCounts();
+}
+
+void MainWindow::reinstallInstance(MinecraftInstance* instance)
+{
+    if (instance == nullptr)
+        return;
+
+    const QString root = instance->instanceRoot();
+    const QString id = instance->id();
+    const auto info = maps::archive::readInfo(root);
+    if (!info.isValid()) {
+        CustomMessageBox::selectable(this, tr("无法重新安装"), tr("这个项目没有归档记录。"), QMessageBox::Warning, QMessageBox::Ok)
+            ->exec();
+        return;
+    }
+
+    bool ok = false;
+    if (info.kind == maps::archive::Kind::Map) {
+        const auto meta = maps::MapMeta::load(root);
+        const QString archivePath = maps::MapRepository::resolveArchivePath(meta);
+        if (meta.worlds.isEmpty() || archivePath.isEmpty()) {
+            CustomMessageBox::selectable(this, tr("找不到源包"),
+                                         tr("本地库里找不到这张图的压缩包。请先把原来的 zip 放回地图库，或重新导入。"),
+                                         QMessageBox::Warning, QMessageBox::Ok)
+                ->exec();
+            return;
+        }
+
+        std::unique_ptr<Task> task =
+            std::make_unique<maps::MapReinstallTask>(root, meta, false, archivePath, meta.variant);
+        ProgressDialog dialog(this);
+        ok = dialog.execWithTask(std::move(task)) == QDialog::Accepted;
+    } else {
+        std::unique_ptr<Task> task = std::make_unique<maps::archive::PackRestoreTask>(root, info);
+        ProgressDialog dialog(this);
+        ok = dialog.execWithTask(std::move(task)) == QDialog::Accepted;
+    }
+
+    if (!ok)
+        return;
+
+    maps::archive::clearInfo(root);
+    APPLICATION->instances()->setInstanceGroup(id, info.previousGroup);
+    updateHallCounts();
+    refreshCurrentInstance();
+    if (view != nullptr)
+        view->update();
+    statusBar()->showMessage(tr("「%1」已重新安装。").arg(instance->name()), 8000);
 }
 
 void MainWindow::on_actionExportInstanceZip_triggered()
@@ -2527,6 +2692,12 @@ void MainWindow::instanceActivated(QModelIndex index)
     if (!inst)
         return;
 
+    // 已归档：双击不是"启动"，而是把这个项目装回来
+    if (maps::archive::isArchived(inst->instanceRoot())) {
+        reinstallInstance(inst);
+        return;
+    }
+
     if (APPLICATION->settings()->get("EditInstanceOnDoubleClick").toBool()) {
         if (inst->canEdit()) {
             APPLICATION->showInstanceWindow(inst);
@@ -2544,6 +2715,11 @@ void MainWindow::instanceActivated(QModelIndex index)
 void MainWindow::on_actionLaunchInstance_triggered()
 {
     if (m_selectedInstance && !m_selectedInstance->isRunning()) {
+        if (maps::archive::isArchived(m_selectedInstance->instanceRoot())) {
+            reinstallInstance(m_selectedInstance);
+            return;
+        }
+
         // 地图实例走这里（原生启动按钮 / 快捷键）：quickPlay 由 JoinWorldOnLaunch 设置驱动，
         // 老版本的 Agent 注入在这里补上，保证所有启动入口行为一致
         prepareMapLaunch(m_selectedInstance);
@@ -2642,6 +2818,16 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
         // 卡片出现时把侧栏放宽到 AIO 那种比例（252px）：140px 装不下徽章行 + KV 行
         ui->instanceToolBar->setMinimumWidth(mapCardShown ? 240 : 140);
         ui->actionLaunchInstance->setVisible(!mapCardShown);
+
+        // 已归档的整合包没有地图卡片可接管，原生启动按钮改成「重新安装」；
+        // 地图实例的卡片在下面自己处理（这里设置了也看不见）。
+        {
+            const bool archived = maps::archive::isArchived(m_selectedInstance->instanceRoot());
+            ui->actionLaunchInstance->setText(archived ? tr("重新安装") : tr("&Launch"));
+            if (archived)
+                ui->actionLaunchInstance->setEnabled(true);
+        }
+
         // 地图卡片自带「编辑实例」→ 原生那条让位；非地图实例（或没卡片）时恢复
         // 只看卡片里是否真有那个按钮：只有存档、没有 map.json 的实例照样是原生入口
         setToolBarEdit(m_mapBar != nullptr && m_mapBar->hasEditEntry());

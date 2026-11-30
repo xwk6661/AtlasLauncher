@@ -97,6 +97,7 @@
 #include <QIcon>
 #include <QLibraryInfo>
 #include <QList>
+#include <QMessageBox>
 #include <QNetworkAccessManager>
 #include <QStringList>
 #include <QStringLiteral>
@@ -1695,6 +1696,18 @@ bool Application::launch(MinecraftInstance* instance,
         // 必须在 saveAll() **之后**：实例设置页的 Java 面板会把整段 JvmArgs 写回，
         // 先注入的话会被它覆盖掉。
         const auto mapPlan = maps::MapLaunchPrep::prepareForLaunch(instance);
+        /**
+         * 已归档的项目不能启动：内容（存档 / 官方模组）已经清掉了，硬起只会得到
+         * 一个空实例或主菜单。这里拦在 `canLaunch()` 之后、建 LaunchController 之前，
+         * 覆盖全部五个启动入口（包括命令行与快捷方式）。
+         */
+        if (mapPlan.archived) {
+            QMessageBox::information(m_mainWindow, tr("项目已归档"),
+                                     tr("「%1」已经归档，进度与内容已清理。\n"
+                                        "请回到主界面点「重新安装」，记录会接着算。")
+                                         .arg(instance->name()));
+            return false;
+        }
         if (mapPlan.applicable && mapPlan.track == maps::MapLaunchPrep::Track::Plain)
             qDebug() << "Map launch:" << instance->id() << "will not auto-enter world —" << mapPlan.reason;
 
