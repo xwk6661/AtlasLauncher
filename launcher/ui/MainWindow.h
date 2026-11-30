@@ -361,6 +361,8 @@ class MainWindow : public QMainWindow {
     QAction* m_instanceToolBarTopSeparator = nullptr;
     QAction* m_instanceInfoWidget = nullptr;
     EditableLabel* m_nameLabel = nullptr;
+    /// 中文别名（notes.json）：放在实例名下面，顶部图标那一行的右侧
+    QLabel* m_aliasLabel = nullptr;
     QToolButton* helpMenuButton = nullptr;
     KonamiCode* secretEventFilter = nullptr;
 

@@ -21,6 +21,8 @@
 #include <QString>
 #include <QStringList>
 
+class QFont;
+
 namespace maps::text {
 
 /**
@@ -60,5 +62,16 @@ QString formatPlaytime(int minutes);
  * 真正渲染 Markdown 的地方是实例「地图 → 我的」页的预览（QTextBrowser::setMarkdown）。
  */
 QString markdownToPlainSummary(const QString& markdown);
+
+/**
+ * 按**像素宽度**把文本排成最多 `maxLines` 行，超出时在最后一行末尾加省略号。
+ *
+ * 侧栏的笔记预览不能用 `QLabel::setMaximumHeight()` 硬裁：那个高度不是整数行高，
+ * 最后一行会只露出半截（2026-11-30 截图）。这里用 QTextLayout 真正按宽度换行，
+ * 取前 N 行，最后一行用 `QFontMetrics::elidedText` 压到放得下省略号为止。
+ *
+ * 保留段落内的自然换行（`\n`），空行会被压掉（预览不需要空行）。
+ */
+QString elideToLines(const QString& text, const QFont& font, int width, int maxLines);
 
 }  // namespace maps::text

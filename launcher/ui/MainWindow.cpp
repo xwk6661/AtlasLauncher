@@ -61,6 +61,7 @@
 #include <algorithm>
 #include <QFileDialog>
 #include <QHBoxLayout>
+#include <QVBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QKeyEvent>
@@ -220,17 +221,25 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         // qt designer will delete it when you save the file >:(
         // HACK: the toolbar interferes with the sizing for some reason
         auto* infoWidget = new QWidget(this);
-        auto* infoLayout = new QVBoxLayout(infoWidget);
+        // 图标 + 名称/别名同排：原来图标独占一行、按侧栏全宽居中，80px 高的图片
+        // 两侧各空出一大片（2026-11-30 截图）。56px 图标放左，右边两行文字，
+        // 高度省下约 24px，侧栏才有空间放「我的记录」和「已完成」。
+        auto* infoLayout = new QHBoxLayout(infoWidget);
         infoLayout->setContentsMargins(2, 0, 2, 0);
+        infoLayout->setSpacing(8);
 
         m_changeIconButton = new QToolButton(infoWidget);
         m_changeIconButton->setObjectName(QStringLiteral("changeIconButton"));
-        m_changeIconButton->setIconSize({ ui->instanceToolBar->minimumWidth(), 80 });
+        m_changeIconButton->setIconSize({ 56, 56 });
+        m_changeIconButton->setFixedSize(56, 56);
         m_changeIconButton->setAutoRaise(true);
         updateInstanceToolIcon("default");
-        m_changeIconButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         connect(m_changeIconButton, &QToolButton::clicked, this, &MainWindow::on_actionChangeInstIcon_triggered);
-        infoLayout->addWidget(m_changeIconButton);
+        infoLayout->addWidget(m_changeIconButton, 0, Qt::AlignTop);
+
+        auto* nameColumn = new QVBoxLayout();
+        nameColumn->setContentsMargins(0, 0, 0, 0);
+        nameColumn->setSpacing(1);
 
         m_nameLabel = new EditableLabel(infoWidget);
         m_nameLabel->setObjectName(QStringLiteral("nameLabel"));
@@ -250,8 +259,18 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
             handleInstanceRename(oldName, m_selectedInstance->name());
             m_nameLabel->setText(m_selectedInstance->name());
         });
+        nameColumn->addWidget(m_nameLabel);
 
-        infoLayout->addWidget(m_nameLabel);
+        // 别名由 MapInstanceBar 从 notes.json 读出来（见 instanceChanged），这里只负责显示
+        m_aliasLabel = new QLabel(infoWidget);
+        m_aliasLabel->setObjectName(QStringLiteral("aliasLabel"));
+        m_aliasLabel->setEnabled(false);
+        m_aliasLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        m_aliasLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        m_aliasLabel->setVisible(false);
+        nameColumn->addWidget(m_aliasLabel);
+        nameColumn->addStretch(1);
+        infoLayout->addLayout(nameColumn, 1);
 
         m_instanceInfoWidget = ui->instanceToolBar->insertWidgetBefore(ui->actionLaunchInstance, infoWidget);
         Q_ASSERT(m_instanceInfoWidget != nullptr);
@@ -280,6 +299,30 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         // 按钮文字也从「Edit...」改成「编辑实例」，与卡片里的叫法一致；菜单项仍是原文案。
         ui->instanceToolBar->moveEntryToFront(ui->actionEditInstance);
         ui->instanceToolBar->setEntryText(ui->actionEditInstance, tr("编辑实例"));
+    }
+
+    // 侧栏底部只留日常动作：启动/重新安装、结束进程、改变分组、归档实例、实例文件夹。
+    // 导出 / 复制 / 创建快捷方式收进一条「更多…」—— 它长得像工具栏溢出条，点开才是菜单。
+    // （Qt 自带的 » 只在空间不足时出现，窗口一高就全铺出来，控制不了哪几项被收进去。）
+    {
+        auto* moreMenu = new QMenu(tr("更多操作"), this);
+        moreMenu->addAction(ui->actionExportInstance);
+        moreMenu->addAction(ui->actionCopyInstance);
+        moreMenu->addAction(ui->actionCreateInstanceShortcut);
+
+        auto* moreButton = new QToolButton(ui->instanceToolBar);
+        moreButton->setObjectName(QStringLiteral("instanceMoreButton"));
+        moreButton->setText(tr("更多…"));
+        moreButton->setToolTip(tr("导出、复制、创建快捷方式"));
+        moreButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        moreButton->setAutoRaise(true);
+        moreButton->setPopupMode(QToolButton::InstantPopup);
+        moreButton->setMenu(moreMenu);
+        ui->instanceToolBar->addWidget(moreButton);
+
+        ui->instanceToolBar->setEntryVisible(ui->actionExportInstance, false);
+        ui->instanceToolBar->setEntryVisible(ui->actionCopyInstance, false);
+        ui->instanceToolBar->setEntryVisible(ui->actionCreateInstanceShortcut, false);
     }
 
     // set the menu for the folders help, accounts, and export tool buttons
@@ -2815,6 +2858,12 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
             if (mapCardShown)
                 m_mapBar->setVisible(true);
         }
+        if (m_aliasLabel != nullptr) {
+            const QString alias = mapCardShown && m_mapBar != nullptr ? m_mapBar->aliasText() : QString();
+            m_aliasLabel->setText(alias);
+            m_aliasLabel->setToolTip(alias);
+            m_aliasLabel->setVisible(!alias.isEmpty());
+        }
         // 卡片出现时把侧栏放宽到 AIO 那种比例（252px）：140px 装不下徽章行 + KV 行
         ui->instanceToolBar->setMinimumWidth(mapCardShown ? 240 : 140);
         ui->actionLaunchInstance->setVisible(!mapCardShown);
@@ -2847,6 +2896,10 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
         // 「地图信息区一直不出现」的原因）。
         if (m_mapBarAction != nullptr)
             m_mapBarAction->setVisible(false);
+        if (m_aliasLabel != nullptr) {
+            m_aliasLabel->clear();
+            m_aliasLabel->setVisible(false);
+        }
         setToolBarEdit(false);
         ui->instanceToolBar->setMinimumWidth(140);
         ui->actionLaunchInstance->setVisible(true);

@@ -17,10 +17,14 @@
  */
 #include "MapTextUtils.h"
 
+#include <QFont>
+#include <QFontMetrics>
 #include <QObject>
 #include <QRegularExpression>
 #include <QSet>
 #include <QStringDecoder>
+#include <QTextLayout>
+#include <QTextOption>
 
 #include <algorithm>
 
@@ -151,6 +155,62 @@ QString markdownToPlainSummary(const QString& markdown)
     }
 
     return parts.join(QStringLiteral(" · "));
+}
+
+QString elideToLines(const QString& text, const QFont& font, int width, int maxLines)
+{
+    if (text.isEmpty() || width <= 0 || maxLines <= 0)
+        return {};
+
+    const QFontMetrics metrics(font);
+    const QString ellipsis = QStringLiteral("…");
+    const int ellipsisWidth = metrics.horizontalAdvance(ellipsis);
+
+    QStringList lines;
+    bool truncated = false;
+
+    const auto paragraphs = text.split(QLatin1Char('\n'));
+    for (const QString& paragraph : paragraphs) {
+        if (paragraph.trimmed().isEmpty())
+            continue;
+        if (lines.size() > maxLines) {
+            truncated = true;
+            break;
+        }
+
+        QTextLayout layout(paragraph, font);
+        QTextOption option;
+        option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        layout.setTextOption(option);
+        layout.beginLayout();
+        while (true) {
+            QTextLine line = layout.createLine();
+            if (!line.isValid())
+                break;
+            line.setLineWidth(width);
+            if (lines.size() >= maxLines) {
+                truncated = true;
+                break;
+            }
+            lines.append(paragraph.mid(line.textStart(), line.textLength()));
+        }
+        layout.endLayout();
+        if (truncated)
+            break;
+    }
+
+    if (lines.isEmpty())
+        return {};
+    if (!truncated && lines.size() <= maxLines)
+        return lines.join(QLatin1Char('\n'));
+
+    lines = lines.mid(0, maxLines);
+    QString last = lines.takeLast();
+    // 最后一行可能已经排满：先给它腾出省略号的位置，避免 "…" 被裁掉
+    if (metrics.horizontalAdvance(last) + ellipsisWidth > width)
+        last = metrics.elidedText(last, Qt::ElideRight, qMax(0, width - ellipsisWidth));
+    lines.append(last + ellipsis);
+    return lines.join(QLatin1Char('\n'));
 }
 
 }  // namespace maps::text

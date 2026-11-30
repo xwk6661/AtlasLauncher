@@ -17,13 +17,17 @@
  */
 #pragma once
 
+#include <QList>
 #include <QMetaObject>
+#include <QString>
 #include <QWidget>
 
 class QGridLayout;
 class QHBoxLayout;
 class QLabel;
+class QLayout;
 class QPushButton;
+class QResizeEvent;
 class QScrollArea;
 class QVBoxLayout;
 class MinecraftInstance;
@@ -69,6 +73,9 @@ class MapInstanceBar : public QWidget {
      */
     bool hasEditEntry() const { return m_isMapInstance; }
 
+    /// 中文别名（来自 notes.json）；主窗口把它放到实例名下面，卡片里不再重复
+    QString aliasText() const { return m_aliasText; }
+
     /**
      * 地图厅里**没有选中**任何实例时的占位状态。
      *
@@ -93,32 +100,37 @@ class MapInstanceBar : public QWidget {
     void addChip(const QString& text, const QColor& color);
     void clearChips();
     QLabel* addSection(const QString& title);
-    void setRow(const QString& key, const QString& value, const QString& tooltip = {});
+    void setRow(const QString& key, const QString& value, const QString& tooltip = {}, bool optional = false);
     void clearRows();
     void refreshLaunchButton(bool running);
+    /// 按当前宽度把 m_noteRaw 排成 3 行（紧凑态 2 行）并加省略号
+    void updateNotePreview();
+    /// 窗口/侧栏变矮时收掉次要信息，避免任何一行被压扁
+    void updateCompactMode();
 
-    QLabel* m_alias = nullptr;
     QWidget* m_chipBox = nullptr;
-    QHBoxLayout* m_chipRow = nullptr;
+    QLayout* m_chipLayout = nullptr;
     QPushButton* m_launch = nullptr;
     QPushButton* m_presets = nullptr;
     /// 「编辑实例」：从原生操作栏上移到卡片里（图标去掉，与「模组预设」齐平）
     QPushButton* m_edit = nullptr;
     QLabel* m_notice = nullptr;
 
-    QLabel* m_ratingHead = nullptr;
+    QLabel* m_recordHead = nullptr;
     StarRatingWidget* m_stars = nullptr;
     QLabel* m_ratingValue = nullptr;
-    QLabel* m_noteHead = nullptr;
     QLabel* m_note = nullptr;
     QLabel* m_detailHead = nullptr;
     QWidget* m_rowsBox = nullptr;
     QGridLayout* m_rows = nullptr;
 
-    /// 上半截（名字 / 徽章 / 按钮 / 提示）固定，下半截（评分 / 笔记 / 详情）随窗口高度滚动。
-    /// 原来整块塞进 QToolBar 里，窗口不高时 QVBoxLayout 会把每一段都压扁，笔记和 KV 行被裁掉。
-    QScrollArea* m_scroll = nullptr;
-    QVBoxLayout* m_bodyLayout = nullptr;
+    QString m_aliasText;
+    /// 笔记原文（未截断）；宽度变化时重新排版
+    QString m_noteRaw;
+    /// 紧凑态：笔记 2 行 + 隐藏作者/系列这类次要行
+    bool m_compact = false;
+    /// 次要 KV 行（作者 / 系列）：紧凑态整行藏起来
+    QList<QWidget*> m_optionalRows;
 
     QString m_instanceId;
     MinecraftInstance* m_instance = nullptr;
@@ -126,6 +138,9 @@ class MapInstanceBar : public QWidget {
     bool m_isMapInstance = false;
     bool m_archived = false;
     QMetaObject::Connection m_runningHook;
+
+   protected:
+    void resizeEvent(QResizeEvent* event) override;
 };
 
 }  // namespace maps
