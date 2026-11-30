@@ -53,9 +53,14 @@ EditableLabel::EditableLabel(QWidget* parent) : QWidget(parent), m_edit(new QTex
 void EditableLabel::setText(const QString& text)
 {
     m_edit->setPlainText(text);
-    m_edit->setAlignment(Qt::AlignHCenter);
+    // 对齐由调用方决定（侧栏顶部要左对齐）；setPlainText 不会重置 alignment
     m_edit->document()->clearUndoRedoStacks();
     autoResize(m_edit);
+}
+
+void EditableLabel::setAlignment(Qt::Alignment alignment)
+{
+    m_edit->setAlignment(alignment);
 }
 
 void EditableLabel::updatePalette()

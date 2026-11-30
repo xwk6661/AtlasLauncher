@@ -224,6 +224,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         // 图标 + 名称/别名同排：原来图标独占一行、按侧栏全宽居中，80px 高的图片
         // 两侧各空出一大片（2026-11-30 截图）。56px 图标放左，右边两行文字，
         // 高度省下约 24px，侧栏才有空间放「我的记录」和「已完成」。
+        infoWidget->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+        infoWidget->setFixedHeight(60);
         auto* infoLayout = new QHBoxLayout(infoWidget);
         infoLayout->setContentsMargins(2, 0, 2, 0);
         infoLayout->setSpacing(8);
@@ -235,15 +237,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         m_changeIconButton->setAutoRaise(true);
         updateInstanceToolIcon("default");
         connect(m_changeIconButton, &QToolButton::clicked, this, &MainWindow::on_actionChangeInstIcon_triggered);
-        infoLayout->addWidget(m_changeIconButton, 0, Qt::AlignTop);
+        infoLayout->addWidget(m_changeIconButton, 0, Qt::AlignVCenter);
 
         auto* nameColumn = new QVBoxLayout();
         nameColumn->setContentsMargins(0, 0, 0, 0);
         nameColumn->setSpacing(1);
+        nameColumn->addStretch(1);
 
         m_nameLabel = new EditableLabel(infoWidget);
         m_nameLabel->setObjectName(QStringLiteral("nameLabel"));
         m_nameLabel->setText(tr("No Instance Selected"));
+        m_nameLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         connect(m_nameLabel, &EditableLabel::textChanged, this, [this](const QString& newName) {
             if (m_selectedInstance == nullptr) {
                 return;
@@ -253,11 +257,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
             const bool ok = instances->setData(instances->index(instances->getInstIndex(m_selectedInstance)), newName, Qt::EditRole);
             if (!ok) {
                 m_nameLabel->setText(m_selectedInstance->name());
+                m_nameLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
                 return;
             }
 
             handleInstanceRename(oldName, m_selectedInstance->name());
             m_nameLabel->setText(m_selectedInstance->name());
+            m_nameLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         });
         nameColumn->addWidget(m_nameLabel);
 
@@ -267,6 +273,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         m_aliasLabel->setEnabled(false);
         m_aliasLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         m_aliasLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        m_aliasLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         m_aliasLabel->setVisible(false);
         nameColumn->addWidget(m_aliasLabel);
         nameColumn->addStretch(1);

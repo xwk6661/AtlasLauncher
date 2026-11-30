@@ -378,9 +378,10 @@ void MapInstanceBar::updateNotePreview()
 
 void MapInstanceBar::updateCompactMode()
 {
-    // 卡片本身被压到 420px 以下时（窗口矮 / 侧栏被别的条目挤），
+    // 卡片本身被压到 340px 以下时（窗口矮 / 侧栏被别的条目挤），
     // 收掉次要行并让笔记少一行；宁可少显示，也不要让任何一行只露出半截。
-    const bool compact = height() > 0 && height() < 420;
+    // 阈值要低于正常内容的 sizeHint（约 380px），否则自然高度也会被误判成紧凑态。
+    const bool compact = height() > 0 && height() < 340;
     if (compact == m_compact)
         return;
 

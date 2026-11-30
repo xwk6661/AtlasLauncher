@@ -32,6 +32,8 @@ class EditableLabel : public QWidget {
     explicit EditableLabel(QWidget* parent);
 
     void setText(const QString& text);
+    /// 默认居中（上游沿用）；侧栏顶部与图标同排时要改成左对齐
+    void setAlignment(Qt::Alignment alignment);
 
     bool eventFilter(QObject* watched, QEvent* event) override;
 
