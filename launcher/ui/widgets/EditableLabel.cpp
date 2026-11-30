@@ -93,7 +93,6 @@ bool EditableLabel::eventFilter(QObject* watched, QEvent* event)
             const auto* keyEvent = static_cast<QKeyEvent*>(event);
             if (keyEvent->key() == Qt::Key_Escape) {
                 m_edit->setPlainText(m_oldText);
-                m_edit->setAlignment(Qt::AlignHCenter);
                 m_edit->clearFocus();
                 return true;
             }

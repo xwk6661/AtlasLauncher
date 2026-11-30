@@ -79,6 +79,28 @@ QString formatPlayTime(qint64 seconds)
     return QStringLiteral("%1 小时 %2 分").arg(minutes / 60).arg(minutes % 60);
 }
 
+QString confidenceText(Confidence confidence)
+{
+    switch (confidence) {
+        case Confidence::High:
+            return QObject::tr("高");
+        case Confidence::Medium:
+            return QObject::tr("中");
+        case Confidence::Low:
+            break;
+    }
+    return QObject::tr("低");
+}
+
+QString exitText(const QString& lastExit)
+{
+    if (lastExit == QLatin1String("safe"))
+        return QObject::tr("正常");
+    if (lastExit == QLatin1String("crash"))
+        return QObject::tr("崩溃");
+    return QObject::tr("未知");
+}
+
 QString formatWhen(const QDateTime& when)
 {
     if (!when.isValid())
@@ -252,6 +274,10 @@ void MapInstanceBar::buildUi()
     m_notice->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_notice->setVisible(false);
     layout->addWidget(m_notice);
+
+    // 内容少的时候（没有作者/系列、笔记也短），把剩余高度均分到两处，
+    // 而不是在「详情」下面留一个大洞（2026-11-30 截图）
+    layout->addStretch(1);
 
     // ── 我的记录：评分 + 笔记合并成一段（原来两个标题占掉两行高度） ──
     m_recordHead = addSection(tr("我的记录"));
@@ -555,8 +581,9 @@ void MapInstanceBar::showMapCard(MinecraftInstance* instance)
     updateNotePreview();
 
     // 详情：KV 行。
-    // 「状态」「存档」「导入于」是导入时的判定留痕，不进日常操作区（完整信息在实例「地图」页）；
-    // 这里只留玩家看卡片时真正会用的：玩了多久、上次什么时候、多大、这张图是谁做的。
+    // 前半段是玩家日常会看的：玩了多久、上次什么时候、多大；
+    // 后半段（存档数 / 导入于 / 置信度 / 上次退出）用来补齐不同实例的行数差，
+    // 免得没有作者/系列的地图在侧栏底部空一大块。完整信息仍在实例「地图」页。
     const auto& stats = meta.stats;
     setRow(tr("游玩"), formatPlayTime(stats.playSeconds), tr("累计游玩时长（含本次）"));
     setRow(tr("上次"), formatWhen(stats.lastPlayed));
@@ -569,6 +596,14 @@ void MapInstanceBar::showMapCard(MinecraftInstance* instance)
         setRow(tr("包体积"), QStringLiteral("%1 MB").arg(meta.archive.size / 1024.0 / 1024.0, 0, 'f', 1),
                meta.archive.path);
     }
+    // 下面四行是「详情」的固定补位：不同实例的详情行数差别很大（有没有作者/系列、
+    // 是否归档），只靠可选行会让侧栏底部空一大块。存档数 / 导入时间 / 判定置信度 /
+    // 上次退出状态 每张地图都有，既填满版面，也确实是卡片上有用的信息。
+    setRow(tr("存档"), tr("%1 个").arg(meta.worlds.size()));
+    if (meta.importedAt.isValid())
+        setRow(tr("导入于"), meta.importedAt.toLocalTime().toString(QStringLiteral("yyyy-MM-dd")));
+    setRow(tr("置信度"), confidenceText(meta.version.confidence), tr("版本判定的置信度"));
+    setRow(tr("上次退出"), exitText(meta.stats.lastExit));
 
     // 已关联 CTM 地图：作者 / 系列从本地大厅库补（hall-link.json + hall-cache.json）。
     // 只读本地缓存、不联网 —— 侧栏刷新是同步的，不能在这里等网络。

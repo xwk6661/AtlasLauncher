@@ -48,6 +48,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QFont>
 #include <QUrl>
 #include <QUrlQuery>
 #include <QVariant>
@@ -221,19 +222,18 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         // qt designer will delete it when you save the file >:(
         // HACK: the toolbar interferes with the sizing for some reason
         auto* infoWidget = new QWidget(this);
-        // 图标 + 名称/别名同排：原来图标独占一行、按侧栏全宽居中，80px 高的图片
-        // 两侧各空出一大片（2026-11-30 截图）。56px 图标放左，右边两行文字，
-        // 高度省下约 24px，侧栏才有空间放「我的记录」和「已完成」。
+        // 图标 + 名称/别名同排：84px 图标放左，右边两行文字；
+        // 标题放大到原来的 1.5 倍，横向空间也留给名称与别名。
         infoWidget->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-        infoWidget->setFixedHeight(60);
+        infoWidget->setFixedHeight(96);
         auto* infoLayout = new QHBoxLayout(infoWidget);
         infoLayout->setContentsMargins(2, 0, 2, 0);
         infoLayout->setSpacing(8);
 
         m_changeIconButton = new QToolButton(infoWidget);
         m_changeIconButton->setObjectName(QStringLiteral("changeIconButton"));
-        m_changeIconButton->setIconSize({ 56, 56 });
-        m_changeIconButton->setFixedSize(56, 56);
+        m_changeIconButton->setIconSize({ 84, 84 });
+        m_changeIconButton->setFixedSize(84, 84);
         m_changeIconButton->setAutoRaise(true);
         updateInstanceToolIcon("default");
         connect(m_changeIconButton, &QToolButton::clicked, this, &MainWindow::on_actionChangeInstIcon_triggered);
@@ -246,6 +246,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
 
         m_nameLabel = new EditableLabel(infoWidget);
         m_nameLabel->setObjectName(QStringLiteral("nameLabel"));
+        // 实例标题放大 1.5 倍（2026-11-30 要求）；EditableLabel 内部是 QTextEdit，字体沿父级传下去
+        {
+            QFont titleFont = m_nameLabel->font();
+            titleFont.setPointSizeF(titleFont.pointSizeF() * 1.5);
+            m_nameLabel->setFont(titleFont);
+        }
         m_nameLabel->setText(tr("No Instance Selected"));
         m_nameLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         connect(m_nameLabel, &EditableLabel::textChanged, this, [this](const QString& newName) {
@@ -271,6 +277,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         m_aliasLabel = new QLabel(infoWidget);
         m_aliasLabel->setObjectName(QStringLiteral("aliasLabel"));
         m_aliasLabel->setEnabled(false);
+        {
+            QFont aliasFont = m_aliasLabel->font();
+            aliasFont.setPointSizeF(aliasFont.pointSizeF() * 1.15);
+            m_aliasLabel->setFont(aliasFont);
+        }
         m_aliasLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         m_aliasLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
         m_aliasLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
@@ -2113,7 +2124,9 @@ void MainWindow::applyEmptyInstanceBar()
     if (m_mapBarAction != nullptr)
         m_mapBarAction->setVisible(mapHallEmpty);
 
-    ui->instanceToolBar->setMinimumWidth(mapHallEmpty ? 240 : 140);
+    // 地图卡片固定 280：不同实例的名字/加载器长度不同，只设 minimum 会让侧栏宽度跟着内容跳
+    ui->instanceToolBar->setMinimumWidth(mapHallEmpty ? 280 : 140);
+    ui->instanceToolBar->setMaximumWidth(mapHallEmpty ? 280 : QWIDGETSIZE_MAX);
     // 卡片在时原生「编辑」让位（卡片里有「编辑实例」）；整合厅照常显示
     ui->instanceToolBar->setEntryVisible(ui->actionEditInstance, !mapHallEmpty);
 }
@@ -2729,6 +2742,7 @@ void MainWindow::showEvent(QShowEvent* event)
         qWarning() << "[map] 实例操作栏被旧窗口状态隐藏/压扁，按默认位置重新停靠";
         addToolBar(Qt::RightToolBarArea, bar);
         bar->setMinimumWidth(140);
+        bar->setMaximumWidth(QWIDGETSIZE_MAX);
         bar->show();
     });
 }
@@ -2871,8 +2885,10 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
             m_aliasLabel->setToolTip(alias);
             m_aliasLabel->setVisible(!alias.isEmpty());
         }
-        // 卡片出现时把侧栏放宽到 AIO 那种比例（252px）：140px 装不下徽章行 + KV 行
-        ui->instanceToolBar->setMinimumWidth(mapCardShown ? 240 : 140);
+        // 卡片出现时固定 280：只设 minimum 时，标题/加载器越长的实例把栏撑得越宽，
+        // 切换实例就会看到宽度跳（2026-11-30 截图）。上限一起锁住。
+        ui->instanceToolBar->setMinimumWidth(mapCardShown ? 280 : 140);
+        ui->instanceToolBar->setMaximumWidth(mapCardShown ? 280 : QWIDGETSIZE_MAX);
         ui->actionLaunchInstance->setVisible(!mapCardShown);
 
         // 已归档的整合包没有地图卡片可接管，原生启动按钮改成「重新安装」；
@@ -2909,6 +2925,7 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
         }
         setToolBarEdit(false);
         ui->instanceToolBar->setMinimumWidth(140);
+        ui->instanceToolBar->setMaximumWidth(QWIDGETSIZE_MAX);
         ui->actionLaunchInstance->setVisible(true);
         selectionBad();
         return;
