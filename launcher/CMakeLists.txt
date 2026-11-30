@@ -765,6 +765,8 @@ set(MAPS_SOURCES
     maps/MapDiagnostics.cpp
     maps/MapTextUtils.h
     maps/MapTextUtils.cpp
+    maps/MapReveal.h
+    maps/MapReveal.cpp
     maps/MapOptionsTxt.h
     maps/MapOptionsTxt.cpp
     maps/MapTheme.h

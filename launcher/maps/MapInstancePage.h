@@ -131,6 +131,8 @@ class MapInstancePage : public QWidget, public BasePage {
     QWidget* m_badgeBox = nullptr;
     QHBoxLayout* m_badgeRow = nullptr;
     QLabel* m_archive = nullptr;
+    /// 「打开压缩包」：源包找不到时禁用（而不是点了没反应）
+    QPushButton* m_openArchive = nullptr;
     QLabel* m_stats = nullptr;
     QLabel* m_evidence = nullptr;
     /// 实验性设置 / 缺加载器 这类「不做就不能正常玩」的提示

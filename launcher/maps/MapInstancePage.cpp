@@ -66,6 +66,7 @@
 #include "MapMeta.h"
 #include "MapImportTask.h"
 #include "MapRepository.h"
+#include "MapReveal.h"
 #include "MapInfoCard.h"
 #include "MapStyle.h"
 #include "MapTheme.h"
@@ -290,13 +291,14 @@ MapInstancePage::MapInstancePage(MinecraftInstance* instance, QWidget* parent) :
     auto* buttons = new QHBoxLayout();
     buttons->setSpacing(ui::kSpaceS);
     auto* openInstance = new QPushButton(tr("打开实例目录"), this);
-    auto* openArchive = new QPushButton(tr("打开压缩包所在目录"), this);
+    m_openArchive = new QPushButton(tr("打开压缩包"), this);
+    m_openArchive->setToolTip(tr("打开所在目录并选中压缩包"));
     auto* reinstall = new QPushButton(tr("重装地图…"), this);
     ui::applySecondaryButton(openInstance);
-    ui::applySecondaryButton(openArchive);
+    ui::applySecondaryButton(m_openArchive);
     ui::applySecondaryButton(reinstall);
     buttons->addWidget(openInstance);
-    buttons->addWidget(openArchive);
+    buttons->addWidget(m_openArchive);
     buttons->addWidget(reinstall);
     buttons->addStretch(1);
     mineLayout->addSpacing(ui::kSpaceXS);
@@ -307,11 +309,13 @@ MapInstancePage::MapInstancePage(MinecraftInstance* instance, QWidget* parent) :
         QDesktopServices::openUrl(QUrl::fromLocalFile(m_instance->instanceRoot()));
     });
     connect(reinstall, &QPushButton::clicked, this, &MapInstancePage::reinstallWorlds);
-    connect(openArchive, &QPushButton::clicked, this, [this] {
+    connect(m_openArchive, &QPushButton::clicked, this, [this] {
         const QString path = MapRepository::resolveArchivePath(m_meta);
         if (path.isEmpty())
             return;
-        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+        // 与地图库的「打开所在目录」同一条实现：打开容器并**选中**这个 zip，
+        // 而不是只把 maps/ 目录丢给文件管理器。
+        maps::revealInFileManager(path);
     });
 
     /**
@@ -883,6 +887,11 @@ void MapInstancePage::reload()
     if (m_meta.archive.size > 0)
         archiveText += QStringLiteral("\n") + tr("体积：%1 MiB").arg(m_meta.archive.size / 1024.0 / 1024.0, 0, 'f', 1);
     m_archive->setText(archiveText);
+    if (m_openArchive != nullptr) {
+        m_openArchive->setEnabled(!resolvedArchive.isEmpty());
+        m_openArchive->setToolTip(resolvedArchive.isEmpty() ? tr("找不到这张地图的源压缩包")
+                                                           : tr("打开所在目录并选中压缩包"));
+    }
 
     const qint64 minutes = m_meta.stats.playSeconds / 60;
     QString statsText = tr("%1 分钟").arg(minutes);

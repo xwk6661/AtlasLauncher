@@ -24,6 +24,8 @@ class QGridLayout;
 class QHBoxLayout;
 class QLabel;
 class QPushButton;
+class QScrollArea;
+class QVBoxLayout;
 class MinecraftInstance;
 
 namespace maps {
@@ -112,6 +114,11 @@ class MapInstanceBar : public QWidget {
     QLabel* m_detailHead = nullptr;
     QWidget* m_rowsBox = nullptr;
     QGridLayout* m_rows = nullptr;
+
+    /// 上半截（名字 / 徽章 / 按钮 / 提示）固定，下半截（评分 / 笔记 / 详情）随窗口高度滚动。
+    /// 原来整块塞进 QToolBar 里，窗口不高时 QVBoxLayout 会把每一段都压扁，笔记和 KV 行被裁掉。
+    QScrollArea* m_scroll = nullptr;
+    QVBoxLayout* m_bodyLayout = nullptr;
 
     QString m_instanceId;
     MinecraftInstance* m_instance = nullptr;

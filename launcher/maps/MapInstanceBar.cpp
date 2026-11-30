@@ -27,6 +27,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -118,28 +119,38 @@ void MapInstanceBar::buildUi()
     layout->setContentsMargins(4, 4, 4, 6);
     layout->setSpacing(8);
 
+    // ── 上半截：固定高度，不随窗口压缩（按钮永远点得到） ──
+    auto* header = new QWidget(this);
+    header->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    auto* headerLayout = new QVBoxLayout(header);
+    headerLayout->setContentsMargins(0, 0, 0, 0);
+    headerLayout->setSpacing(8);
+
     // ── 中文名（AIO 的 .detail-alias：次要色、居中、不抢主标题） ──
-    m_alias = new QLabel(this);
+    m_alias = new QLabel(header);
     m_alias->setWordWrap(true);
     m_alias->setAlignment(Qt::AlignHCenter);
     m_alias->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    // 换行标签的 sizeHint 会按"一行最长"算，几十字的笔记能把侧栏的 sizeHint 撑到上千像素。
+    // 横向按 Ignored 处理：宽度由布局给，高度仍按 forWidth 算。
+    m_alias->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_alias->setEnabled(false);
     m_alias->setVisible(false);
-    layout->addWidget(m_alias);
+    headerLayout->addWidget(m_alias);
 
     // ── 徽章行（AIO 的 .badges：版本 / 加载器；置信度不在这里，见「地图」页） ──
-    m_chipBox = new QWidget(this);
+    m_chipBox = new QWidget(header);
     m_chipRow = new QHBoxLayout(m_chipBox);
     m_chipRow->setContentsMargins(0, 0, 0, 0);
     m_chipRow->setSpacing(4);
     // 首尾各一个 stretch：只有两侧都有弹性空间，chips 才会居中（原来只加尾巴 → 左对齐）
     m_chipRow->addStretch(1);
     m_chipRow->addStretch(1);
-    layout->addWidget(m_chipBox);
+    headerLayout->addWidget(m_chipBox);
 
     // ── 主操作（AIO 的 .side-actions 第一行） ──
     // 侧栏里唯一的强调色按钮：整块界面上「点一下就能进图」这件事只该有一个视觉落点。
-    m_launch = ui::makePrimaryButton(tr("进入地图"), this);
+    m_launch = ui::makePrimaryButton(tr("进入地图"), header);
     connect(m_launch, &QPushButton::clicked, this, [this] {
         if (m_instanceId.isEmpty())
             return;
@@ -153,12 +164,12 @@ void MapInstanceBar::buildUi()
         // 一张地图一个主世界：不再提供"选哪个存档"的下拉（2026-11-29 维护者要求去掉）
         emit launchRequested(m_instanceId, m_selectedWorld);
     });
-    layout->addWidget(m_launch);
+    headerLayout->addWidget(m_launch);
 
     // 一行两个动作：模组预设 / 编辑实例。
     // 两者同为次要动作、同宽、齐平；编辑入口原在原生操作栏底部（带齿轮图标），
     // 按用户要求上移到这里，去掉图标只留文字。
-    m_presets = new QPushButton(tr("模组预设"), this);
+    m_presets = new QPushButton(tr("模组预设"), header);
     m_presets->setToolTip(tr("按这个实例的 Minecraft 版本与加载器，一次装好一组常用模组。\n"
                              "安装前可以逐条取消勾选，版本由 Modrinth 现查。"));
     m_presets->setVisible(false);
@@ -167,9 +178,9 @@ void MapInstanceBar::buildUi()
         if (m_instance != nullptr)
             ModPresetDialog::run(m_instance, this);
     });
-    layout->addWidget(m_presets);
+    headerLayout->addWidget(m_presets);
 
-    m_edit = new QPushButton(tr("编辑实例"), this);
+    m_edit = new QPushButton(tr("编辑实例"), header);
     m_edit->setToolTip(tr("打开实例窗口的「地图」页：简介 / 评论 / 我的记录 / 启动设置。"));
     m_edit->setVisible(false);
     ui::applySecondaryButton(m_edit);
@@ -177,56 +188,82 @@ void MapInstanceBar::buildUi()
         if (m_instance != nullptr)
             APPLICATION->showInstanceWindow(m_instance, QStringLiteral("map"));
     });
-    layout->addWidget(m_edit);
+    headerLayout->addWidget(m_edit);
 
-    m_notice = new QLabel(this);
+    m_notice = new QLabel(header);
     m_notice->setWordWrap(true);
+    m_notice->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_notice->setVisible(false);
-    layout->addWidget(m_notice);
+    headerLayout->addWidget(m_notice);
+
+    layout->addWidget(header);
+
+    // ── 下半截：评分 / 笔记 / 详情。内容比可视区高时自己滚，不压扁任何一行 ──
+    m_scroll = new QScrollArea(this);
+    m_scroll->setFrameShape(QFrame::NoFrame);
+    m_scroll->setWidgetResizable(true);
+    m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_scroll->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+    m_scroll->setMinimumHeight(0);
+    // 侧栏背景来自主题 palette，滚动区自己不要刷一层白底
+    m_scroll->viewport()->setAutoFillBackground(false);
+    m_scroll->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; border: none; }"
+                                           "QScrollArea > QWidget > QWidget { background: transparent; }"));
+
+    auto* body = new QWidget(m_scroll);
+    body->setAutoFillBackground(false);
+    m_bodyLayout = new QVBoxLayout(body);
+    m_bodyLayout->setContentsMargins(0, 0, 0, 0);
+    m_bodyLayout->setSpacing(8);
 
     // ── 我的评分（只读；编辑在实例窗口的「地图」页） ──
     m_ratingHead = addSection(tr("我的评分"));
     auto* ratingRow = new QHBoxLayout();
     ratingRow->setContentsMargins(0, 0, 0, 0);
     ratingRow->setSpacing(6);
-    m_stars = new StarRatingWidget(this);
+    m_stars = new StarRatingWidget(body);
     m_stars->setReadOnly(true);
-    m_ratingValue = new QLabel(this);
+    m_ratingValue = new QLabel(body);
     m_ratingValue->setEnabled(false);
     ratingRow->addWidget(m_stars);
     ratingRow->addWidget(m_ratingValue, 1);
-    layout->addLayout(ratingRow);
+    m_bodyLayout->addLayout(ratingRow);
 
     // ── 笔记（预览，悬停看全文） ──
     m_noteHead = addSection(tr("笔记"));
-    m_note = new QLabel(this);
+    m_note = new QLabel(body);
     m_note->setWordWrap(true);
     m_note->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    // AIO 的 .note-view 是 max-height:168px + 滚动；侧栏里没有滚动条，
-    // 所以折成"最多 6 行 + 悬停看全文"，别让一条长笔记把下面的 KV 顶出可视区
+    // 同 m_alias：长笔记不参与宽度协商，否则滚动区的 sizeHint 会被它撑爆
+    m_note->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    // AIO 的 .note-view 是 max-height:168px + 滚动；侧栏折成"最多约 5 行 + 悬停看全文"。
+    // 外层已经是滚动区，这里封顶是为了别让一条长笔记把「详情」推到很远。
     m_note->setMaximumHeight(96);
-    layout->addWidget(m_note);
+    m_bodyLayout->addWidget(m_note);
 
     // ── 详情（AIO 的 .kv-list） ──
     m_detailHead = addSection(tr("详情"));
-    m_rowsBox = new QWidget(this);
+    m_rowsBox = new QWidget(body);
     m_rows = new QGridLayout(m_rowsBox);
     m_rows->setContentsMargins(0, 0, 0, 0);
     m_rows->setHorizontalSpacing(10);
     m_rows->setVerticalSpacing(5);
     m_rows->setColumnMinimumWidth(0, 56);
     m_rows->setColumnStretch(1, 1);
-    // 垂直方向按 sizeHint 当最小值：侧栏高度不够时，宁可让下面的原生按钮少一点空间，
-    // 也不要把这里每行的字压扁（Minimum 策略决定了网格不会被分到更小的空间）
+    // 垂直方向按 sizeHint 当最小值：内容区滚动，不需要再靠压扁行来腾空间
     m_rowsBox->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
-    layout->addWidget(m_rowsBox);
+    m_bodyLayout->addWidget(m_rowsBox);
+    m_bodyLayout->addStretch(1);
+
+    m_scroll->setWidget(body);
+    layout->addWidget(m_scroll, 1);
 }
 
 QLabel* MapInstanceBar::addSection(const QString& title)
 {
-    auto* label = new QLabel(title, this);
+    auto* label = new QLabel(title, m_bodyLayout->parentWidget());
     label->setStyleSheet(ui::sectionHeaderStyle());
-    static_cast<QVBoxLayout*>(layout())->addWidget(label);
+    m_bodyLayout->addWidget(label);
     return label;
 }
 
@@ -423,10 +460,8 @@ void MapInstanceBar::showMapCard(MinecraftInstance* instance)
                 : QStringLiteral("%1 %2").arg(entry.loaderName, entry.loaderVersion),
             ui::bodyTextColor());
 
-    if (m_archived) {
-        // 归档状态是一枚固定的成功绿标签：不随强调色走，选中行上也读得出来
-        addChip(tr("已完成"), ui::successColor());
-    }
+    // 归档状态不单独做徽章：分组名（「已完成 / 已归档」）、主按钮（「重新安装」）
+    // 和详情里的「归档于」已经说了三遍，第四枚绿标签只会把版本/加载器挤下去。
     // 置信度（LOW / HIGH）只留在导入确认与实例「地图」页；侧栏是日常操作区，不摆判定细节
 
     // 主世界固定取第一个：不再提供"选哪个存档"的下拉（2026-11-29 维护者要求去掉）
@@ -497,9 +532,7 @@ void MapInstanceBar::showMapCard(MinecraftInstance* instance)
     }
     if (!notices.isEmpty()) {
         m_notice->setText(notices.join(QStringLiteral("\n")));
-        // 只有归档这一条时用成功色；还有别的风险提示就退回警示色
-        const bool onlyArchived = m_archived && notices.size() == 1;
-        m_notice->setStyleSheet(QStringLiteral("color: %1;").arg(onlyArchived ? ui::successColorName() : ui::noticeColorName()));
+        m_notice->setStyleSheet(QStringLiteral("color: %1;").arg(ui::noticeColorName()));
         m_notice->setVisible(true);
     }
 }
@@ -524,9 +557,6 @@ void MapInstanceBar::showWorldCard(MinecraftInstance* instance, const QStringLis
                 ? entry.loaderName
                 : QStringLiteral("%1 %2").arg(entry.loaderName, entry.loaderVersion),
             ui::bodyTextColor());
-
-    if (m_archived)
-        addChip(tr("已归档"), ui::successColor());
 
     // 与地图卡片同一口径：只用第一个存档，不提供下拉
     m_selectedWorld = worlds.isEmpty() ? QString() : worlds.first();
