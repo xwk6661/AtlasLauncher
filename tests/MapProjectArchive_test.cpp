@@ -97,6 +97,31 @@ class MapProjectArchiveTest : public QObject {
         QCOMPARE(mods.at(1).sha1, QStringLiteral("ccc"));
     }
 
+    /// 归档标记是玩家/别的工具都能改的文件：重装只认 mods/ 下的安全相对路径
+    void readInfoDropsUnsafePaths()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        const QByteArray marker = R"({
+            "schema": 1,
+            "kind": "pack",
+            "officialFiles": [
+                {"path": "mods/ok.jar", "url": "example.invalid/ok.jar", "size": 1},
+                {"path": "../../escape.jar", "url": "example.invalid/e.jar", "size": 1},
+                {"path": "mods/../../escape.jar", "url": "example.invalid/e.jar", "size": 1},
+                {"path": "/abs/evil.jar", "url": "example.invalid/e.jar", "size": 1},
+                {"path": "saves/world/level.dat", "url": "example.invalid/l.dat", "size": 1}
+            ]
+        })";
+        writeFile(QDir(dir.path()).filePath(QStringLiteral("archived.json")), marker);
+
+        const auto info = maps::archive::readInfo(dir.path());
+        QVERIFY(info.isValid());
+        QCOMPARE(info.officialFiles.size(), 1);
+        QCOMPARE(info.officialFiles.first().path, QStringLiteral("mods/ok.jar"));
+    }
+
     void directoryBytesCountsNestedFiles()
     {
         QTemporaryDir dir;

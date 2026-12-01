@@ -28,6 +28,9 @@
 
 #include "FileSystem.h"
 #include "MapMeta.h"
+#include "Application.h"
+#include "BaseInstance.h"
+#include "InstanceList.h"
 #include "minecraft/MinecraftInstance.h"
 
 namespace maps::archive {
@@ -160,7 +163,10 @@ Info readInfo(const QString& instanceRoot)
         entry.url = item.value(QStringLiteral("url")).toString();
         entry.sha1 = item.value(QStringLiteral("sha1")).toString();
         entry.size = static_cast<qint64>(item.value(QStringLiteral("size")).toDouble());
-        if (!entry.path.isEmpty())
+        // 这个文件可以被玩家 / 别的工具改坏，而重装会拿 path 拼绝对路径去写盘。
+        // 只认 mods/ 下的安全相对路径，别的条目直接丢掉 —— 宁可少装一个文件，
+        // 也不往实例目录外面写（PackRestoreTask 那边还有一道包含性检查）。
+        if (entry.path.startsWith(QLatin1String("mods/")) && isSafeRelativePath(entry.path))
             info.officialFiles.append(entry);
     }
     return info;
@@ -217,6 +223,30 @@ void clearInfo(const QString& instanceRoot)
     const QString path = FS::PathCombine(instanceRoot, markerFileName());
     if (QFileInfo::exists(path) && !QFile::remove(path))
         qWarning() << "MapProjectArchive: 无法删除归档标记" << path;
+}
+
+bool markRestored(BaseInstance* instance)
+{
+    if (instance == nullptr)
+        return false;
+
+    const QString root = instance->instanceRoot();
+    if (!isArchived(root))
+        return false;
+
+    // 先读再清：标记删了就没有 previousGroup 了。
+    // 标记损坏（解析不出）也要删 —— 内容已经回来了，留着一个坏标记只会继续拦启动，
+    // 只是没法还分组而已。
+    const Info info = readInfo(root);
+    clearInfo(root);
+
+    auto* app = APPLICATION_DYN;
+    if (info.isValid() && app != nullptr && app->instances() != nullptr) {
+        // previousGroup 为空是合法的（归档前就在默认组），照旧写一次即可
+        app->instances()->setInstanceGroup(instance->id(), info.previousGroup);
+    }
+
+    return true;
 }
 
 bool hasModrinthIndex(const QString& instanceRoot)

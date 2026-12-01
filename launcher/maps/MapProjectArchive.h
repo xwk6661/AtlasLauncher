@@ -26,6 +26,7 @@
 #include "MapHall.h"
 #include "Result.h"
 
+class BaseInstance;
 class MinecraftInstance;
 
 namespace maps::archive {
@@ -92,6 +93,17 @@ bool isArchived(const QString& instanceRoot);
 Info readInfo(const QString& instanceRoot);
 bool writeInfo(const QString& instanceRoot, const Info& info, QString* error = nullptr);
 void clearInfo(const QString& instanceRoot);
+
+/**
+ * 内容装回来之后：清标记 + 放回归档前的分组。
+ *
+ * 两个入口共用 —— 实例卡片「重新安装」、实例窗口里「更新整合包」成功。
+ * 只清标记不还分组会出现「内容回来了、卡片还躺在『已完成』里」，反过来只还分组
+ * 则启动仍被 `MapLaunchPrep` 拦着。所以必须成对发生，且只在这一处成对。
+ *
+ * 没有标记时返回 false；调用方把它当"无事可做"，不是错误。
+ */
+bool markRestored(BaseInstance* instance);
 
 /// `.minecraft` 或 `minecraft`；都找不到时返回空串
 QString gameRoot(const QString& instanceRoot);

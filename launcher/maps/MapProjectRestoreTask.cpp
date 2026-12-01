@@ -18,6 +18,7 @@
 #include "MapProjectRestoreTask.h"
 
 #include <QCryptographicHash>
+#include <QDebug>
 #include <QDir>
 #include <QFileInfo>
 
@@ -61,6 +62,10 @@ void PackRestoreTask::executeTask()
         return;
     }
 
+    // 清单里的 path 已经在 readInfo() 里过滤过一遍，这里再兜一道：
+    // 拼出来的绝对路径必须仍在游戏目录里，否则宁可不装这个文件。
+    const QString gamePrefix = QDir(game).absolutePath() + QLatin1Char('/');
+
     auto* job = new NetJob(QStringLiteral("ProjectRestore"), APPLICATION->network(), 6);
     job->setParent(this);
     job->setAskRetry(false);
@@ -72,6 +77,10 @@ void PackRestoreTask::executeTask()
             continue;
 
         const QString target = QDir(game).filePath(file.path);
+        if (!QDir::cleanPath(QFileInfo(target).absoluteFilePath()).startsWith(gamePrefix, Qt::CaseInsensitive)) {
+            qWarning() << "PackRestoreTask: 跳过越界路径" << file.path;
+            continue;
+        }
         const QFileInfo existing(target);
         if (existing.isFile() && file.size > 0 && existing.size() == file.size)
             continue;

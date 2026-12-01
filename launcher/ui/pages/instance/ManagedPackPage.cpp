@@ -19,6 +19,7 @@
 #include "InstanceTask.h"
 #include "Markdown.h"
 #include "StringUtils.h"
+#include "maps/MapProjectArchive.h"
 
 #include "ui/InstanceWindow.h"
 #include "ui/dialogs/CustomMessageBox.h"
@@ -278,6 +279,11 @@ void ManagedPackPage::onUpdateTaskCompleted(bool didSucceed) const
 {
     // Close the window if the update was successful
     if (didSucceed) {
+        // 更新把归档时删掉的官方模组装回来了，归档标记与分组要跟着回正常：
+        // 否则内容已经在、卡片仍写「已归档」，启动还会被 MapLaunchPrep 拦住（P2 #47）。
+        // 没有标记时这里是空操作。
+        maps::archive::markRestored(m_inst);
+
         if (m_instanceWindow != nullptr) {
             m_instanceWindow->close();
         }

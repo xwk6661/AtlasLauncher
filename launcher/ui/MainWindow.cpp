@@ -2707,7 +2707,6 @@ void MainWindow::reinstallInstance(MinecraftInstance* instance)
         return;
 
     const QString root = instance->instanceRoot();
-    const QString id = instance->id();
     const auto info = maps::archive::readInfo(root);
     if (!info.isValid()) {
         CustomMessageBox::selectable(this, tr("无法重新安装"), tr("这个项目没有归档记录。"), QMessageBox::Warning, QMessageBox::Ok)
@@ -2740,8 +2739,7 @@ void MainWindow::reinstallInstance(MinecraftInstance* instance)
     if (!ok)
         return;
 
-    maps::archive::clearInfo(root);
-    APPLICATION->instances()->setInstanceGroup(id, info.previousGroup);
+    maps::archive::markRestored(instance);
     updateHallCounts();
     refreshCurrentInstance();
     if (view != nullptr)
