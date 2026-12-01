@@ -85,7 +85,7 @@
 | [archive/审查-2026-11-22.md](archive/审查-2026-11-22.md) | 一次完整审查的过程留档（495 行） | 结论已并入 06，**不是现状** |
 | [archive/审查清单-2026-11-17.md](archive/审查清单-2026-11-17.md) | 19 项静态审查与处理结果 | 当时的代码规模，**不是现状** |
 | [`program_info/archive/`](../../program_info/archive/README.md) | 四版图标的原稿、对照图、回滚步骤 | 换图标前先看 |
-| [`.github/`](../../.github) | issue 模板（强校验版本/复现/日志）与 PR 模板（影响面 + L0–L3 勾选） | 提 issue / PR 时自动出现 |
+| [`.github/`](../../.github) | issue 模板 [`bug_report.yml`](../../.github/ISSUE_TEMPLATE/bug_report.yml)（强校验版本/复现/日志）与 [`PULL_REQUEST_TEMPLATE.md`](../../.github/PULL_REQUEST_TEMPLATE.md)（影响面 + L0–L3 勾选 + 文档同步） | 提 issue / PR 时自动出现 |
 
 ---
 
