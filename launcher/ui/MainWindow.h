@@ -40,9 +40,12 @@
 
 #pragma once
 
+#include <QFont>
 #include <QMainWindow>
 #include <QProcess>
 #include <QTimer>
+
+class QGridLayout;
 
 #include "maps/MapHall.h"
 #include "minecraft/auth/MinecraftAccount.h"
@@ -242,6 +245,9 @@ class MainWindow : public QMainWindow {
     void updateStatusCenter();
     /// 没有选中实例时右侧栏的形态：地图厅保留卡片骨架，整合厅回到原生动作列表
     void applyEmptyInstanceBar();
+    /// 右侧栏两种形态：地图厅=大图标+名称同排+「更多…」；整合厅=Prism 原版（图标独占一行）。
+    /// 只切样式与动作清单，不动控件身份（改名/图标/别名状态都只有一份）
+    void applyInstanceBarStyle(bool mapMode);
     void setInstanceActionsEnabled(bool enabled);
 
     void runModalTask(Task* task);
@@ -360,8 +366,18 @@ class MainWindow : public QMainWindow {
     QToolButton* m_changeIconButton = nullptr;
     QAction* m_instanceToolBarTopSeparator = nullptr;
     QAction* m_instanceInfoWidget = nullptr;
+    /// 头像 + 名称 + 别名所在的容器（两种厅共用，靠网格换位置）
+    QWidget* m_infoWidget = nullptr;
+    QGridLayout* m_instanceInfoLayout = nullptr;
+    /// 原始字号：放大/还原都以它为基准
+    QFont m_baseNameFont;
+    QFont m_baseAliasFont;
+    bool m_instanceBarStyleSet = false;
+    bool m_instanceBarMapMode = false;
+    /// 「更多…」那条的 QWidgetAction（只有地图厅显示；整合厅恢复导出/复制/快捷方式）
+    QAction* m_moreEntriesAction = nullptr;
     EditableLabel* m_nameLabel = nullptr;
-    /// 中文别名（notes.json）：放在实例名下面，顶部图标那一行的右侧
+    /// 中文别名（notes.json）：放在实例名下面，顶部图标那一行的右侧（仅地图厅）
     QLabel* m_aliasLabel = nullptr;
     QToolButton* helpMenuButton = nullptr;
     KonamiCode* secretEventFilter = nullptr;

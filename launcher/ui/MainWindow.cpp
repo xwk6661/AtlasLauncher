@@ -61,6 +61,7 @@
 
 #include <algorithm>
 #include <QFileDialog>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QVBoxLayout>
 #include <QHeaderView>
@@ -195,6 +196,18 @@ QString profileInUseFilter(const QString& profile, bool used)
         return profile;
     }
 }
+
+/// 以原始字体为基准做倍率（切厅时能回到 1.0×，不会在上一次结果上连乘）。
+/// 字号可能是 point 也可能是 pixel，取有效的那个。
+QFont scaledFont(const QFont& base, qreal factor)
+{
+    QFont font = base;
+    if (font.pointSizeF() > 0)
+        font.setPointSizeF(font.pointSizeF() * factor);
+    else if (font.pixelSize() > 0)
+        font.setPixelSize(qMax(1, qRound(font.pixelSize() * factor)));
+    return font;
+}
 }  // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWindow)
@@ -221,39 +234,26 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         // if you try to add a widget to a toolbar in a .ui file
         // qt designer will delete it when you save the file >:(
         // HACK: the toolbar interferes with the sizing for some reason
-        auto* infoWidget = new QWidget(this);
-        // 图标 + 名称/别名同排：84px 图标放左，右边两行文字；
-        // 标题放大到原来的 1.5 倍，横向空间也留给名称与别名。
-        infoWidget->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-        infoWidget->setFixedHeight(96);
-        auto* infoLayout = new QHBoxLayout(infoWidget);
-        infoLayout->setContentsMargins(2, 0, 2, 0);
-        infoLayout->setSpacing(8);
+        //
+        // 一个网格同时承载两种形态（2026-12-01）：
+        //   地图厅——84px 图标在左、名称/别名在右（infoWidget 固定 96）；
+        //   整合厅——Prism 原版：图标独占一行按栏宽铺开（高 80）、名称在下面居中。
+        // 由 applyInstanceBarStyle() 挪动控件位置，不重建控件（重名/改名/图标状态都只有一份）。
+        m_infoWidget = new QWidget(this);
+        m_infoWidget->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+        m_instanceInfoLayout = new QGridLayout(m_infoWidget);
+        m_instanceInfoLayout->setContentsMargins(2, 0, 2, 0);
+        m_instanceInfoLayout->setSpacing(8);
 
-        m_changeIconButton = new QToolButton(infoWidget);
+        m_changeIconButton = new QToolButton(m_infoWidget);
         m_changeIconButton->setObjectName(QStringLiteral("changeIconButton"));
-        m_changeIconButton->setIconSize({ 84, 84 });
-        m_changeIconButton->setFixedSize(84, 84);
         m_changeIconButton->setAutoRaise(true);
         updateInstanceToolIcon("default");
         connect(m_changeIconButton, &QToolButton::clicked, this, &MainWindow::on_actionChangeInstIcon_triggered);
-        infoLayout->addWidget(m_changeIconButton, 0, Qt::AlignVCenter);
 
-        auto* nameColumn = new QVBoxLayout();
-        nameColumn->setContentsMargins(0, 0, 0, 0);
-        nameColumn->setSpacing(1);
-        nameColumn->addStretch(1);
-
-        m_nameLabel = new EditableLabel(infoWidget);
+        m_nameLabel = new EditableLabel(m_infoWidget);
         m_nameLabel->setObjectName(QStringLiteral("nameLabel"));
-        // 实例标题放大 1.5 倍（2026-11-30 要求）；EditableLabel 内部是 QTextEdit，字体沿父级传下去
-        {
-            QFont titleFont = m_nameLabel->font();
-            titleFont.setPointSizeF(titleFont.pointSizeF() * 1.5);
-            m_nameLabel->setFont(titleFont);
-        }
         m_nameLabel->setText(tr("No Instance Selected"));
-        m_nameLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         connect(m_nameLabel, &EditableLabel::textChanged, this, [this](const QString& newName) {
             if (m_selectedInstance == nullptr) {
                 return;
@@ -263,34 +263,28 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
             const bool ok = instances->setData(instances->index(instances->getInstIndex(m_selectedInstance)), newName, Qt::EditRole);
             if (!ok) {
                 m_nameLabel->setText(m_selectedInstance->name());
-                m_nameLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
                 return;
             }
 
             handleInstanceRename(oldName, m_selectedInstance->name());
             m_nameLabel->setText(m_selectedInstance->name());
-            m_nameLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         });
-        nameColumn->addWidget(m_nameLabel);
 
-        // 别名由 MapInstanceBar 从 notes.json 读出来（见 instanceChanged），这里只负责显示
-        m_aliasLabel = new QLabel(infoWidget);
+        // 别名由 MapInstanceBar 从 notes.json 读出来（见 instanceChanged），这里只负责显示。
+        // 只有地图厅的卡片形态才用它；整合厅永远是隐藏的（Prism 原版没有这一行）。
+        m_aliasLabel = new QLabel(m_infoWidget);
         m_aliasLabel->setObjectName(QStringLiteral("aliasLabel"));
         m_aliasLabel->setEnabled(false);
-        {
-            QFont aliasFont = m_aliasLabel->font();
-            aliasFont.setPointSizeF(aliasFont.pointSizeF() * 1.15);
-            m_aliasLabel->setFont(aliasFont);
-        }
         m_aliasLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         m_aliasLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
         m_aliasLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         m_aliasLabel->setVisible(false);
-        nameColumn->addWidget(m_aliasLabel);
-        nameColumn->addStretch(1);
-        infoLayout->addLayout(nameColumn, 1);
 
-        m_instanceInfoWidget = ui->instanceToolBar->insertWidgetBefore(ui->actionLaunchInstance, infoWidget);
+        // 放大倍率以"原始字号"为基准算，切厅时才能回到 1.0×，而不是在上一次的结果上再乘
+        m_baseNameFont = m_nameLabel->font();
+        m_baseAliasFont = m_aliasLabel->font();
+
+        m_instanceInfoWidget = ui->instanceToolBar->insertWidgetBefore(ui->actionLaunchInstance, m_infoWidget);
         Q_ASSERT(m_instanceInfoWidget != nullptr);
 
         // ── 地图卡片：插在实例头像与启动按钮之间。
@@ -322,6 +316,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     // 侧栏底部只留日常动作：启动/重新安装、结束进程、改变分组、归档实例、实例文件夹。
     // 导出 / 复制 / 创建快捷方式收进一条「更多…」—— 它长得像工具栏溢出条，点开才是菜单。
     // （Qt 自带的 » 只在空间不足时出现，窗口一高就全铺出来，控制不了哪几项被收进去。）
+    //
+    // 这条只属于地图厅的卡片形态；整合厅保持 Prism 原版，三项照旧平铺（见 applyInstanceBarStyle）。
     {
         auto* moreMenu = new QMenu(tr("更多操作"), this);
         moreMenu->addAction(ui->actionExportInstance);
@@ -336,12 +332,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         moreButton->setAutoRaise(true);
         moreButton->setPopupMode(QToolButton::InstantPopup);
         moreButton->setMenu(moreMenu);
-        ui->instanceToolBar->addWidget(moreButton);
-
-        ui->instanceToolBar->setEntryVisible(ui->actionExportInstance, false);
-        ui->instanceToolBar->setEntryVisible(ui->actionCopyInstance, false);
-        ui->instanceToolBar->setEntryVisible(ui->actionCreateInstanceShortcut, false);
+        m_moreEntriesAction = ui->instanceToolBar->addWidget(moreButton);
     }
+
+    // 启动时没有选中实例，先摆成 Prism 原版；选中地图实例后由 instanceChanged 切成卡片形态
+    applyInstanceBarStyle(false);
 
     // set the menu for the folders help, accounts, and export tool buttons
     {
@@ -2107,6 +2102,78 @@ void MainWindow::applyHallSeparation(bool separated)
     updateHallCounts();
 }
 
+void MainWindow::applyInstanceBarStyle(bool mapMode)
+{
+    if (m_instanceInfoLayout == nullptr || m_nameLabel == nullptr)
+        return;
+    // 幂等：同一模式重复调用不做任何事（实例切换很频繁，重建布局会闪）
+    if (m_instanceBarStyleSet && m_instanceBarMapMode == mapMode)
+        return;
+    m_instanceBarStyleSet = true;
+    m_instanceBarMapMode = mapMode;
+
+    constexpr int kMapIconSide = 84;
+    constexpr int kMapInfoHeight = 96;
+    constexpr int kPrismIconHeight = 80;
+
+    auto* grid = m_instanceInfoLayout;
+    // 位置由模式决定：先把三件套摘下来，再按模式摆回去
+    grid->removeWidget(m_changeIconButton);
+    grid->removeWidget(m_nameLabel);
+    grid->removeWidget(m_aliasLabel);
+    for (int i = 0; i < 2; ++i) {
+        grid->setColumnStretch(i, 0);
+        grid->setRowStretch(i, 0);
+    }
+
+    if (mapMode) {
+        // 地图厅：84px 图标在左，名称 + 别名在右；标题 1.2×（上一版 1.5 的 0.8 倍）
+        m_changeIconButton->setMinimumSize(0, 0);
+        m_changeIconButton->setFixedSize(kMapIconSide, kMapIconSide);
+        m_changeIconButton->setIconSize({ kMapIconSide, kMapIconSide });
+        m_changeIconButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        m_infoWidget->setMinimumHeight(0);
+        m_infoWidget->setFixedHeight(kMapInfoHeight);
+
+        grid->addWidget(m_changeIconButton, 0, 0, 2, 1, Qt::AlignVCenter);
+        grid->addWidget(m_nameLabel, 0, 1);
+        grid->addWidget(m_aliasLabel, 1, 1);
+        grid->setColumnStretch(1, 1);
+        grid->setRowStretch(0, 1);
+        grid->setRowStretch(1, 1);
+
+        m_nameLabel->setFont(scaledFont(m_baseNameFont, 1.2));
+        m_nameLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    } else {
+        // 整合厅：Prism 原版——图标独占一行、按栏宽铺开（高 80），名称在下面居中、原始字号。
+        // 这里一个像素都不加花样：整合厅是上游的形状，只保留我们改过的动作清单。
+        m_changeIconButton->setMinimumSize(0, 0);
+        m_changeIconButton->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+        m_changeIconButton->setIconSize({ ui->instanceToolBar->minimumWidth(), kPrismIconHeight });
+        m_changeIconButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        m_infoWidget->setMinimumHeight(0);
+        m_infoWidget->setMaximumHeight(QWIDGETSIZE_MAX);
+
+        grid->addWidget(m_changeIconButton, 0, 0, 1, 2);
+        grid->addWidget(m_nameLabel, 1, 0, 1, 2);
+        grid->setColumnStretch(0, 1);
+
+        m_nameLabel->setFont(m_baseNameFont);
+        m_nameLabel->setAlignment(Qt::AlignHCenter | Qt::AlignVCenter);
+        m_aliasLabel->setVisible(false);
+    }
+    // 别名不再放大（原 1.15×，按 0.8 折算已与正文同号，放大没有意义）
+    m_aliasLabel->setFont(m_baseAliasFont);
+    m_aliasLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+
+    // 动作清单：地图厅收进「更多…」，整合厅恢复 Prism 的平铺三项
+    ui->instanceToolBar->setEntryVisible(ui->actionExportInstance, !mapMode);
+    ui->instanceToolBar->setEntryVisible(ui->actionCopyInstance, !mapMode);
+    ui->instanceToolBar->setEntryVisible(ui->actionCreateInstanceShortcut, !mapMode);
+    if (m_moreEntriesAction != nullptr)
+        m_moreEntriesAction->setVisible(mapMode);
+}
+
 void MainWindow::applyEmptyInstanceBar()
 {
     // 地图厅没选中任何实例时，右侧栏保持「卡片骨架」——与选中一张地图时同一套分区，
@@ -2127,6 +2194,9 @@ void MainWindow::applyEmptyInstanceBar()
     // 地图卡片固定 280：不同实例的名字/加载器长度不同，只设 minimum 会让侧栏宽度跟着内容跳
     ui->instanceToolBar->setMinimumWidth(mapHallEmpty ? 280 : 140);
     ui->instanceToolBar->setMaximumWidth(mapHallEmpty ? 280 : QWIDGETSIZE_MAX);
+
+    // 空态也按厅决定排版（宽度已定，整合厅的图标才按 140 铺开）
+    applyInstanceBarStyle(mapHallEmpty);
     // 卡片在时原生「编辑」让位（卡片里有「编辑实例」）；整合厅照常显示
     ui->instanceToolBar->setEntryVisible(ui->actionEditInstance, !mapHallEmpty);
 }
@@ -2879,16 +2949,20 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
             if (mapCardShown)
                 m_mapBar->setVisible(true);
         }
+        // 卡片出现时固定 280：只设 minimum 时，标题/加载器越长的实例把栏撑得越宽，
+        // 切换实例就会看到宽度跳（2026-11-30 截图）。上限一起锁住。
+        // **先定宽度再排版**：整合厅的图标是按"当前栏宽"铺开的，顺序反了会拿到地图厅的 280。
+        ui->instanceToolBar->setMinimumWidth(mapCardShown ? 280 : 140);
+        ui->instanceToolBar->setMaximumWidth(mapCardShown ? 280 : QWIDGETSIZE_MAX);
+
+        // 卡片出现才用「地图厅」那套排版；整合厅回到 Prism 原版（图标独占一行、原始字号）
+        applyInstanceBarStyle(mapCardShown);
         if (m_aliasLabel != nullptr) {
             const QString alias = mapCardShown && m_mapBar != nullptr ? m_mapBar->aliasText() : QString();
             m_aliasLabel->setText(alias);
             m_aliasLabel->setToolTip(alias);
-            m_aliasLabel->setVisible(!alias.isEmpty());
+            m_aliasLabel->setVisible(mapCardShown && !alias.isEmpty());
         }
-        // 卡片出现时固定 280：只设 minimum 时，标题/加载器越长的实例把栏撑得越宽，
-        // 切换实例就会看到宽度跳（2026-11-30 截图）。上限一起锁住。
-        ui->instanceToolBar->setMinimumWidth(mapCardShown ? 280 : 140);
-        ui->instanceToolBar->setMaximumWidth(mapCardShown ? 280 : QWIDGETSIZE_MAX);
         ui->actionLaunchInstance->setVisible(!mapCardShown);
 
         // 已归档的整合包没有地图卡片可接管，原生启动按钮改成「重新安装」；
@@ -2926,6 +3000,7 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
         setToolBarEdit(false);
         ui->instanceToolBar->setMinimumWidth(140);
         ui->instanceToolBar->setMaximumWidth(QWIDGETSIZE_MAX);
+        applyInstanceBarStyle(false);
         ui->actionLaunchInstance->setVisible(true);
         selectionBad();
         return;
