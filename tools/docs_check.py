@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """文档一致性校验（只读）。
 
-三件事，都是"人眼看不出来、但一定会腐化"的：
+四件事，都是"人眼看不出来、但一定会腐化"的：
 
 1. 相对链接指向的文件是否存在（`docs/atlas/01-设计.md` 里的 `[x](02-构建与运行.md)`）；
 2. 跨文档章节引用是否越界（`06 §133`、`01 §7.5`、`03 §5.4`）；
-3. Markdown 表格的列数是否一致（中间插一段文字会把表断成两半，渲染直接散架）。
+3. Markdown 表格的列数是否一致（中间插一段文字会把表断成两半，渲染直接散架）；
+4. 现行文档开头有没有元信息三行（覆盖 / 状态 / 最后核对，见 `00 §1.7`）。
 
 另外会报 `06` 的重号（历史上 §94/§95 各重过一次）。
+`06-索引.md` 是生成物，不参与章节表，也不会覆盖 `06` 的真身。
 
 用法：
     python tools/docs_check.py            # 全量检查，有问题 exit 1
@@ -104,6 +106,34 @@ def check_cross_refs(path: Path, lines: list[str], sections: dict[str, set[str]]
     return problems
 
 
+def check_meta(path: Path, lines: list[str]) -> list[str]:
+    """开头必须有元信息三行：覆盖 / 状态 / 最后核对（00 §1.7 的落点）。
+
+    只查"现行区"的文档：归档留档、生成物、合规原文（CODE_OF_CONDUCT 等）不要求。
+    """
+    name = path.name
+    required = path.parent == ROOT and name in {
+        "README.md",
+        "BUILDING.md",
+        "CONTRIBUTING.md",
+        "SECURITY.md",
+        "CHANGELOG.md",
+    }
+    required = required or (path.parent == DOCS and name[:2].isdigit() and name != "06-索引.md")
+    if not required:
+        return []
+
+    head = "\n".join(lines[:25])
+    problems: list[str] = []
+    for key in ("覆盖", "状态", "最后核对"):
+        if key not in head:
+            problems.append(f"{path.relative_to(ROOT)}: 开头 25 行缺少元信息「{key}」")
+    m = re.search(r"\*\*状态\*\*[：:]\s*(\S+)", head)
+    if m and not any(word in m.group(1) for word in ("现行", "待定", "过时", "档案")):
+        problems.append(f"{path.relative_to(ROOT)}: 状态值「{m.group(1)}」不在 现行/待定/过时/档案 之内")
+    return problems
+
+
 def table_columns(line: str) -> int:
     """按未转义的 | 数单元格。首尾的 | 不算分隔符；行内代码里的 | 不算。"""
     body = strip_code(line).strip()
@@ -184,8 +214,10 @@ def main() -> int:
     sections: dict[str, set[str]] = {}
     for doc in sorted(DOCS.glob("*.md")):
         m = re.match(r"(0[0-8])-", doc.name)
-        if m:
-            sections[m.group(1)] = section_numbers(doc, read(doc))
+        # `06-索引.md` 也匹配 `06-`，但它没有 §N 小节；让它覆盖真身会让所有
+        # `06 §182` 引用变成"没有对应小节"。生成物一律不参与章节表。
+        if m and "索引" not in doc.name:
+            sections.setdefault(m.group(1), section_numbers(doc, read(doc)))
 
     all_problems: dict[str, list[str]] = {}
     for path in TARGETS:
@@ -194,12 +226,14 @@ def main() -> int:
         lines = read(path)
         found: list[str] = []
         found += check_links(path, lines)
+        found += check_meta(path, lines)
         # 06 是历史档案：里面引用的 `04 §2.5` 之类是**当时**的编号，
         # 按现在的文件结构校验只会产生假阳性，所以只查它自己的重号。
-        if not path.name.startswith("06-"):
+        is_changelog = path.name == "06-变更记录.md"
+        if not is_changelog:
             found += check_cross_refs(path, lines, sections)
         found += check_tables(path, lines)
-        if path.name.startswith("06-"):
+        if is_changelog:
             found += check_duplicate_sections(path, lines)
         if found:
             all_problems[str(path.relative_to(ROOT))] = found
