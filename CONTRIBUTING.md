@@ -38,14 +38,14 @@ PR 模板里会要求你勾选档位。只到 L0 的改动也可以提，但要*
 
 - 格式化与静态检查配置在仓库根：`.clang-format`、`.clang-tidy`、`.editorconfig`；
 - **注释用中文**，与现有代码一致；注释解释"为什么"，不复述"做了什么"；
-- 提交信息用中文，前缀沿用现有习惯：`feat(scope):` / `fix(scope):` / `docs:` / `chore:` / `refactor:`；
-- 不要提交 `build/`、`dist/`、`.zip`、`.exe`。例外是 `launcher/resources/agents/*.jar` ——
-  它们是**提交进仓库的构建产物**，改完源码必须重新出 jar（见 [`BUILDING.md`](BUILDING.md) §6）。
+- 提交信息用中文，前缀与"什么不提交"以 [`00 §3.2`](docs/atlas/00-工程约定.md) 为准（本文不另立一套）；
+  唯一容易忘的例外是 `launcher/resources/agents/*.jar` —— 它们是**提交进仓库的构建产物**，
+  改完源码必须重新出 jar（步骤在 [`02 §5.1`](docs/atlas/02-构建与运行.md)）。
 
 ### 分支与合并
 
-- `main` 是发布线，**禁止强推与删除**（仓库规则集强制）；
-- 工作分支用 `feature/<主题>` 或 `fix/<主题>`，从 `main` 切出；
+- `main` 是发布线，**禁止强推与删除**（仓库规则集强制）；工作分支从 `main` 切出，
+  命名与版本规则见 [`00 §3.3`](docs/atlas/00-工程约定.md)；
 - PR 合并后自动删除 head 分支。
 
 ## 不接受的改动
@@ -59,7 +59,7 @@ PR 模板里会要求你勾选档位。只到 L0 的改动也可以提，但要*
 
 ```powershell
 cmake --build --preset win-local
-ctest --test-dir build/win-local -C Debug      # 期望 37/37（基线数字见 docs/atlas/04 §1）
+ctest --test-dir build/win-local -C Debug      # 必须 0 failed；条目数与逐套件项数以 docs/atlas/04 §1 为准
 git status                                     # 工作区应干净
 ```
 

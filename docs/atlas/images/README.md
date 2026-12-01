@@ -9,7 +9,7 @@
 
 | 文件 | 用在哪 | 内容 |
 | --- | --- | --- |
-| `atlas-icon-sizes.png` | [README §许可与致谢](../../../README.md#许可与致谢) 附近、[04 P1 #15](../04-进度与待办.md) | 应用图标在 16 / 32 / 48 / 256 px 下的对照预览 |
+| `atlas-icon-sizes.png` | [`program_info/README.md`](../../../program_info/README.md#图标) 的「图标」节（**不在根 README**） | 应用图标在 16–256 px 与深色背景下的对照预览 |
 | `icon-history.png` | `program_info/archive/README.md`（[06 §131](../06-变更记录.md)） | 四版图标的对照图（矢量版 / A 字标 / 位图版 / 定稿） |
 | `maplib-category-width.png` | [06 §114](../06-变更记录.md) 附近 | 本地库分类栏宽度修复前后的对照（**2026-11-09，12.0.0 时代，不是现状**） |
 | `maplib-network-error.png` | [06 §85](../06-变更记录.md) 附近 | 大厅网络失败页的三问结构（**同样 11-09 旧版**） |
