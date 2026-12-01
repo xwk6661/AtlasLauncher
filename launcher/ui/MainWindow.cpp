@@ -61,7 +61,6 @@
 
 #include <algorithm>
 #include <QFileDialog>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QVBoxLayout>
 #include <QHeaderView>
@@ -235,15 +234,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         // qt designer will delete it when you save the file >:(
         // HACK: the toolbar interferes with the sizing for some reason
         //
-        // 一个网格同时承载两种形态（2026-12-01）：
-        //   地图厅——84px 图标在左、名称/别名在右（infoWidget 固定 96）；
-        //   整合厅——Prism 原版：图标独占一行按栏宽铺开（高 80）、名称在下面居中。
-        // 由 applyInstanceBarStyle() 挪动控件位置，不重建控件（重名/改名/图标状态都只有一份）。
+        // 两套版式各占一个页面（2026-12-01 第二次改）：
+        //   整合厅页——**逐行照抄 Prism 原版**：QVBoxLayout，头像 Expanding 按栏宽铺开（iconSize 高 80），
+        //             名称在下面、居中、原始字号。不叠任何网格技巧，故与上游逐像素一致；
+        //   地图厅页——84px 头像在左，右侧「名称 / 别名」各自成行、两行贴合、整块垂直居中。
+        // 头像/名称/别名是**同一批控件**，切厅时在两套布局之间搬（不重建，改名与图标状态只有一份）。
         m_infoWidget = new QWidget(this);
         m_infoWidget->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-        m_instanceInfoLayout = new QGridLayout(m_infoWidget);
-        m_instanceInfoLayout->setContentsMargins(2, 0, 2, 0);
-        m_instanceInfoLayout->setSpacing(8);
+        m_infoHostLayout = new QVBoxLayout(m_infoWidget);
+        m_infoHostLayout->setContentsMargins(0, 0, 0, 0);
+        m_infoHostLayout->setSpacing(0);
 
         m_changeIconButton = new QToolButton(m_infoWidget);
         m_changeIconButton->setObjectName(QStringLiteral("changeIconButton"));
@@ -283,6 +283,32 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         // 放大倍率以"原始字号"为基准算，切厅时才能回到 1.0×，而不是在上一次的结果上再乘
         m_baseNameFont = m_nameLabel->font();
         m_baseAliasFont = m_aliasLabel->font();
+
+        // 整合厅页：Prism 原版的 QVBoxLayout（头像在上、名称在下，别的一个都不加）
+        m_prismInfoPage = new QWidget(m_infoWidget);
+        m_prismInfoLayout = new QVBoxLayout(m_prismInfoPage);
+        m_prismInfoLayout->setContentsMargins(2, 0, 2, 0);
+        m_prismInfoLayout->addWidget(m_changeIconButton);
+        m_prismInfoLayout->addWidget(m_nameLabel);
+        m_infoHostLayout->addWidget(m_prismInfoPage);
+
+        // 地图厅页：头像在左，右侧一列「名称 + 别名」；列内上下各一个 stretch，
+        // 让两行贴在一起并整体垂直居中（2026-12-01 截图：两行被拉开）
+        m_mapInfoPage = new QWidget(m_infoWidget);
+        m_mapInfoLayout = new QHBoxLayout(m_mapInfoPage);
+        m_mapInfoLayout->setContentsMargins(2, 0, 2, 0);
+        m_mapInfoLayout->setSpacing(8);
+        m_mapInfoLayout->addWidget(m_changeIconButton, 0, Qt::AlignVCenter);
+        m_nameColumnLayout = new QVBoxLayout();
+        m_nameColumnLayout->setContentsMargins(0, 0, 0, 0);
+        m_nameColumnLayout->setSpacing(2);
+        m_nameColumnLayout->addStretch(1);
+        m_nameColumnLayout->addWidget(m_nameLabel);
+        m_nameColumnLayout->addWidget(m_aliasLabel);
+        m_nameColumnLayout->addStretch(1);
+        m_mapInfoLayout->addLayout(m_nameColumnLayout, 1);
+        m_infoHostLayout->addWidget(m_mapInfoPage);
+        m_mapInfoPage->setVisible(false);
 
         m_instanceInfoWidget = ui->instanceToolBar->insertWidgetBefore(ui->actionLaunchInstance, m_infoWidget);
         Q_ASSERT(m_instanceInfoWidget != nullptr);
@@ -2104,9 +2130,9 @@ void MainWindow::applyHallSeparation(bool separated)
 
 void MainWindow::applyInstanceBarStyle(bool mapMode)
 {
-    if (m_instanceInfoLayout == nullptr || m_nameLabel == nullptr)
+    if (m_mapInfoPage == nullptr || m_nameLabel == nullptr)
         return;
-    // 幂等：同一模式重复调用不做任何事（实例切换很频繁，重建布局会闪）
+    // 幂等：同一模式重复调用不做任何事（实例切换很频繁，搬控件会闪）
     if (m_instanceBarStyleSet && m_instanceBarMapMode == mapMode)
         return;
     m_instanceBarStyleSet = true;
@@ -2116,55 +2142,54 @@ void MainWindow::applyInstanceBarStyle(bool mapMode)
     constexpr int kMapInfoHeight = 96;
     constexpr int kPrismIconHeight = 80;
 
-    auto* grid = m_instanceInfoLayout;
-    // 位置由模式决定：先把三件套摘下来，再按模式摆回去
-    grid->removeWidget(m_changeIconButton);
-    grid->removeWidget(m_nameLabel);
-    grid->removeWidget(m_aliasLabel);
-    for (int i = 0; i < 2; ++i) {
-        grid->setColumnStretch(i, 0);
-        grid->setRowStretch(i, 0);
-    }
+    // 控件在两套布局之间搬：先从两边都摘掉，再放进目标布局（派生的厅页会跟着变）
+    m_prismInfoLayout->removeWidget(m_changeIconButton);
+    m_prismInfoLayout->removeWidget(m_nameLabel);
+    m_mapInfoLayout->removeWidget(m_changeIconButton);
+    m_nameColumnLayout->removeWidget(m_nameLabel);
+    m_nameColumnLayout->removeWidget(m_aliasLabel);
 
     if (mapMode) {
-        // 地图厅：84px 图标在左，名称 + 别名在右；标题 1.2×（上一版 1.5 的 0.8 倍）
+        m_prismInfoPage->setVisible(false);
+        m_mapInfoPage->setVisible(true);
+
+        // 地图厅：84px 头像在左；右侧「名称 / 别名」两行贴合、整列垂直居中
         m_changeIconButton->setMinimumSize(0, 0);
         m_changeIconButton->setFixedSize(kMapIconSide, kMapIconSide);
         m_changeIconButton->setIconSize({ kMapIconSide, kMapIconSide });
         m_changeIconButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        m_mapInfoLayout->insertWidget(0, m_changeIconButton, 0, Qt::AlignVCenter);
+        m_nameColumnLayout->insertWidget(1, m_nameLabel);
+        m_nameColumnLayout->insertWidget(2, m_aliasLabel);
+
         m_infoWidget->setMinimumHeight(0);
         m_infoWidget->setFixedHeight(kMapInfoHeight);
 
-        grid->addWidget(m_changeIconButton, 0, 0, 2, 1, Qt::AlignVCenter);
-        grid->addWidget(m_nameLabel, 0, 1);
-        grid->addWidget(m_aliasLabel, 1, 1);
-        grid->setColumnStretch(1, 1);
-        grid->setRowStretch(0, 1);
-        grid->setRowStretch(1, 1);
-
+        // 标题 1.2×（上一版 1.5 的 0.8 倍）；别名回到原始字号，紧随名称
         m_nameLabel->setFont(scaledFont(m_baseNameFont, 1.2));
         m_nameLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        m_aliasLabel->setFont(m_baseAliasFont);
+        m_aliasLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     } else {
-        // 整合厅：Prism 原版——图标独占一行、按栏宽铺开（高 80），名称在下面居中、原始字号。
-        // 这里一个像素都不加花样：整合厅是上游的形状，只保留我们改过的动作清单。
+        // 整合厅：**照抄 Prism 原版**——QVBoxLayout、头像 Expanding 按栏宽铺开（高 80）、
+        // 名称在下居中、原始字号。这里不要加任何我们自己的排版。
+        m_mapInfoPage->setVisible(false);
+        m_prismInfoPage->setVisible(true);
+
         m_changeIconButton->setMinimumSize(0, 0);
         m_changeIconButton->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
         m_changeIconButton->setIconSize({ ui->instanceToolBar->minimumWidth(), kPrismIconHeight });
         m_changeIconButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        m_prismInfoLayout->insertWidget(0, m_changeIconButton);
+        m_prismInfoLayout->insertWidget(1, m_nameLabel);
+
         m_infoWidget->setMinimumHeight(0);
         m_infoWidget->setMaximumHeight(QWIDGETSIZE_MAX);
-
-        grid->addWidget(m_changeIconButton, 0, 0, 1, 2);
-        grid->addWidget(m_nameLabel, 1, 0, 1, 2);
-        grid->setColumnStretch(0, 1);
 
         m_nameLabel->setFont(m_baseNameFont);
         m_nameLabel->setAlignment(Qt::AlignHCenter | Qt::AlignVCenter);
         m_aliasLabel->setVisible(false);
     }
-    // 别名不再放大（原 1.15×，按 0.8 折算已与正文同号，放大没有意义）
-    m_aliasLabel->setFont(m_baseAliasFont);
-    m_aliasLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
     // 动作清单：地图厅收进「更多…」，整合厅恢复 Prism 的平铺三项
     ui->instanceToolBar->setEntryVisible(ui->actionExportInstance, !mapMode);

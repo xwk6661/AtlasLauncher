@@ -45,7 +45,8 @@
 #include <QProcess>
 #include <QTimer>
 
-class QGridLayout;
+class QVBoxLayout;
+class QHBoxLayout;
 
 #include "maps/MapHall.h"
 #include "minecraft/auth/MinecraftAccount.h"
@@ -366,9 +367,15 @@ class MainWindow : public QMainWindow {
     QToolButton* m_changeIconButton = nullptr;
     QAction* m_instanceToolBarTopSeparator = nullptr;
     QAction* m_instanceInfoWidget = nullptr;
-    /// 头像 + 名称 + 别名所在的容器（两种厅共用，靠网格换位置）
+    /// 头像 + 名称 + 别名所在的容器；两个页面各有一套布局，切厅时把同一批控件搬过去
     QWidget* m_infoWidget = nullptr;
-    QGridLayout* m_instanceInfoLayout = nullptr;
+    QVBoxLayout* m_infoHostLayout = nullptr;
+    QWidget* m_prismInfoPage = nullptr;
+    QVBoxLayout* m_prismInfoLayout = nullptr;
+    QWidget* m_mapInfoPage = nullptr;
+    QHBoxLayout* m_mapInfoLayout = nullptr;
+    /// 地图厅页右侧那列「名称 / 别名」（两行贴合、整列垂直居中）
+    QVBoxLayout* m_nameColumnLayout = nullptr;
     /// 原始字号：放大/还原都以它为基准
     QFont m_baseNameFont;
     QFont m_baseAliasFont;
