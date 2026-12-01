@@ -25,10 +25,23 @@
 #include "MapMeta.h"
 #include "MapNotes.h"
 
+class BaseInstance;
 class InstanceList;
 class MinecraftInstance;
 
 namespace maps {
+
+/**
+ * 这次该显示多少秒游玩时长。
+ *
+ * **以实例为准**（`instance.cfg` 的 `totalTimePlayed`）—— 状态栏的总时长、实例页的
+ * 「游戏时间」、视图排序用的都是它。`map.json` 里的 `stats.playSeconds` 是早期口径，
+ * 实测 8 个实例合计比实例侧少 3,956 秒（[04 P2 #45](04-进度与待办.md)），只留给归档与
+ * 诊断读数，不再用于界面。
+ *
+ * `instance` 为空（地图库条目还没建实例）时退回 `meta`。
+ */
+qint64 playSeconds(const BaseInstance* instance, const MapMeta& meta = {});
 
 /// 画廊里的一张卡片
 struct MapEntry {

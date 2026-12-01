@@ -48,6 +48,29 @@ QPixmap cachedPlaceholder(const QString& title)
     return pixmap;
 }
 
+/**
+ * 行高固定，封面目标尺寸也就固定：缩一次缓存起来。
+ *
+ * 原来每次 paint 都对原图做一次 `SmoothTransformation` —— 滚动时同一行每秒要缩十几次，
+ * 2287 行的大厅在慢机器上就是肉眼可见的发涩。key 里带原图的 `cacheKey()`，封面异步
+ * 加载完成换了图会自然失效，不需要手动清缓存。
+ */
+QPixmap scaledCover(const QPixmap& cover, const QString& identity)
+{
+    if (cover.isNull())
+        return {};
+
+    const QString key =
+        QStringLiteral("hallcover:%1:%2:%3x%4").arg(identity).arg(cover.cacheKey()).arg(kCoverW).arg(kCoverH);
+    QPixmap scaled;
+    if (QPixmapCache::find(key, &scaled))
+        return scaled;
+
+    scaled = cover.scaled(kCoverW, kCoverH, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    QPixmapCache::insert(key, scaled);
+    return scaled;
+}
+
 QString difficultyLabel(const QString& value)
 {
     if (value == QLatin1String("very easy"))
@@ -128,8 +151,9 @@ void HallItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
 
     const QPixmap cover = coverFor(item);
     if (!cover.isNull()) {
-        const QPixmap scaled = cover.scaled(kCoverW, kCoverH, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-        painter->drawPixmap(coverRect, scaled, QRect(0, 0, kCoverW, kCoverH));
+        // 同一张封面（含占位）只缩一次；identity 用 slug，空则退回 URL
+        const QString identity = item.slug.isEmpty() ? item.coverUrl : item.slug;
+        painter->drawPixmap(coverRect, scaledCover(cover, identity), QRect(0, 0, kCoverW, kCoverH));
     }
 
     const int textLeft = coverRect.right() + 1 + kGap;

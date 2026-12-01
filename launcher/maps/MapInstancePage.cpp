@@ -893,7 +893,8 @@ void MapInstancePage::reload()
                                                            : tr("打开所在目录并选中压缩包"));
     }
 
-    const qint64 minutes = m_meta.stats.playSeconds / 60;
+    // 时长以实例为准（与状态栏、卡片一致），map.json 的 playSeconds 不再用于显示
+    const qint64 minutes = playSeconds(m_instance, m_meta) / 60;
     QString statsText = tr("%1 分钟").arg(minutes);
     if (m_meta.stats.lastPlayed.isValid())
         statsText += tr(" · 上次游玩 %1").arg(m_meta.stats.lastPlayed.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm")));

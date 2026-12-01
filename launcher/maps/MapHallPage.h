@@ -172,8 +172,6 @@ class MapHallPage : public QWidget, public BasePage {
     QList<HallReview> m_reviews;
     /// 当前详情属于哪张图（翻页/补名字都用它，避免切换选中时串数据）
     QString m_reviewMapUuid;
-    int m_reviewTotal = -1;
-    bool m_reviewTotalKnown = false;
     bool m_reviewsLoading = false;
     /// 名字是异步补的：uuid → 那条评论里的名字 label
     QHash<QString, QLabel*> m_reviewNameLabels;

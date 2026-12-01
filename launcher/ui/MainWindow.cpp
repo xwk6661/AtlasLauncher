@@ -263,11 +263,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
             const bool ok = instances->setData(instances->index(instances->getInstIndex(m_selectedInstance)), newName, Qt::EditRole);
             if (!ok) {
                 m_nameLabel->setText(m_selectedInstance->name());
+                applyInstanceBarStyle(m_instanceBarMapMode);  // setText 会把段对齐打回左
                 return;
             }
 
             handleInstanceRename(oldName, m_selectedInstance->name());
             m_nameLabel->setText(m_selectedInstance->name());
+            applyInstanceBarStyle(m_instanceBarMapMode);
         });
 
         // 别名由 MapInstanceBar 从 notes.json 读出来（见 instanceChanged），这里只负责显示。
@@ -2134,6 +2136,12 @@ void MainWindow::applyInstanceBarStyle(bool mapMode)
 {
     if (m_mapInfoPage == nullptr || m_nameLabel == nullptr)
         return;
+
+    // 对齐每次都重设：EditableLabel 内部是 QTextEdit，setText() 会重建文档，
+    // 把段对齐打回默认（左）。只在切模式时设，换一个实例就又变回左对齐了
+    // （2026-12-01 截图：整合厅标题该居中却贴在左边）。
+    m_nameLabel->setAlignment(mapMode ? (Qt::AlignLeft | Qt::AlignVCenter) : (Qt::AlignHCenter | Qt::AlignVCenter));
+
     // 幂等：同一模式重复调用不做任何事（实例切换很频繁，搬控件会闪）
     if (m_instanceBarStyleSet && m_instanceBarMapMode == mapMode)
         return;
@@ -2967,11 +2975,17 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
 
         updateLaunchButton();
 
-        // 地图卡片：选中地图实例（或至少有一个人存档的实例）时显示，
-        // 并由它接管「启动」这个主操作 —— 原生启动按钮让位，免得两个一样的按钮打架。
+        // 地图卡片只属于地图厅：整合厅一律用 Prism 原版侧栏（2026-12-01 维护者要求）。
+        // 归档的整合包原来靠地图卡片里的「重新安装」找回来，现在改为把原侧栏的
+        // 「启动」就地改名成「重新安装」（见下面那段），卡片不再参与。
+        const bool packHall = m_separateHalls && m_activeHall == maps::Hall::Packs;
         bool mapCardShown = false;
-        if (m_mapBar != nullptr)
-            mapCardShown = m_mapBar->updateInstance(m_selectedInstance);
+        if (m_mapBar != nullptr) {
+            if (packHall)
+                m_mapBar->updateInstance(nullptr);  // 清掉上一个厅残留的卡片状态
+            else
+                mapCardShown = m_mapBar->updateInstance(m_selectedInstance);
+        }
         if (m_mapBarAction != nullptr) {
             m_mapBarAction->setVisible(mapCardShown);
             if (mapCardShown)

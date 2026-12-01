@@ -60,6 +60,7 @@
 #include "HallItemDelegate.h"
 #include "MapImportDialog.h"
 #include "MapHallLink.h"
+#include "MapRepository.h"
 #include "MapImportTask.h"
 #include "MapMeta.h"
 #include "MapPageIcons.h"
@@ -1389,8 +1390,10 @@ void MapHallPage::refreshMineTab()
     QGridLayout* playGrid = nullptr;
     QWidget* playCard = addCard(tr("游玩"), &playGrid);
     line = 0;
-    if (meta.stats.playSeconds > 0) {
-        const int minutes = static_cast<int>(meta.stats.playSeconds / 60);
+    // 时长以实例为准（与状态栏、卡片、实例页同一份账）
+    const qint64 played = playSeconds(linked, meta);
+    if (played > 0) {
+        const int minutes = static_cast<int>(played / 60);
         addRow(playGrid, playCard, line++, tr("时长"),
                minutes >= 60 ? tr("%1 小时").arg(minutes / 60.0, 0, 'f', 1) : tr("%1 分钟").arg(minutes));
     } else {
@@ -1411,8 +1414,6 @@ void MapHallPage::clearReviews()
 {
     m_reviews.clear();
     m_reviewMapUuid.clear();
-    m_reviewTotal = -1;
-    m_reviewTotalKnown = false;
     m_reviewsLoading = false;
     m_reviewNameLabels.clear();
 
@@ -1476,8 +1477,6 @@ void MapHallPage::onReviews(const QList<HallReview>& rows, int total, bool total
         return;
     m_reviewsLoading = false;
 
-    m_reviewTotal = total;
-    m_reviewTotalKnown = totalKnown;
 
     for (const auto& review : rows) {
         m_reviews.append(review);
@@ -1485,13 +1484,9 @@ void MapHallPage::onReviews(const QList<HallReview>& rows, int total, bool total
         m_reviewLayout->insertWidget(m_reviewLayout->count() - 1, buildReviewCard(review));
     }
 
-    // 标题：知道总数就写出来；浏览器通道拿不到 Content-Range，只写已加载
-    if (totalKnown && total >= 0)
-        m_tabs->setTabText(m_reviewsTabIndex, tr("评论（%1）").arg(total));
-    else if (m_reviews.isEmpty())
-        m_tabs->setTabText(m_reviewsTabIndex, tr("评论"));
-    else
-        m_tabs->setTabText(m_reviewsTabIndex, tr("评论（%1）").arg(m_reviews.size()));
+    // 页签只写「评论」：条数在正文里就能数出来，挂在标题上反而把页签撑宽、还得随分页变化
+    // （2026-12-01 维护者要求）。总数仍用于下面的空态与「加载更多」。
+    m_tabs->setTabText(m_reviewsTabIndex, tr("评论"));
 
     if (m_reviews.isEmpty()) {
         auto* empty = new QLabel(tr("还没有人写评论。"), m_reviewBox);

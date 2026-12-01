@@ -29,6 +29,7 @@
 #include <algorithm>
 
 #include "Application.h"
+#include "BaseInstance.h"
 #include "FileSystem.h"
 #include "InstanceList.h"
 #include "MapTextUtils.h"
@@ -51,6 +52,14 @@ QString sha1OfFile(const QString& path)
 }
 
 }  // namespace
+
+qint64 playSeconds(const BaseInstance* instance, const MapMeta& meta)
+{
+    // 实例在就听实例的：它与状态栏、实例页、排序是同一份账（04 P2 #45）
+    if (instance != nullptr)
+        return instance->totalTimePlayed();
+    return meta.stats.playSeconds;
+}
 
 QString MapRepository::libraryDir()
 {

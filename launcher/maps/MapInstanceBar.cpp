@@ -496,9 +496,11 @@ bool MapInstanceBar::updateInstance(MinecraftInstance* instance)
     const bool archived = archive::isArchived(root);
     const QStringList worlds = scanWorldFolders(root);
 
-    // 既不是导入出来的地图、又一个存档都没有 —— 不打扰原生操作栏
-    // 例外：已归档的地图仍要显示卡片（否则玩家找不到「重新安装」）
-    if (!isMapInstance && worlds.isEmpty() && !archived)
+    // 既不是导入出来的地图、又一个存档都没有 —— 不打扰原生操作栏。
+    // 已归档的**整合包**也走这里：它没有 map.json、内容又被清空，卡片上没有可用信息，
+    // 「重新安装」交给原侧栏（2026-12-01 维护者要求）。已归档的**地图**仍有 map.json，
+    // 照常显示卡片。
+    if (!isMapInstance && worlds.isEmpty())
         return false;
 
     m_instanceId = instance->id();
@@ -585,7 +587,7 @@ void MapInstanceBar::showMapCard(MinecraftInstance* instance)
     // 后半段（存档数 / 导入于 / 置信度 / 上次退出）用来补齐不同实例的行数差，
     // 免得没有作者/系列的地图在侧栏底部空一大块。完整信息仍在实例「地图」页。
     const auto& stats = meta.stats;
-    setRow(tr("游玩"), formatPlayTime(stats.playSeconds), tr("累计游玩时长（含本次）"));
+    setRow(tr("游玩"), formatPlayTime(playSeconds(instance, meta)), tr("累计游玩时长（与实例页、状态栏同一份账）"));
     setRow(tr("上次"), formatWhen(stats.lastPlayed));
     if (m_archived) {
         const auto info = archive::readInfo(instance->instanceRoot());

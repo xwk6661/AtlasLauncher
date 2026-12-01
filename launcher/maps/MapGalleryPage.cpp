@@ -39,6 +39,7 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include "Application.h"
 #include "InstanceList.h"
 #include "MapTheme.h"
 #include "MapStyle.h"
@@ -418,7 +419,11 @@ void MapGalleryPage::updateDetails()
                                   .arg(ui::confidenceColor(version.confidence).name(),
                                        tr("版本置信度：%1").arg(confidenceToString(version.confidence))));
 
-        const qint64 minutes = entry.meta.stats.playSeconds / 60;
+        // 时长按实例算：entry 里那份 meta 的 playSeconds 是旧口径（04 P2 #45）
+        auto* galleryInstance = APPLICATION != nullptr && APPLICATION->instances() != nullptr
+                                    ? APPLICATION->instances()->getInstanceById(entry.instanceId)
+                                    : nullptr;
+        const qint64 minutes = playSeconds(galleryInstance, entry.meta) / 60;
         const QString exit = entry.meta.stats.lastExit;
         const QString exitText = exit == QLatin1String("safe")       ? tr("正常落盘")
                                  : exit == QLatin1String("crash")    ? tr("异常（未确认落盘）")
