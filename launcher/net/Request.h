@@ -171,6 +171,23 @@ class Request : public Task {
     static auto chunkCountFor(qint64 total, int wanted) -> int;
 
     /**
+     * 这个 host 在**本次进程**里最多还该拆几段（0 = 没有记录，照常按设置来）。
+     *
+     * 有些 CDN 会按 IP 限制并发：满段数拆过去被掐掉几条，降级到一半就通了。以前每个
+     * Request 都从设置里的满段数重新试 —— 一次任务几十个文件，等于每个文件都要先撞一次墙
+     * （[04 P2 #23](04-进度与待办.md)）。所以把"降级之后真的用了几段"按 host 记下来，
+     * 下次同 host 直接从这个数起步。
+     *
+     * 值只会**变小**：一条线路上限就那么多，成功一次不代表满段数可用。重启进程即清空，
+     * 不写盘 —— 换了网络环境（热点 → 宽带）应当重新试满。
+     */
+    static int hostChunkCap(const QString& host);
+    /// 比现有值更小时才写入；`host` 为空或 `chunks < 2` 则忽略
+    static void lowerHostChunkCap(const QString& host, int chunks);
+    /// 单测用：清空记忆
+    static void clearHostChunkCaps();
+
+    /**
      * 这个网络错误值得再试一次吗？
      *
      * 只认连接层面没谈成的错误：BMCLAPI 会 302 到随机节点，个别节点不可达（实测单次
@@ -309,6 +326,15 @@ class Request : public Task {
     void abortParallel();
 
     virtual QNetworkReply* getReply(QNetworkRequest&);
+
+    /**
+     * 单个分片的出口（每条 Range 一次）。
+     *
+     * 与 `getReply` 分开：单连接那条要处理重定向与换源，分片这条只发一条带 Range 的
+     * 裸请求。抽成虚函数是为了让单测能塞假 reply，把「某片失败 → 从断点重试」这条
+     * 链路真跑一遍，而不是只测纯函数（[04 P2 #25](04-进度与待办.md)）。
+     */
+    virtual QNetworkReply* getChunkReply(QNetworkAccessManager* network, const QNetworkRequest& request);
 
    protected slots:
     void onProgress(qint64 bytesReceived, qint64 bytesTotal);

@@ -206,6 +206,134 @@ struct ScopedEnv {
     QByteArray m_key;
 };
 
+/**
+ * 分片模式的假 reply：带状态码、Content-Length 与一段字节，可以选"这一次连接失败"。
+ *
+ * `kickHeaderOnly()` 只发 metaDataChanged：用来把 Request 推进分片模式，
+ * 那条 200 连接随即被丢掉（真实链路里也是这样）。
+ */
+class RangedReply : public QNetworkReply {
+   public:
+    RangedReply(int status, QByteArray payload, bool fail, qint64 contentLength, QObject* parent = nullptr)
+        : QNetworkReply(parent), m_payload(std::move(payload)), m_fail(fail)
+    {
+        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, status);
+        if (contentLength >= 0)
+            setHeader(QNetworkRequest::ContentLengthHeader, contentLength);
+        open(QIODevice::ReadOnly);
+    }
+
+    void kickHeaderOnly()
+    {
+        // 信号要等 Request 连上之后再发，所以统一走事件循环
+        QTimer::singleShot(0, this, [this] { emit metaDataChanged(); });
+    }
+
+    void kick()
+    {
+        QTimer::singleShot(0, this, [this] {
+            // 先给已经收到的字节：模拟"下到一半连接断了"，重试必须从断点续
+            if (!m_payload.isEmpty())
+                emit readyRead();
+            if (m_fail) {
+                setError(QNetworkReply::RemoteHostClosedError, "connection closed");
+                emit errorOccurred(QNetworkReply::RemoteHostClosedError);
+            }
+            emit finished();
+        });
+    }
+
+    void abort() override {}
+
+   protected:
+    auto readData(char* data, qint64 maxSize) -> qint64 override
+    {
+        const qint64 left = m_payload.size() - m_offset;
+        if (left <= 0)
+            return -1;
+        const qint64 n = std::min(maxSize, left);
+        memcpy(data, m_payload.constData() + m_offset, static_cast<size_t>(n));
+        m_offset += n;
+        return n;
+    }
+
+   private:
+    QByteArray m_payload;
+    qint64 m_offset = 0;
+    bool m_fail = false;
+};
+
+/**
+ * 走分片入口的测试 Request：头里给 200 + 全长，每条 Range 由 `getChunkReply` 应答。
+ *
+ * 这正是 `getChunkReply` 那个虚函数存在的理由 —— 没有它，分片的重试/降级只能靠
+ * 真实网络探针，跑一次要几十秒且看运气（P2 #25）。
+ */
+class ChunkHarness : public Net::Request {
+   public:
+    ChunkHarness(const QUrl& url, QByteArray payload, int failChunks = 0)
+        : Net::Request(url, Net::Request::Option::NoSourceRewrite), m_payload(std::move(payload)), m_failChunks(failChunks)
+    {
+        setNetwork(&m_network);
+    }
+
+    int chunkRequests = 0;
+    QList<QPair<qint64, qint64>> requestedRanges;
+
+   protected:
+    auto getReply(QNetworkRequest&) -> QNetworkReply* override
+    {
+        auto* reply = new RangedReply(200, {}, false, m_payload.size());
+        reply->kickHeaderOnly();
+        return reply;
+    }
+
+    auto getChunkReply(QNetworkAccessManager*, const QNetworkRequest& request) -> QNetworkReply* override
+    {
+        ++chunkRequests;
+
+        const auto range = parseRange(request.rawHeader("Range"));
+        requestedRanges.append(range);
+        const qint64 start = range.first;
+        const qint64 end = range.second;
+        if (start < 0 || end < start || end >= m_payload.size())
+            return new RangedReply(416, {}, true, 0);
+
+        const qint64 length = end - start + 1;
+        if (m_failChunks > 0) {
+            --m_failChunks;
+            // 连接断了：状态码仍是 206（对面确实答过 Range），先给半片再从断点重试
+            auto* failed = new RangedReply(206, m_payload.mid(static_cast<int>(start), static_cast<int>(length / 2)), true,
+                                           length);
+            failed->kick();
+            return failed;
+        }
+
+        auto* reply = new RangedReply(206, m_payload.mid(static_cast<int>(start), static_cast<int>(length)), false, length);
+        reply->kick();
+        return reply;
+    }
+
+   private:
+    static auto parseRange(const QByteArray& header) -> QPair<qint64, qint64>
+    {
+        // bytes=<start>-<end>
+        const QByteArray spec = header.mid(header.indexOf('=') + 1);
+        const int dash = spec.indexOf('-');
+        bool startOk = false;
+        bool endOk = false;
+        const qint64 start = spec.left(dash).toLongLong(&startOk);
+        const qint64 end = spec.mid(dash + 1).toLongLong(&endOk);
+        if (!startOk || !endOk)
+            return { -1, -1 };
+        return { start, end };
+    }
+
+    QByteArray m_payload;
+    int m_failChunks = 0;
+    QNetworkAccessManager m_network;
+};
+
 }  // namespace
 
 class RequestRetryTest : public QObject {
@@ -256,6 +384,75 @@ class RequestRetryTest : public QObject {
         QCOMPARE(Request::chunkCountFor(64 * MiB, 0), 0);
         // 降级重试时的段数（比如减半到 3）不能被体积算法放大
         QCOMPARE(Request::chunkCountFor(64 * MiB, 3), 3);
+    }
+
+    /// host 记忆只降不升：同一条线路降级过一次，后面的文件就不该再从满段数撞一遍
+    void hostChunkCapOnlyLowers()
+    {
+        using Net::Request;
+        Request::clearHostChunkCaps();
+        QCOMPARE(Request::hostChunkCap("cdn.example.com"), 0);
+
+        // 大小写与首尾空白归一
+        Request::lowerHostChunkCap("CDN.Example.com ", 8);
+        QCOMPARE(Request::hostChunkCap("cdn.example.com"), 8);
+        QCOMPARE(Request::hostChunkCap("  CDN.EXAMPLE.COM"), 8);
+
+        // 更大的值不该把上限抬回去（成功一次不代表满段数可用）
+        Request::lowerHostChunkCap("cdn.example.com", 16);
+        QCOMPARE(Request::hostChunkCap("cdn.example.com"), 8);
+        Request::lowerHostChunkCap("cdn.example.com", 4);
+        QCOMPARE(Request::hostChunkCap("cdn.example.com"), 4);
+
+        // 1 段 = 单连接降级的结论，不作为拆段上限；空 host 直接忽略
+        Request::lowerHostChunkCap("cdn.example.com", 1);
+        QCOMPARE(Request::hostChunkCap("cdn.example.com"), 4);
+        Request::lowerHostChunkCap(QString(), 2);
+        QCOMPARE(Request::hostChunkCap(QString()), 0);
+
+        // 只影响这个 host
+        QCOMPARE(Request::hostChunkCap("other.example.com"), 0);
+
+        Request::clearHostChunkCaps();
+        QCOMPARE(Request::hostChunkCap("cdn.example.com"), 0);
+    }
+
+    /// 分片链路：某一片下到一半断了，从断点重试，最终落盘内容完整（P2 #25 的自动化覆盖）
+    void parallelChunkRetriesFromOffset()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("chunked.bin");
+
+        // 2 MiB 的伪随机内容：4 片 × 512 KiB，内容有差异才能发现"写错偏移"
+        QByteArray payload(2 * 1024 * 1024, '\0');
+        for (int i = 0; i < payload.size(); ++i)
+            payload[i] = static_cast<char>((i * 31 + i / 251) % 251);
+
+        ScopedEnv chunks("PRISM_DOWNLOAD_CHUNKS", "4");
+
+        ChunkHarness request(QUrl("https://cdn.example.com/file.bin"), payload, 1);
+        request.setSink(std::make_unique<Net::FileSink>(path));
+
+        QSignalSpy succeeded(&request, &Task::succeeded);
+        QSignalSpy failed(&request, &Task::failed);
+        request.start();
+
+        QVERIFY(succeeded.wait(15000));
+        QCOMPARE(failed.count(), 0);
+
+        // 4 片 + 1 次断点重试
+        QCOMPARE(request.chunkRequests, 5);
+        QCOMPARE(request.requestedRanges.size(), 5);
+
+        // 重试的起点落在第一片已收到的位置，终点仍到这一片的末尾
+        const auto first = request.requestedRanges.first();
+        const auto retry = request.requestedRanges.last();
+        QCOMPARE(first.first, qint64(0));
+        QVERIFY2(retry.first > first.first, "重试必须从断点续，而不是整片从头来");
+        QCOMPARE(retry.second, first.second);
+
+        QCOMPARE(readAll(path), payload);
     }
 
     /// 切出来的段必须首尾相接、正好覆盖整个文件（不然 finalize 的校验一定不过）

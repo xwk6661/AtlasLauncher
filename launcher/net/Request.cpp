@@ -41,9 +41,11 @@
 
 #include <QDateTime>
 #include <QFileInfo>
+#include <QHash>
 #include <QHttpMultiPart>
 #include <QIODevice>
 #include <QLocale>
+#include <QMutex>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QUrl>
@@ -736,6 +738,54 @@ auto Request::parallelChunks() -> int
     return qEnvironmentVariableIntValue("PRISM_DOWNLOAD_CHUNKS");
 }
 
+namespace {
+/// host → 本次进程里"降级之后真的用了几段"。只在内存里，重启即忘。
+QHash<QString, int>& hostCaps()
+{
+    static QHash<QString, int> caps;
+    return caps;
+}
+
+QMutex& hostCapsMutex()
+{
+    static QMutex mutex;
+    return mutex;
+}
+
+QString normalizeHost(const QString& host)
+{
+    return host.trimmed().toLower();
+}
+}  // namespace
+
+int Request::hostChunkCap(const QString& host)
+{
+    const QString key = normalizeHost(host);
+    if (key.isEmpty())
+        return 0;
+    QMutexLocker locker(&hostCapsMutex());
+    return hostCaps().value(key, 0);
+}
+
+void Request::lowerHostChunkCap(const QString& host, int chunks)
+{
+    const QString key = normalizeHost(host);
+    // 1 段等于"不拆"，那是单连接降级的结论，不该被后续请求当成段数上限
+    if (key.isEmpty() || chunks < 2)
+        return;
+
+    QMutexLocker locker(&hostCapsMutex());
+    const auto it = hostCaps().constFind(key);
+    if (it == hostCaps().constEnd() || chunks < it.value())
+        hostCaps().insert(key, chunks);
+}
+
+void Request::clearHostChunkCaps()
+{
+    QMutexLocker locker(&hostCapsMutex());
+    hostCaps().clear();
+}
+
 auto Request::makeRangeRequest(qint64 start, qint64 end) -> QNetworkRequest
 {
     QNetworkRequest request(m_url);
@@ -756,6 +806,13 @@ auto Request::writeAtOffset(qint64 offset, const QByteArray& data) -> Result<>
     return m_sink->write(data);
 }
 
+auto Request::getChunkReply(QNetworkAccessManager* network, const QNetworkRequest& request) -> QNetworkReply*
+{
+    if (network == nullptr)
+        return nullptr;
+    return network->get(request);
+}
+
 void Request::tryStartParallel()
 {
     if (m_parallel || m_parallelTried || m_parallelDisabled || m_reply == nullptr || m_sink == nullptr)
@@ -768,7 +825,10 @@ void Request::tryStartParallel()
     if (getState() != State::Running)
         return;
 
-    const int wanted = m_chunkCountOverride > 0 ? m_chunkCountOverride : parallelChunks();
+    int wanted = m_chunkCountOverride > 0 ? m_chunkCountOverride : parallelChunks();
+    // 这个 host 之前被掐过、降级到 N 段才通：直接从 N 起步，别再把满段数撞一遍
+    if (const int cap = hostChunkCap(m_url.host()); cap > 0)
+        wanted = qMin(wanted, cap);
     if (wanted < 2)
         return;
     // 只有干净的 200 才拆：206/304 是别人已经处理过的场景
@@ -845,7 +905,7 @@ void Request::startChunk(int index)
 #endif
     if (network == nullptr)
         return;
-    auto* reply = network->get(request);
+    auto* reply = getChunkReply(network, request);
     if (reply == nullptr)
         return;
     m_chunkReplies.resize(static_cast<size_t>(m_chunks.size()));
@@ -1105,6 +1165,8 @@ void Request::failParallelAndFallBack()
         const int used = m_chunks.isEmpty() ? (m_chunkCountOverride > 0 ? m_chunkCountOverride : parallelChunks())
                                            : m_chunks.size();
         m_chunkCountOverride = qMax(2, used / 2);
+        // 记在这个 host 名下：同一批任务里剩下的几十个文件不必逐个重新试满段数
+        lowerHostChunkCap(m_url.host(), m_chunkCountOverride);
         qCWarning(m_logCat) << getUid().toString() << "Parallel download failed, retrying with" << m_chunkCountOverride
                             << "ranges:" << m_url.toString();
         m_state = State::Running;
