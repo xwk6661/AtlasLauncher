@@ -1848,9 +1848,8 @@ void MainWindow::on_actionChangeInstIcon_triggered()
     dlg.execWithSelection(m_selectedInstance->iconKey());
     if (dlg.result() == QDialog::Accepted) {
         m_selectedInstance->setIconKey(dlg.selectedIconKey);
-        auto icon = APPLICATION->icons()->getIcon(dlg.selectedIconKey);
-        ui->actionChangeInstIcon->setIcon(icon);
-        m_changeIconButton->setIcon(instanceAvatarIcon(icon, m_selectedInstance ? m_selectedInstance->iconOutline() : QString()));
+        // 统一走 updateInstanceToolIcon：它会按当前是哪个厅决定画不画描边
+        updateInstanceToolIcon(dlg.selectedIconKey);
     }
 }
 
@@ -1866,7 +1865,10 @@ void MainWindow::updateInstanceToolIcon(QString new_icon)
     m_currentInstIcon = new_icon;
     auto icon = APPLICATION->icons()->getIcon(m_currentInstIcon);
     ui->actionChangeInstIcon->setIcon(icon);
-    m_changeIconButton->setIcon(instanceAvatarIcon(icon, m_selectedInstance ? m_selectedInstance->iconOutline() : QString()));
+    // 实例图标的描边是 Atlas 的卡片特性（地图厅里能逐个手选）；整合厅要跟 Prism 一致，
+    // 用原始图标，不画描边。切厅时由 applyInstanceBarStyle() 末尾重新应用一次。
+    const QString outline = m_instanceBarMapMode && m_selectedInstance ? m_selectedInstance->iconOutline() : QString();
+    m_changeIconButton->setIcon(instanceAvatarIcon(icon, outline));
 }
 
 void MainWindow::setSelectedInstanceById(const QString& id)
@@ -2190,6 +2192,9 @@ void MainWindow::applyInstanceBarStyle(bool mapMode)
         m_nameLabel->setAlignment(Qt::AlignHCenter | Qt::AlignVCenter);
         m_aliasLabel->setVisible(false);
     }
+
+    // 图标外观也跟着模式走（描边只在地图厅画；切模式时按当前实例重画一次）
+    updateInstanceToolIcon(m_currentInstIcon);
 
     // 动作清单：地图厅收进「更多…」，整合厅恢复 Prism 的平铺三项
     ui->instanceToolBar->setEntryVisible(ui->actionExportInstance, !mapMode);
