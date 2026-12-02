@@ -69,6 +69,9 @@ QStringList scanWorldFolders(const QString& instanceRoot)
     return out;
 }
 
+/// 详情区缺值时的占位符：行数必须恒定，缺什么都不能少一行（2026-12-02）
+const QString kDash = QStringLiteral("—");
+
 QString formatPlayTime(qint64 seconds)
 {
     if (seconds <= 0)
@@ -575,6 +578,9 @@ void MapInstanceBar::showMapCard(MinecraftInstance* instance)
     // 存档数 / 版本判定置信度 / 上次退出状态 2026-12-02 起不再显示：这三项是"导入时的一次性
     // 结论"，要查去实例「地图」页的简介，摆在这里只占高度、还让每张卡的行数不一样。
     const auto& stats = meta.stats;
+    // 每一行都写出来，缺值用「—」占位：详情区的行数必须恒定，
+    // 否则换实例时整块内容是"长了还是短了"全看有没有作者/系列（2026-12-02 维护者要求）。
+    // 归档实例多一行「归档于」，这是唯一允许的行数差异（它本来就不是普通卡片）。
     setRow(tr("游玩"), formatPlayTime(playSeconds(instance, meta)), tr("累计游玩时长（与实例页、状态栏同一份账）"));
     setRow(tr("上次"), formatWhen(stats.lastPlayed));
     if (m_archived) {
@@ -582,25 +588,27 @@ void MapInstanceBar::showMapCard(MinecraftInstance* instance)
         if (info.archivedAt.isValid())
             setRow(tr("归档于"), formatWhen(info.archivedAt), tr("内容已清理，记录与本地库包保留"));
     }
-    if (meta.archive.size > 0) {
-        setRow(tr("包体积"), QStringLiteral("%1 MB").arg(meta.archive.size / 1024.0 / 1024.0, 0, 'f', 1),
-               meta.archive.path);
-    }
-    if (meta.importedAt.isValid())
-        setRow(tr("导入于"), meta.importedAt.toLocalTime().toString(QStringLiteral("yyyy-MM-dd")));
+    setRow(tr("包体积"),
+           meta.archive.size > 0 ? QStringLiteral("%1 MB").arg(meta.archive.size / 1024.0 / 1024.0, 0, 'f', 1) : kDash,
+           meta.archive.size > 0 ? meta.archive.path : tr("记录里没有原始包大小"));
+    setRow(tr("导入于"),
+           meta.importedAt.isValid() ? meta.importedAt.toLocalTime().toString(QStringLiteral("yyyy-MM-dd")) : kDash,
+           meta.importedAt.isValid() ? QString() : tr("记录里没有导入时间"));
 
     // 已关联 CTM 地图：作者 / 系列从本地大厅库补（hall-link.json + hall-cache.json）。
     // 只读本地缓存、不联网 —— 侧栏刷新是同步的，不能在这里等网络。
+    // 没关联或站上没填的作者/系列一律显示「—」，与上面几行同一口径。
     const MapHallLink link = MapHallLink::load(instance->instanceRoot());
+    QString author;
+    QString series;
     if (link.isValid()) {
         const QJsonObject row = HallCache::findListRow(link.slug);
-        const QString author = creatorText(row.value(QStringLiteral("creators_array")));
-        const QString series = row.value(QStringLiteral("series")).toString().trimmed();
-        if (!author.isEmpty())
-            setRow(tr("作者"), author, tr("来自 CTM 地图库"), true);
-        if (!series.isEmpty())
-            setRow(tr("系列"), series, tr("来自 CTM 地图库"), true);
+        author = creatorText(row.value(QStringLiteral("creators_array")));
+        series = row.value(QStringLiteral("series")).toString().trimmed();
     }
+    const QString hallTip = link.isValid() ? tr("来自 CTM 地图库") : tr("这张图还没有关联到 CTM 地图库");
+    setRow(tr("作者"), author.isEmpty() ? kDash : author, hallTip, true);
+    setRow(tr("系列"), series.isEmpty() ? kDash : series, hallTip, true);
 
     // 风险提示：能提前说清楚的都不要等到进游戏才发现
     QStringList notices;

@@ -35,6 +35,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
+class QResizeEvent;
 class QScrollArea;
 class QStackedWidget;
 class QAction;
@@ -67,8 +68,14 @@ class MapHallPage : public QWidget, public BasePage {
     QString helpPage() const override { return {}; }
     void openedImpl() override;
 
+   protected:
+    /// 详情面板宽度变化时，简介换行行数跟着变 —— 重新钉一遍高度（见 syncDescriptionHeight）
+    void resizeEvent(QResizeEvent* event) override;
+
    private:
     void buildUi();
+    /// 按当前宽度把「简介」标签的高度钉死：QLabel 的 wordWrap 高度传不到卡片外面
+    void syncDescriptionHeight();
     void startSearch();
     void loadMore();
     void onSearchDone(const QList<HallItem>& items);

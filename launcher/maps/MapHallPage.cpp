@@ -852,6 +852,29 @@ void MapHallPage::showRow(int index)
     m_api->detail(item.slug);
 }
 
+void MapHallPage::syncDescriptionHeight()
+{
+    // 为什么需要这一手（2026-12-02 实测）：卡片是 `QSizePolicy::Maximum` 且没有开
+    // heightForWidth，外层布局拿不到"这段简介按当前宽度换行后需要多高"。于是同一个
+    // 布局里出现过两种病：简介长的被压成两行（labelH 67 / 需要 225），简介短的把
+    // 整张卡片往下顶 85px（间距本该是 16）。按宽度把高度算出来钉死，卡片和布局
+    // 就都有确定尺寸，间距也就恒定了。
+    if (m_description == nullptr)
+        return;
+    const int width = m_description->width();
+    if (width <= 0)
+        return;
+    const int needed = m_description->heightForWidth(width);
+    if (needed > 0 && m_description->height() != needed)
+        m_description->setFixedHeight(needed);
+}
+
+void MapHallPage::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    syncDescriptionHeight();
+}
+
 void MapHallPage::onDetail(const HallDetail& detail)
 {
     m_details.insert(detail.item.slug, detail);
@@ -928,9 +951,29 @@ void MapHallPage::onDetail(const HallDetail& detail)
     // 看起来就像"两张卡片之间的空隙变了"。等这一轮布局算完再设，否则会被重置回旧的。
     if (m_aboutScroll != nullptr) {
         QTimer::singleShot(0, m_aboutScroll, [this] {
+            syncDescriptionHeight();
             if (m_aboutScroll != nullptr && m_aboutScroll->verticalScrollBar() != nullptr)
                 m_aboutScroll->verticalScrollBar()->setValue(0);
         });
+    }
+
+    // 临时诊断（2026-12-02）：定位「基本信息 / 简介」两张卡之间的空隙为何随实例变化。
+    // 打出每个 item 的 y / 高度、视口与内容高度、滚动值、简介长度 —— 定位完就删。
+    if (m_aboutScroll != nullptr && m_aboutScroll->widget() != nullptr && m_aboutScroll->widget()->layout() != nullptr) {
+        QLayout* body = m_aboutScroll->widget()->layout();
+        QStringList items;
+        for (int i = 0; i < body->count(); ++i) {
+            QLayoutItem* layoutItem = body->itemAt(i);
+            const QRect geo = layoutItem->geometry();
+            items << QStringLiteral("%1[y=%2 h=%3]")
+                         .arg(layoutItem->widget() != nullptr ? QStringLiteral("w") : QStringLiteral("spacer"))
+                         .arg(geo.y())
+                         .arg(geo.height());
+        }
+        qInfo().noquote() << "Hall about diag:" << items.join(QLatin1Char(' ')) << "| viewport"
+                          << m_aboutScroll->viewport()->height() << "widget" << m_aboutScroll->widget()->height()
+                          << "scroll" << m_aboutScroll->verticalScrollBar()->value() << "desc" << description.size()
+                          << "labelH" << m_description->height() << "labelHint" << m_description->sizeHint().height();
     }
 
     // 简介拿到之后再取评论：HallAPI 同一时刻只允许一个在途请求
