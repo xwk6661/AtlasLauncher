@@ -368,10 +368,12 @@ void MapInstanceBar::updateNotePreview()
     if (m_note == nullptr)
         return;
 
-    // 笔记区固定占 5 行（紧凑态 3 行）：高度不随笔记长短变，「详情」的起始位置才稳，
+    // 笔记区固定占 4 行（紧凑态 3 行）：高度不随笔记长短变，「详情」的起始位置才稳，
     // 换实例时整块不上下跳（2026-12-02 维护者要求）。没有笔记时同样留满这块空白，
     // 只写一句「还没有笔记」——不写"去哪儿写"这种指路，那个入口就在上面「编辑实例」。
-    const int lines = m_compact ? 3 : 5;
+    // 行数从 5 收到 4，是因为同一天撤掉了「更多…」那条：腾出来的那一行让整张卡正好排到
+    // 「实例文件夹」，底部不再留空（截图 2026-12-02 13:20）。
+    const int lines = m_compact ? 3 : 4;
     const int lineHeight = std::max(1, m_note->fontMetrics().lineSpacing());
     m_note->setMinimumHeight(lineHeight * lines);
 

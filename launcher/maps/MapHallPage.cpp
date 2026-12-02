@@ -38,6 +38,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QToolButton>
@@ -47,6 +48,7 @@
 #include <QPainter>
 #include <QLinearGradient>
 #include <QTabWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -543,11 +545,15 @@ void MapHallPage::buildUi()
     aboutScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     // 详情面板只有两个方向的宽度，原生滚动条那圈带箭头的槽太抢眼
     ui::applyOverlayScrollBar(aboutScroll);
+    m_aboutScroll = aboutScroll;
 
     auto* aboutBody = new QWidget(aboutScroll);
     auto* aboutBodyLayout = new QVBoxLayout(aboutBody);
     aboutBodyLayout->setContentsMargins(0, 0, ui::kSpaceS, 0);
     aboutBodyLayout->setSpacing(ui::kSpaceM);
+    // 卡片从上往下排，多出来的高度**只**给最底下那个 stretch。
+    // 显式写一次 AlignTop 是防"某张卡被拉高 → 行间距看起来忽大忽小"（2026-12-02 截图）。
+    aboutBodyLayout->setAlignment(Qt::AlignTop);
 
     QVBoxLayout* factsBody = nullptr;
     aboutBodyLayout->addWidget(ui::makeCard(aboutBody, tr("基本信息"), &factsBody));
@@ -910,29 +916,21 @@ void MapHallPage::onDetail(const HallDetail& detail)
         m_statRow->insertWidget(m_statRow->count() - 1, chip);
     }
 
-    QString description = detail.description;
+    // 站上的简介常以空行开头（CTMMaps 的正文是 Markdown 段落，前面留了换行）。
+    // 不 trim 的话「简介」卡片标题下面先空一两行，看起来就像"基本信息与简介之间多了一段空隙"，
+    // 而每张图的空行数不一样 —— 这就是 2026-12-02 截图里"间隔忽大忽小"的来源。
+    QString description = detail.description.trimmed();
     if (description.size() > 1200)
         description = description.left(1200) + QStringLiteral("…");
     m_description->setText(description.isEmpty() ? tr("（这张图没有简介）") : description);
 
-    /**
-     * 诊断（临时，2026-11-23）：用户报「基本信息 / 简介两张卡片之间约 100px 空白」。
-     * 布局里两张卡片是紧挨着 addWidget 的（源码看不到 spacer），所以先把**实际**的 item
-     * 顺序与几何打出来：出现 `w… spacer… w…` 就说明中间确实有一项在吃高度。
-     */
-    if (QWidget* descCard = m_description->parentWidget()) {
-        if (QWidget* body = descCard->parentWidget(); body != nullptr && body->layout() != nullptr) {
-            QStringList items;
-            for (int i = 0; i < body->layout()->count(); ++i) {
-                QLayoutItem* layoutItem = body->layout()->itemAt(i);
-                const QRect geo = layoutItem->geometry();
-                items << QStringLiteral("%1[%2,%3]")
-                             .arg(layoutItem->widget() != nullptr ? QStringLiteral("w") : QStringLiteral("spacer"))
-                             .arg(geo.y())
-                             .arg(geo.height());
-            }
-            qInfo() << "Map hall about:" << items.join(QLatin1Char(' ')) << "body" << body->size();
-        }
+    // 换图回到「简介」顶部：滚动位置留着的话，下一张图的卡片会从半腰开始，
+    // 看起来就像"两张卡片之间的空隙变了"。等这一轮布局算完再设，否则会被重置回旧的。
+    if (m_aboutScroll != nullptr) {
+        QTimer::singleShot(0, m_aboutScroll, [this] {
+            if (m_aboutScroll != nullptr && m_aboutScroll->verticalScrollBar() != nullptr)
+                m_aboutScroll->verticalScrollBar()->setValue(0);
+        });
     }
 
     // 简介拿到之后再取评论：HallAPI 同一时刻只允许一个在途请求

@@ -35,6 +35,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
+class QScrollArea;
 class QStackedWidget;
 class QAction;
 class QToolButton;
@@ -157,6 +158,8 @@ class MapHallPage : public QWidget, public BasePage {
     /// 「简介」页的基本信息：每次选中都重建（字段数随数据变，标签方式不好清）
     QGridLayout* m_factsGrid = nullptr;
     QLabel* m_description = nullptr;
+    /// 「简介」页的滚动区：换图时回到顶部，否则上一张的滚动位置会让两张卡片看起来错位
+    QScrollArea* m_aboutScroll = nullptr;
     QLabel* m_hint = nullptr;
 
     // ── 评论（详情面板底部） ──

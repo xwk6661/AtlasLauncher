@@ -45,7 +45,7 @@ class StarRatingWidget;
  *   徽章行：版本 / 语言 / 加载器 / 已完成（小 chip）
  *   动作行：「进入地图」（主）、「模组预设」、「编辑实例」
  *   风险提示
- *   ── 我的记录：评分（只读五颗星 + 3.5 / 5）+ 笔记预览（固定 5 行，悬停看全文）
+ *   ── 我的记录：评分（只读五颗星 + 3.5 / 5）+ 笔记预览（固定 4 行，悬停看全文）
  *   ── 详情（游玩 / 上次 / 包体积 / 导入于 / 作者 / 系列）
  *
  * 版式：从「编辑实例」下面开始**顶对齐**，只在最底部留一个 stretch ——
@@ -104,7 +104,7 @@ class MapInstanceBar : public QWidget {
     void setRow(const QString& key, const QString& value, const QString& tooltip = {}, bool optional = false);
     void clearRows();
     void refreshLaunchButton(bool running);
-    /// 按当前宽度把 m_noteRaw 排成 5 行（紧凑态 3 行）并加省略号；无论有没有笔记都占满这块高度
+    /// 按当前宽度把 m_noteRaw 排成 4 行（紧凑态 3 行）并加省略号；无论有没有笔记都占满这块高度
     void updateNotePreview();
     /// 窗口/侧栏变矮时收掉次要信息，避免任何一行被压扁
     void updateCompactMode();

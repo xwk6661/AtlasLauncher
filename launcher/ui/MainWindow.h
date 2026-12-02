@@ -381,8 +381,6 @@ class MainWindow : public QMainWindow {
     QFont m_baseAliasFont;
     bool m_instanceBarStyleSet = false;
     bool m_instanceBarMapMode = false;
-    /// 「更多…」那条的 QWidgetAction（只有地图厅显示；整合厅恢复导出/复制/快捷方式）
-    QAction* m_moreEntriesAction = nullptr;
     EditableLabel* m_nameLabel = nullptr;
     /// 中文别名（notes.json）：放在实例名下面，顶部图标那一行的右侧（仅地图厅）
     QLabel* m_aliasLabel = nullptr;

@@ -341,27 +341,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         ui->instanceToolBar->setEntryText(ui->actionEditInstance, tr("编辑实例"));
     }
 
-    // 侧栏底部只留日常动作：启动/重新安装、结束进程、改变分组、归档实例、实例文件夹。
-    // 导出 / 复制 / 创建快捷方式收进一条「更多…」—— 它长得像工具栏溢出条，点开才是菜单。
-    // （Qt 自带的 » 只在空间不足时出现，窗口一高就全铺出来，控制不了哪几项被收进去。）
+    // 侧栏底部只留日常动作：启动/重新安装、结束进程、改变分组、归档实例、实例文件夹；
+    // 导出 / 复制 / 创建快捷方式照 Prism 原样留在工具栏里，**不再另加「更多…」**。
     //
-    // 这条只属于地图厅的卡片形态；整合厅保持 Prism 原版，三项照旧平铺（见 applyInstanceBarStyle）。
-    {
-        auto* moreMenu = new QMenu(tr("更多操作"), this);
-        moreMenu->addAction(ui->actionExportInstance);
-        moreMenu->addAction(ui->actionCopyInstance);
-        moreMenu->addAction(ui->actionCreateInstanceShortcut);
-
-        auto* moreButton = new QToolButton(ui->instanceToolBar);
-        moreButton->setObjectName(QStringLiteral("instanceMoreButton"));
-        moreButton->setText(tr("更多…"));
-        moreButton->setToolTip(tr("导出、复制、创建快捷方式"));
-        moreButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
-        moreButton->setAutoRaise(true);
-        moreButton->setPopupMode(QToolButton::InstantPopup);
-        moreButton->setMenu(moreMenu);
-        m_moreEntriesAction = ui->instanceToolBar->addWidget(moreButton);
-    }
+    // 为什么删掉那个按钮（2026-12-02 维护者要求）：QToolBar 自带溢出处理 —— 高度不够时
+    // 底部会出现一个小箭头（扩展按钮），点开就是放不下的那几项。再叠一条自制的「更多…」等于
+    // 两套入口做同一件事，而且那条按钮平时也占一行，把卡片里的内容往下顶。
+    // 现在把动作全部交还给工具栏，放得下就平铺，放不下就由 Qt 收进扩展按钮。
 
     // 启动时没有选中实例，先摆成 Prism 原版；选中地图实例后由 instanceChanged 切成卡片形态
     applyInstanceBarStyle(false);
@@ -2204,12 +2190,11 @@ void MainWindow::applyInstanceBarStyle(bool mapMode)
     // 图标外观也跟着模式走（描边只在地图厅画；切模式时按当前实例重画一次）
     updateInstanceToolIcon(m_currentInstIcon);
 
-    // 动作清单：地图厅收进「更多…」，整合厅恢复 Prism 的平铺三项
-    ui->instanceToolBar->setEntryVisible(ui->actionExportInstance, !mapMode);
-    ui->instanceToolBar->setEntryVisible(ui->actionCopyInstance, !mapMode);
-    ui->instanceToolBar->setEntryVisible(ui->actionCreateInstanceShortcut, !mapMode);
-    if (m_moreEntriesAction != nullptr)
-        m_moreEntriesAction->setVisible(mapMode);
+    // 动作清单：两个厅一致 —— 导出 / 复制 / 创建快捷方式都留在工具栏里，
+    // 放不下时由 Qt 的扩展按钮收走（地图厅有卡片占高度，通常正好会收起来）。
+    ui->instanceToolBar->setEntryVisible(ui->actionExportInstance, true);
+    ui->instanceToolBar->setEntryVisible(ui->actionCopyInstance, true);
+    ui->instanceToolBar->setEntryVisible(ui->actionCreateInstanceShortcut, true);
 }
 
 void MainWindow::applyEmptyInstanceBar()
