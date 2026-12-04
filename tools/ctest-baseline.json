@@ -1,0 +1,278 @@
+{
+  "config": "Debug",
+  "suites": {
+    "FileSystem": {
+      "passed": 25,
+      "failed": 0,
+      "skipped": 7,
+      "total": 32,
+      "rc": 0
+    },
+    "GZip": {
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "total": 3,
+      "rc": 0
+    },
+    "GradleSpecifier": {
+      "passed": 13,
+      "failed": 0,
+      "skipped": 0,
+      "total": 13,
+      "rc": 0
+    },
+    "MojangVersionFormat": {
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "total": 4,
+      "rc": 0
+    },
+    "Library": {
+      "passed": 16,
+      "failed": 0,
+      "skipped": 0,
+      "total": 16,
+      "rc": 0
+    },
+    "ResourceFolderModel": {
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "total": 6,
+      "rc": 0
+    },
+    "ResourcePackParse": {
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "total": 5,
+      "rc": 0
+    },
+    "TexturePackParse": {
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "total": 5,
+      "rc": 0
+    },
+    "DataPackParse": {
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "total": 5,
+      "rc": 0
+    },
+    "ShaderPackParse": {
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "total": 5,
+      "rc": 0
+    },
+    "WorldSaveParse": {
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "total": 6,
+      "rc": 0
+    },
+    "ParseUtils": {
+      "passed": 10,
+      "failed": 0,
+      "skipped": 0,
+      "total": 10,
+      "rc": 0
+    },
+    "Task": {
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0,
+      "total": 11,
+      "rc": 0
+    },
+    "INIFile": {
+      "passed": 7,
+      "failed": 0,
+      "skipped": 0,
+      "total": 7,
+      "rc": 0
+    },
+    "JavaVersion": {
+      "passed": 35,
+      "failed": 0,
+      "skipped": 0,
+      "total": 35,
+      "rc": 0
+    },
+    "Packwiz": {
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "total": 4,
+      "rc": 0
+    },
+    "Index": {
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "total": 4,
+      "rc": 0
+    },
+    "Version": {
+      "passed": 60,
+      "failed": 0,
+      "skipped": 0,
+      "total": 60,
+      "rc": 0
+    },
+    "ModrinthUrl": {
+      "passed": 9,
+      "failed": 0,
+      "skipped": 0,
+      "total": 9,
+      "rc": 0
+    },
+    "MetaComponentParse": {
+      "passed": 7,
+      "failed": 0,
+      "skipped": 0,
+      "total": 7,
+      "rc": 0
+    },
+    "CatPack": {
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "total": 3,
+      "rc": 0
+    },
+    "XmlLogs": {
+      "passed": 16,
+      "failed": 0,
+      "skipped": 0,
+      "total": 16,
+      "rc": 0
+    },
+    "Commandline": {
+      "passed": 10,
+      "failed": 0,
+      "skipped": 0,
+      "total": 10,
+      "rc": 0
+    },
+    "MapArchiveScan": {
+      "passed": 16,
+      "failed": 0,
+      "skipped": 3,
+      "total": 19,
+      "rc": 0
+    },
+    "MapOptionsTxt": {
+      "passed": 37,
+      "failed": 0,
+      "skipped": 0,
+      "total": 37,
+      "rc": 0
+    },
+    "MapVariant": {
+      "passed": 24,
+      "failed": 0,
+      "skipped": 1,
+      "total": 25,
+      "rc": 0
+    },
+    "MapSeriesNames": {
+      "passed": 8,
+      "failed": 0,
+      "skipped": 0,
+      "total": 8,
+      "rc": 0
+    },
+    "MapPackAttach": {
+      "passed": 12,
+      "failed": 0,
+      "skipped": 0,
+      "total": 12,
+      "rc": 0
+    },
+    "ModPresets": {
+      "passed": 14,
+      "failed": 0,
+      "skipped": 0,
+      "total": 14,
+      "rc": 0
+    },
+    "JavaRecommend": {
+      "passed": 13,
+      "failed": 0,
+      "skipped": 0,
+      "total": 13,
+      "rc": 0
+    },
+    "DownloadSource": {
+      "passed": 12,
+      "failed": 0,
+      "skipped": 0,
+      "total": 12,
+      "rc": 0
+    },
+    "RequestRetry": {
+      "passed": 27,
+      "failed": 0,
+      "skipped": 0,
+      "total": 27,
+      "rc": 0
+    },
+    "AssetIndexCache": {
+      "passed": 7,
+      "failed": 0,
+      "skipped": 0,
+      "total": 7,
+      "rc": 0
+    },
+    "MapLinkService": {
+      "passed": 9,
+      "failed": 0,
+      "skipped": 0,
+      "total": 9,
+      "rc": 0
+    },
+    "MapDiagnostics": {
+      "passed": 12,
+      "failed": 0,
+      "skipped": 0,
+      "total": 12,
+      "rc": 0
+    },
+    "MapProjectArchive": {
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "total": 6,
+      "rc": 0
+    },
+    "MapInstanceBarUi": {
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "total": 5,
+      "rc": 0
+    },
+    "HallItemDelegateUi": {
+      "passed": 9,
+      "failed": 0,
+      "skipped": 0,
+      "total": 9,
+      "rc": 0
+    }
+  },
+  "totals": {
+    "suites": 38,
+    "passed": 480,
+    "failed": 0,
+    "skipped": 11,
+    "total": 491
+  }
+}

@@ -134,9 +134,9 @@
   "unresolved": [],
   "warnings": [],
   "inputs": {
-    "clientJar": "E:\\llmUsage\\AtlasLauncher\\build\\win-local\\Debug\\libraries\\com\\mojang\\minecraft\\1.15\\minecraft-1.15-client.jar",
+    "clientJar": "minecraft-1.15-client.jar",
     "jarBytes": 15517346,
-    "mappings": "E:\\llmUsage\\AtlasLauncher\\build\\agent-mappings\\1.15.txt"
+    "mappings": "1.15.txt"
   },
   "timings": {
     "jarMs": 1180,

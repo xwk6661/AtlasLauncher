@@ -14,37 +14,89 @@
 # Optional environment overrides:
 #   ATLAS_CMAKE   full path to cmake.exe
 #   ATLAS_QT_BIN  Qt bin directory (the one that contains windeployqt.exe)
+#   Qt6_DIR       Qt CMake package dir (fallback for finding windeployqt)
 #
-# Prerequisites: a configured build tree at build\win-local and that config already
-# built (cmake --build --preset win-local[-release]).
+# Prerequisites: a configured build tree (default build\win-local) and that config
+# already built (cmake --build --preset win-local[-release]).
 param(
     [ValidateSet('Debug', 'Release')]
-    [string]$Config = 'Release'
+    [string]$Config = 'Release',
+
+    # Build tree to package. Defaults to build\win-local for local runs; CI passes
+    # its own (CMakePresets.json `default`/`win-ci` write to build\).
+    [string]$BuildDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$build = Join-Path $repo 'build\win-local'
+if (-not $BuildDir) { $BuildDir = Join-Path $repo 'build\win-local' }
+if (-not (Test-Path (Join-Path $BuildDir 'CMakeCache.txt'))) {
+    throw "no configured build tree at '$BuildDir' - pass -BuildDir <dir> or configure build\win-local first"
+}
+$build = (Resolve-Path $BuildDir).Path
 
-# Locate cmake: explicit override, then the VS2022 bundled copy, then PATH.
+# vswhere is the only supported way to find a VS installation (the path changed
+# between Community / Professional / Enterprise / BuildTools, which is exactly the
+# bug this script used to have when looking for the VC++ redist).
+function Get-VsWherePath {
+    $candidates = @(
+        (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'),
+        (Join-Path $env:ProgramFiles 'Microsoft Visual Studio\Installer\vswhere.exe')
+    )
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path $c)) { return $c }
+    }
+    $cmd = Get-Command vswhere -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    return $null
+}
+
+function Get-VsInstallPath {
+    $vswhere = Get-VsWherePath
+    if (-not $vswhere) { return $null }
+    $lines = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $path = ($lines | Select-Object -First 1)
+    if ($path -and (Test-Path $path)) { return $path.Trim() }
+    return $null
+}
+
+# Locate cmake: explicit override, then the copy bundled with Visual Studio, then PATH.
 $cmake = $env:ATLAS_CMAKE
 if (-not $cmake) {
-    $cmake = 'D:\Program Files\Microsoft Visual Studio\2022\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+    $vsPath = Get-VsInstallPath
+    if ($vsPath) {
+        $bundled = Join-Path $vsPath 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+        if (Test-Path $bundled) { $cmake = $bundled }
+    }
 }
-if (-not (Test-Path $cmake)) {
+if (-not $cmake) {
     $cmd = Get-Command cmake -ErrorAction SilentlyContinue
     if ($cmd) { $cmake = $cmd.Source }
 }
-if (-not (Test-Path $cmake)) {
-    throw 'cmake.exe not found - set ATLAS_CMAKE to its full path'
+if (-not $cmake -or -not (Test-Path $cmake)) {
+    throw 'cmake.exe not found - set ATLAS_CMAKE to its full path, or put cmake on PATH'
 }
 
-# Locate Qt: explicit override, then the path this machine uses.
+# Locate Qt: explicit override, then Qt6_DIR (the CMake package dir), then PATH.
 $qtBin = $env:ATLAS_QT_BIN
-if (-not $qtBin) { $qtBin = 'E:\Program File\Qt\6.8.3\msvc2022_64\bin' }
-if (-not (Test-Path (Join-Path $qtBin 'windeployqt.exe'))) {
-    throw "windeployqt.exe not found in '$qtBin' - set ATLAS_QT_BIN to the Qt bin directory"
+if (-not $qtBin -and $env:Qt6_DIR) {
+    # <qt>/lib/cmake/Qt6 -> <qt>/bin
+    $candidate = Join-Path (Resolve-Path (Join-Path $env:Qt6_DIR '..\..\..')).Path 'bin'
+    if (Test-Path (Join-Path $candidate 'windeployqt.exe')) { $qtBin = $candidate }
+}
+if (-not $qtBin) {
+    $qmake = Get-Command qmake -ErrorAction SilentlyContinue
+    if ($qmake) {
+        $fromQmake = & $qmake.Source -query QT_INSTALL_BINS 2>$null
+        if ($fromQmake -and (Test-Path (Join-Path $fromQmake.Trim() 'windeployqt.exe'))) {
+            $qtBin = $fromQmake.Trim()
+        }
+    }
+}
+if (-not $qtBin -or -not (Test-Path (Join-Path $qtBin 'windeployqt.exe'))) {
+    throw "windeployqt.exe not found - set ATLAS_QT_BIN to the Qt bin directory (or Qt6_DIR to the Qt6 CMake package dir)"
 }
 
 # Same toolchain variables as the build: windeployqt / dumpbin need them, and this
@@ -116,24 +168,50 @@ foreach ($jar in @('JavaCheck.jar', 'NewLaunch.jar', 'NewLaunchLegacy.jar')) {
 # that must work on a clean machine has to carry the CRT DLLs itself. Only the
 # redistributable ones from VC\Redist are copied - never debug_nonredist.
 if ($Config -eq 'Release') {
-    $vsRoots = @(
-        'D:\Program Files\Microsoft Visual Studio\2022',
-        'C:\Program Files\Microsoft Visual Studio\2022'
-    )
+    # vswhere gives the real install root (...\2022\Enterprise, \Community, \BuildTools,
+    # ...). The old code guessed only "...\2022\VC\Redist\MSVC" and silently shipped a
+    # zip without vcruntime140.dll on GitHub's windows-latest (VS 2022 Enterprise).
     $crtDir = $null
-    foreach ($vsRoot in $vsRoots) {
-        if (-not (Test-Path $vsRoot)) { continue }
-        $crtDir = Get-ChildItem (Join-Path $vsRoot 'VC\Redist\MSVC') -Directory -ErrorAction SilentlyContinue |
-            Sort-Object Name -Descending |
-            ForEach-Object { Join-Path $_.FullName 'x64\Microsoft.VC143.CRT' } |
-            Where-Object { Test-Path $_ } |
-            Select-Object -First 1
-        if ($crtDir) { break }
+    $vsPath = Get-VsInstallPath
+    if ($vsPath) {
+        $redistRoot = Join-Path $vsPath 'VC\Redist\MSVC'
+        if (Test-Path $redistRoot) {
+            $crtDir = Get-ChildItem $redistRoot -Directory -ErrorAction SilentlyContinue |
+                Sort-Object Name -Descending |
+                ForEach-Object { Join-Path $_.FullName 'x64\Microsoft.VC143.CRT' } |
+                Where-Object { Test-Path $_ } |
+                Select-Object -First 1
+        }
     }
     if (-not $crtDir) {
-        Write-Output 'WARNING: VC++ redistributable CRT not found - the package needs the VC++ runtime preinstalled.'
-    } else {
-        Get-ChildItem $crtDir -Filter '*.dll' -File | ForEach-Object { Copy-Item $_.FullName $out -Force }
+        # Last resort: the redist is sometimes shipped by the Build Tools package only.
+        foreach ($guess in @(
+            (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\2022'),
+            (Join-Path $env:ProgramFiles 'Microsoft Visual Studio\2022'))) {
+            if (-not (Test-Path $guess)) { continue }
+            $crtDir = Get-ChildItem $guess -Directory -ErrorAction SilentlyContinue |
+                ForEach-Object { Join-Path $_.FullName 'VC\Redist\MSVC' } |
+                Where-Object { Test-Path $_ } |
+                ForEach-Object { Get-ChildItem $_ -Directory -ErrorAction SilentlyContinue } |
+                Sort-Object Name -Descending |
+                ForEach-Object { Join-Path $_.FullName 'x64\Microsoft.VC143.CRT' } |
+                Where-Object { Test-Path $_ } |
+                Select-Object -First 1
+            if ($crtDir) { break }
+        }
+    }
+    if (-not $crtDir) {
+        # A Release zip without the CRT is broken on a clean machine (the whole point of
+        # T4). Failing loudly beats shipping something that dies on first launch.
+        throw ("VC++ redistributable CRT not found (vswhere: '{0}'). " +
+               "Install the 'MSVC v143 - VS 2022 C++ x64/x86 build tools' workload " +
+               "or set up the redist, then re-run - refusing to ship a zip that needs a preinstalled runtime.") -f $vsPath
+    }
+    Get-ChildItem $crtDir -Filter '*.dll' -File | ForEach-Object { Copy-Item $_.FullName $out -Force }
+    foreach ($required in @('vcruntime140.dll', 'msvcp140.dll')) {
+        if (-not (Test-Path (Join-Path $out $required))) {
+            throw "$required is missing from the package after copying '$crtDir' - refusing to ship a broken Release zip."
+        }
     }
 }
 
@@ -209,5 +287,17 @@ if ($Config -eq 'Debug') {
 
 Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip -CompressionLevel Optimal
 $size = [math]::Round((Get-Item $zip).Length / 1MB, 1)
+
+# SHA-256 sidecar (remediation T8): the zip is unsigned, so the hash file is the only
+# way a user can check that what they downloaded is what we built. Format follows the
+# `sha256sum` convention (<hash><two spaces><file name>) so `sha256sum -c` and
+# `Get-FileHash` both work.
+$hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+$hashFile = "$zip.sha256"
+$zipName = Split-Path $zip -Leaf
+[System.IO.File]::WriteAllText($hashFile, "$hash  $zipName`n", (New-Object System.Text.UTF8Encoding($false)))
+
 Write-Output "folder: $out"
 Write-Output "zip   : $zip ($size MB)"
+Write-Output "sha256: $hash"
+Write-Output "hash  : $hashFile"

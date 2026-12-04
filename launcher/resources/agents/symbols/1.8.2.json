@@ -109,7 +109,7 @@
     "版本微字典里没有 1.8.2，指纹推不出的槽位会保持 unresolved"
   ],
   "inputs": {
-    "clientJar": "E:\\llmUsage\\AtlasLauncher\\build\\win-local\\Debug\\libraries\\com\\mojang\\minecraft\\1.8.2\\minecraft-1.8.2-client.jar",
+    "clientJar": "minecraft-1.8.2-client.jar",
     "jarBytes": 8460686
   },
   "timings": {

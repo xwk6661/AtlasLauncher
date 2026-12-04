@@ -41,7 +41,13 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 
 if (-not $InstallDir) {
     if ($env:ATLAS_INSTALL_DIR) { $InstallDir = $env:ATLAS_INSTALL_DIR }
-    else { $InstallDir = 'E:\Program File\AtlasLaucher' }
+    else {
+        # No default on purpose: this repository is public and the author's portable
+        # root does not belong in it (remediation T2). Set it once per machine:
+        #   [Environment]::SetEnvironmentVariable('ATLAS_INSTALL_DIR', '<portable root>', 'User')
+        throw ("no install directory: pass -InstallDir <path>, or set the ATLAS_INSTALL_DIR " +
+               "environment variable (User scope), then re-run.")
+    }
 }
 $InstallDir = [IO.Path]::GetFullPath($InstallDir)
 

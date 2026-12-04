@@ -47,7 +47,10 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_ROOT = os.path.join(REPO, "build", "win-local", "Debug")
 JAR_ROOT = os.path.join(DATA_ROOT, "libraries", "com", "mojang", "minecraft")
 SYMBOLS_DIR = os.path.join(REPO, "launcher", "resources", "agents", "symbols")
-AIO_LAUNCHER = os.environ.get("MCML_LAUNCHER", r"E:\llmUsage\Minecraft-AIO\launcher")
+# AIO 解析器只在 generate 模式用得到，路径**不给默认值**：这台机器上的仓库位置
+# 不该写进公开文件（2026-12-04 整改 T2）。用 `MCML_LAUNCHER` 环境变量或
+# `--aio-launcher` 传进来；audit 模式不需要它，所以不设也不报错。
+AIO_LAUNCHER = os.environ.get("MCML_LAUNCHER", "")
 
 # 与 C++ 侧 AgentBootstrap::buildAgentArgs 的必需项保持一致；改这里必须同步改那边
 REQUIRED_CLASSES = ["menuClass", "minecraft"]
@@ -328,6 +331,11 @@ def agent_track(version: str) -> bool:
 # --------------------------------------------------------------------------- #
 
 def aio_resolve(version: str, jar: str, mappings: str | None = None, timeout: int = 300) -> dict:
+    if not AIO_LAUNCHER:
+        raise RuntimeError(
+            "没有指定 AIO 解析器：设环境变量 MCML_LAUNCHER=<AIO 仓库>/launcher，"
+            "或传 --aio-launcher（generate 模式才需要，audit 不需要）"
+        )
     cli = os.path.join(AIO_LAUNCHER, "node_modules", "tsx", "dist", "cli.mjs")
     entry = os.path.join(AIO_LAUNCHER, "src", "cli.ts")
     if not os.path.isfile(cli) or not os.path.isfile(entry):
@@ -483,6 +491,11 @@ def generate(versions: list[str], jar_dir: str, symbols_dir: str, dry_run: bool,
             report.append({"version": version, "status": "would-write", "reason": detail})
             print(f"  [{version:>9}] would-write {detail}", flush=True)
             continue
+
+        # 落盘前把溯源字段压成**文件名**：符号表会编进发行版资源，绝对路径等于把
+        # 作者磁盘结构一起发出去（整改 T2）。解析器给什么就只留 basename。
+        if isinstance(table.get("clientJar"), str):
+            table["clientJar"] = os.path.basename(table["clientJar"].replace("\\", "/"))
 
         with open(target, "w", encoding="utf-8", newline="\n") as f:
             json.dump(table, f, ensure_ascii=False, indent=2)

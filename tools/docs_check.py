@@ -12,6 +12,16 @@
 另外会报 `06` 的重号（历史上 §94/§95 各重过一次）。
 `06-索引.md` 是生成物，不参与章节表，也不会覆盖 `06` 的真身。
 
+第五、六件事是 2026-12-04 加的（发版前止血项，见 `docs/atlas/04` 的 P2 #50 与整改 T1/T2）：
+
+5. **调试残留**：`launcher/maps/` 里的源码不许留 `diag:` / `DEBUG_TMP` / `TEMP_LOG`
+   这类临时打印 —— 它们会跟着 Release 包一起发出去，把用户日志刷成噪声；
+6. **本机隐私路径**：`docs/`、`tools/`、随包符号表 JSON 与仓库根对外文档里，
+   不许出现"本机盘符 + 作者机器上的目录名"这类特征串（规则本身见下面 `PRIVACY_RES`，
+   这里不重复写样本，免得本文件自己成为泄漏源）。公开文档一律用
+   `<PORTABLE_ROOT>` / `<SHARED_RESOURCE_DIR>` 占位，真实值只写在未追踪的
+   `docs/atlas/local-state.md`（`.gitignore` 已忽略，扫描时显式跳过）。
+
 用法：
     python tools/docs_check.py            # 全量检查，有问题 exit 1
     python tools/docs_check.py --quiet    # 只输出汇总
@@ -50,6 +60,37 @@ CROSS_REF_RE = re.compile(r"\b(0[0-8])\s*§\s*(\d+(?:\.\d+)?)")
 HEADING_NUM_RE = re.compile(r"^#{2,4}\s+(\d+(?:\.\d+)?)[.\s·]")
 TABLE_ROW_RE = re.compile(r"^\s*\|")
 INLINE_CODE_RE = re.compile(r"`[^`]*`")
+
+# 调试残留：这些字样出现在发出去的源码/日志里，等于把排查现场留给用户。
+# 只看 `launcher/maps/`（本次整改的落点），别的目录允许出现同名变量。
+DEBUG_RESIDUE_RE = re.compile(r"(?i)\b(diag:|DEBUG_TMP|TEMP_LOG)\b")
+DEBUG_RESIDUE_DIRS = [ROOT / "launcher" / "maps"]
+
+# 本机隐私路径：本机盘符 + 项目自己的目录名。公开文档与随包资源里一条都不许有。
+# 通用示例路径（`D:\Atlas`、`C:\测试目录\Atlas 0.1.0`）不在此列 —— 它们换台机器也成立。
+#
+# 两条容易误伤的规则，单独说明：
+#   * `Minecraft-AIO` 是**项目名**（另一个仓库的名字），README / THIRD-PARTY-NOTICES 里
+#     本来就该出现，只有当它跟着本机盘符时才算泄漏 —— 那种情况已被 `llmUsage` 命中；
+#   * `C:\Users\<user>` 是**脱敏后的占位写法**，文档讲"诊断包会把用户名换成 <user>"
+#     时必然要写它。所以用户目录规则要求 `<` 之后不能紧跟占位符，再放过几个
+#     业界通用的示例名。
+PRIVACY_RES = [
+    (re.compile(r"[A-Za-z]:[\\/]Program File\b"), "本机 <PORTABLE_ROOT> 父目录"),
+    (re.compile(r"[A-Za-z]:[\\/]llmUsage\b"), "本机源码根"),
+    (re.compile(r"[A-Za-z]:[\\/]Games[\\/]PrismLauncher\b"), "本机共享资源库"),
+    (re.compile(r"[A-Za-z]:[\\/]Users[\\/](?![<a-zA-Z])"), "本机用户目录"),
+    (re.compile(r"\bAtlasLaucher\b"), "本机便携根拼写"),
+]
+# 用户目录里这些是"举例用的假名"，不算隐私（真要写真实用户名就会命中上一条）。
+PRIVACY_USER_ALLOW = re.compile(r"[A-Za-z]:[\\/]Users[\\/](alice|bob|user|example)\b", re.IGNORECASE)
+# 随包资源：符号表 JSON 会被编进发行版，里面的绝对路径等于把作者磁盘结构一起发出去。
+PRIVACY_ASSET_GLOBS = ["launcher/resources/agents/symbols/*.json"]
+# 私有台账：本地未追踪文件，**故意**写满本机路径，不参与扫描。
+PRIVACY_SKIP = {"local-state.md"}
+# 历史文档（06）与归档：**不设免检**。2026-12-04 已批量替换为占位符，
+# 既然改完了就没有理由留白名单 —— 留白名单等于给下一次泄漏开后门。
+
 
 
 def strip_code(text: str) -> str:
@@ -206,6 +247,32 @@ def check_duplicate_sections(path: Path, lines: list[str]) -> list[str]:
     return problems
 
 
+def check_privacy(path: Path, lines: list[str]) -> list[str]:
+    """本机隐私路径：一条都不许留在公开文件里（整改 T2 的防复发门禁）。"""
+    problems: list[str] = []
+    if path.name in PRIVACY_SKIP:
+        return problems
+    for no, raw in enumerate(lines, 1):
+        if PRIVACY_USER_ALLOW.search(raw):
+            # 整行都是"举例的假名"，跳过（真实用户名不会叫 alice/example）
+            continue
+        for pattern, what in PRIVACY_RES:
+            if pattern.search(raw):
+                problems.append(f"{path.relative_to(ROOT)}:{no}: 含{what} -> {raw.strip()[:110]}")
+    return problems
+
+
+def check_debug_residue(path: Path, lines: list[str]) -> list[str]:
+    problems: list[str] = []
+    for no, raw in enumerate(lines, 1):
+        m = DEBUG_RESIDUE_RE.search(raw)
+        if m:
+            problems.append(
+                f"{path.relative_to(ROOT)}:{no}: 调试残留「{m.group(0)}」—— 定位完就该删，别随包发"
+            )
+    return problems
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--quiet", action="store_true", help="只输出汇总")
@@ -227,6 +294,7 @@ def main() -> int:
         found: list[str] = []
         found += check_links(path, lines)
         found += check_meta(path, lines)
+        found += check_privacy(path, lines)
         # 06 是历史档案：里面引用的 `04 §2.5` 之类是**当时**的编号，
         # 按现在的文件结构校验只会产生假阳性，所以只查它自己的重号。
         is_changelog = path.name == "06-变更记录.md"
@@ -237,6 +305,20 @@ def main() -> int:
             found += check_duplicate_sections(path, lines)
         if found:
             all_problems[str(path.relative_to(ROOT))] = found
+
+    # 随包符号表 JSON：会被编进二进制，路径同样要脱敏
+    for pattern in PRIVACY_ASSET_GLOBS:
+        for path in sorted(ROOT.glob(pattern)):
+            found = check_privacy(path, read(path))
+            if found:
+                all_problems[str(path.relative_to(ROOT))] = found
+
+    # 源码调试残留：只看 launcher/maps/
+    for directory in DEBUG_RESIDUE_DIRS:
+        for path in sorted(list(directory.rglob("*.cpp")) + list(directory.rglob("*.h"))):
+            found = check_debug_residue(path, read(path))
+            if found:
+                all_problems[str(path.relative_to(ROOT))] = found
 
     total = 0
     known = 0
@@ -250,7 +332,10 @@ def main() -> int:
             if not args.quiet:
                 print(f"  {item}")
 
-    print(f"\n检查 {len(TARGETS)} 个文件：问题 {total} 处，已知例外 {known} 处。")
+    checked = len(TARGETS) + sum(len(list(ROOT.glob(p))) for p in PRIVACY_ASSET_GLOBS)
+    checked += sum(len(list(d.rglob("*.cpp"))) + len(list(d.rglob("*.h"))) for d in DEBUG_RESIDUE_DIRS)
+    print(f"\n检查 {checked} 个文件（含文档、随包符号表、launcher/maps 源码）："
+          f"问题 {total} 处，已知例外 {known} 处。")
     return 0 if total == 0 else 1
 
 

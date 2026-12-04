@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -33,7 +34,7 @@ from pathlib import Path
 
 from PIL import Image
 
-DEFAULT_ROOT = Path(r"E:\Program File\AtlasLaucher")
+DEFAULT_ROOT = None  # 见 resolve_root()：仓库公开，作者便携根不写进来（整改 T2）
 INVALID = '<>:"/\\|?*'
 # 已有自定义图标的前缀：这些是玩家/平台自己挑的，不动
 KEEP_PREFIXES = ("atlasmap_", "atlaspack_", "modrinth_", "curseforge_", "ftb_", "technic_", "atl_")
@@ -157,14 +158,27 @@ def plan_instances(root: Path, apply: bool) -> list[str]:
     return report
 
 
+def resolve_root(cli_root: Path | None) -> Path:
+    """数据根：--root 优先，其次 ATLAS_INSTALL_DIR；都没有就报错，不猜。"""
+    if cli_root is not None:
+        return cli_root
+    env = os.environ.get("ATLAS_INSTALL_DIR", "").strip()
+    if env:
+        return Path(env)
+    raise SystemExit(
+        "error: 没有数据根。传 --root <便携根>，或设环境变量 ATLAS_INSTALL_DIR。\n"
+        "        （仓库是公开的，脚本里不内置作者本机的路径）"
+    )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="回填实例图标 / 转换 webp 图标")
-    ap.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="数据根（含 instances/ 与 icons/）")
+    ap.add_argument("--root", type=Path, default=None, help="数据根（含 instances/ 与 icons/）；缺省读 ATLAS_INSTALL_DIR")
     ap.add_argument("--apply", action="store_true", help="真的写盘（默认只打印计划）")
     ap.add_argument("--only", choices=("webp", "map"), help="只做其中一件")
     args = ap.parse_args()
 
-    root: Path = args.root
+    root: Path = resolve_root(args.root)
     if not (root / "instances").is_dir():
         print(f"error: {root} 下没有 instances/", file=sys.stderr)
         return 1

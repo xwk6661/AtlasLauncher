@@ -131,10 +131,10 @@
   ],
   "warnings": [],
   "inputs": {
-    "clientJar": "E:\\llmUsage\\Minecraft-AIO\\launcher\\shared\\versions\\1.14.4\\1.14.4.jar",
+    "clientJar": "1.14.4.jar",
     "jarBytes": 25191691,
-    "mappings": "E:\\llmUsage\\Minecraft-AIO\\launcher\\shared\\versions\\1.14.4\\1.14.4-client_mappings.txt",
-    "versionJson": "E:\\llmUsage\\Minecraft-AIO\\launcher\\shared\\versions\\1.14.4\\1.14.4.json"
+    "mappings": "1.14.4-client_mappings.txt",
+    "versionJson": "1.14.4.json"
   },
   "timings": {
     "jarMs": 1124,

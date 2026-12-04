@@ -31,6 +31,19 @@
             }
         },
         {
+            "name": "win-ci",
+            "displayName": "Windows CI (GitHub Actions)",
+            "description": "windows-latest 用：关掉 LTO 与 -Werror，先把回归跑出来，别让 MSVC 镜像升级变成假红灯",
+            "inherits": [
+                "default"
+            ],
+            "cacheVariables": {
+                "ENABLE_LTO": "OFF",
+                "Launcher_WARNING_AS_ERROR": "OFF",
+                "Launcher_BUILD_PLATFORM": "Windows-MSVC-CI"
+            }
+        },
+        {
             "name": "asan-tidy",
             "displayName": "ASan+clang-tidy",
             "inherits": [
@@ -55,6 +68,11 @@
             "name": "ci",
             "displayName": "CI",
             "configurePreset": "ci"
+        },
+        {
+            "name": "win-ci",
+            "displayName": "Windows CI",
+            "configurePreset": "win-ci"
         },
         {
             "name": "asan-tidy",
@@ -86,6 +104,18 @@
                 "exclude": {
                     "name": "^example64|example$"
                 }
+            }
+        },
+        {
+            "name": "win-ci",
+            "displayName": "Windows CI",
+            "configurePreset": "win-ci",
+            "output": {
+                "outputOnFailure": true,
+                "verbosity": "default"
+            },
+            "execution": {
+                "noTestsAction": "error"
             }
         }
     ]

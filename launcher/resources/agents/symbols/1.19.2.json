@@ -136,10 +136,10 @@
   "unresolved": [],
   "warnings": [],
   "inputs": {
-    "clientJar": "E:\\llmUsage\\Minecraft-AIO\\launcher\\.cache\\symbols\\1.19.2-client.jar",
+    "clientJar": "1.19.2-client.jar",
     "jarBytes": 21644740,
-    "mappings": "E:\\llmUsage\\Minecraft-AIO\\launcher\\.cache\\symbols\\1.19.2-mappings.txt",
-    "versionJson": "E:\\llmUsage\\Minecraft-AIO\\launcher\\.cache\\symbols\\1.19.2.json"
+    "mappings": "1.19.2-mappings.txt",
+    "versionJson": "1.19.2.json"
   },
   "timings": {
     "jarMs": 1314,

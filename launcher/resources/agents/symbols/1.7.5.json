@@ -109,7 +109,7 @@
     "版本微字典里没有 1.7.5，指纹推不出的槽位会保持 unresolved"
   ],
   "inputs": {
-    "clientJar": "E:\\llmUsage\\AtlasLauncher\\build\\win-local\\Debug\\libraries\\com\\mojang\\minecraft\\1.7.5\\minecraft-1.7.5-client.jar",
+    "clientJar": "minecraft-1.7.5-client.jar",
     "jarBytes": 5225771
   },
   "timings": {

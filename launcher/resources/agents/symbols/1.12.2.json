@@ -115,9 +115,9 @@
   "unresolved": [],
   "warnings": [],
   "inputs": {
-    "clientJar": "E:\\llmUsage\\Minecraft-AIO\\launcher\\.cache\\symbols\\1.12.2-client.jar",
+    "clientJar": "1.12.2-client.jar",
     "jarBytes": 10180113,
-    "versionJson": "E:\\llmUsage\\Minecraft-AIO\\launcher\\.cache\\symbols\\1.12.2.json"
+    "versionJson": "1.12.2.json"
   },
   "timings": {
     "jarMs": 592,
