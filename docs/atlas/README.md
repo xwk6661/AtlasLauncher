@@ -132,7 +132,7 @@
 | **introskip** | `introskip.jar`，把 `WorldOpenFlows.askForBackup` 改成直接 `loadLevel`，跳过「实验性设置」页 |
 | **浏览器通道** | 借本机 Edge/Chrome 无头模式取数据/取封面。目标站被封的是 SNI，Qt 没有 ECH |
 | **大厅本地库** | `<数据目录>/maps/hall-cache.json`，整库拉全量，之后全部本地计算 |
-| **便携模式** | exe 旁放 `portable.txt`，数据根 = exe 目录（真实根：`E:/Program File/AtlasLaucher`，拼写就是 `Laucher`） |
+| **便携模式** | exe 旁放 `portable.txt`，数据根 = exe 目录（真实根：`<PORTABLE_ROOT>`，拼写就是 `Laucher`） |
 | **系列标签** | 实例名前缀 `[US1]` / `[RC3]`；网格里显示成名字下方药丸，文本由 `SeriesNames` 翻译 |
 | **地图厅 / 整合厅** | 主界面的两个视图：前者只放有 `map.json` 的地图实例，后者放其余实例；`SeparateInstanceHalls` 可关掉回退成混排 |
 | **归档实例** | 根目录有 `archived.json`：**删内容留记录**（地图删存档/日志，整合包删可重下的官方模组），评分/笔记/时长/关联保留，可「重新安装」 |
