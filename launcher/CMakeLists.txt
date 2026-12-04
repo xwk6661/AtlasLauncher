@@ -797,6 +797,10 @@ set(MAPS_SOURCES
     maps/HallTypes.h
     maps/HallProvider.h
     maps/HallProvider.cpp
+    maps/HallQueryBuilder.h
+    maps/HallQueryBuilder.cpp
+    maps/HallJsonParser.h
+    maps/HallJsonParser.cpp
     maps/HallProxy.h
     maps/HallProxy.cpp
     maps/BrowserFetch.h

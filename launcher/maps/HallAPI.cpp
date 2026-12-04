@@ -29,14 +29,15 @@
 #include <QUrlQuery>
 
 #include <algorithm>
-#include <cmath>
 
 #include "Application.h"
 #include "settings/SettingsObject.h"
 #include "BrowserFetch.h"
 #include "HallCache.h"
+#include "HallJsonParser.h"
 #include "HallProvider.h"
 #include "HallProxy.h"
+#include "HallQueryBuilder.h"
 
 namespace maps {
 namespace {
@@ -51,67 +52,14 @@ QString settingString(const char* key)
     return app != nullptr ? app->settings()->get(key).toString() : QString();
 }
 
-QStringList csv(const QJsonValue& value)
-{
-    QStringList out;
-    if (value.isArray()) {
-        for (const auto& item : value.toArray()) {
-            const QString text = item.toVariant().toString().trimmed();
-            if (!text.isEmpty())
-                out.append(text);
-        }
-        return out;
-    }
-    if (value.isString()) {
-        for (const auto& part : value.toString().split(QLatin1Char(','))) {
-            const QString text = part.trimmed();
-            if (!text.isEmpty())
-                out.append(text);
-        }
-    }
-    return out;
-}
-
-double numberOr(const QJsonValue& value, double fallback)
-{
-    if (value.isDouble())
-        return value.toDouble();
-    if (value.isString()) {
-        bool ok = false;
-        const double parsed = value.toString().toDouble(&ok);
-        if (ok)
-            return parsed;
-    }
-    return fallback;
-}
-
-QString textOr(const QJsonValue& value, const QString& fallback = {})
+/// 只给同步状态机内部用：slug / uuid / ledger_uuid 这类必定是字符串的字段
+QString textOf(const QJsonValue& value)
 {
     if (value.isString())
         return value.toString().trimmed();
     if (value.isDouble())
         return QString::number(value.toDouble());
-    return fallback;
-}
-
-/// 一页/一组行里是否至少有一行带这个关键字段。全都缺 = 站方改版（SchemaChanged），
-/// 个别行缺 = 数据本来就不全，照常按占位符显示。
-bool hasAnyField(const QJsonArray& rows, const char* key)
-{
-    const QString name = QString::fromLatin1(key);
-    for (const auto& value : rows) {
-        if (value.isObject() && !textOr(value.toObject().value(name)).isEmpty())
-            return true;
-    }
-    return false;
-}
-
-bool looksLikeSchemaChange(const QJsonArray& rows)
-{
-    if (rows.isEmpty())
-        return false;
-    // 列表/详情都至少要有 slug 与 name；两个都全缺才判定为改版，避免误伤个别脏行
-    return !hasAnyField(rows, "slug") && !hasAnyField(rows, "name");
+    return {};
 }
 
 }  // namespace
@@ -207,30 +155,20 @@ void HallAPI::applySnapshot(const HallSnapshot& snapshot)
 
     for (const auto& value : m_snapshot.listRows) {
         const auto row = value.toObject();
-        const HallItem item = itemFromJson(row);
+        const HallItem item = HallJsonParser::itemFromRow(row);
         if (!item.slug.isEmpty())
             m_items.append(item);
     }
     for (const auto& value : m_snapshot.detailRows) {
         const auto row = value.toObject();
-        const QString slug = textOr(row.value(QStringLiteral("slug")));
+        const QString slug = row.value(QStringLiteral("slug")).toString().trimmed();
         if (!slug.isEmpty())
             m_detailBySlug.insert(slug, row);
     }
-    for (const auto& value : m_snapshot.userRows) {
-        const auto row = value.toObject();
-        const QString uuid = textOr(row.value(QStringLiteral("user_uuid")));
-        if (uuid.isEmpty())
-            continue;
-        const QString name = textOr(row.value(QStringLiteral("username")),
-                                    textOr(row.value(QStringLiteral("name")),
-                                           textOr(row.value(QStringLiteral("display_name")))));
-        if (!name.isEmpty())
-            m_userById.insert(uuid, name);
-    }
+    m_userById = HallJsonParser::userNamesFromRows(m_snapshot.userRows);
     for (const auto& value : m_snapshot.reviewRows) {
         const auto row = value.toObject();
-        const QString mapUuid = textOr(row.value(QStringLiteral("map_uuid")));
+        const QString mapUuid = row.value(QStringLiteral("map_uuid")).toString().trimmed();
         if (!mapUuid.isEmpty())
             m_reviewRowsByMap[mapUuid].append(row);
     }
@@ -309,28 +247,7 @@ HallDetail HallAPI::buildDetailFromCache(const QString& slug) const
         return detail;
 
     detail.item.pageUrl = QStringLiteral("https://www.ctmmaps.com/map/%1").arg(slug);
-    const auto row = m_detailBySlug.value(slug);
-
-    QStringList description;
-    for (const auto* key : { "description_1", "description_2", "description_3" }) {
-        const QString part = textOr(row.value(QLatin1String(key)));
-        if (!part.isEmpty())
-            description.append(part);
-    }
-    detail.description = description.join(QStringLiteral("\n\n"));
-    detail.trailerUrl = textOr(row.value(QStringLiteral("trailer")));
-
-    const QString direct = textOr(row.value(QStringLiteral("download")));
-    if (!direct.isEmpty())
-        detail.downloadLinks.append(direct);
-    const auto links = row.value(QStringLiteral("download_links")).toObject();
-    for (auto it = links.constBegin(); it != links.constEnd(); ++it) {
-        const QString url = it.value().toString();
-        if (!url.isEmpty())
-            detail.downloadLinks.append(url);
-    }
-    if (!detail.downloadLinks.isEmpty())
-        detail.item.downloadUrl = detail.downloadLinks.first();
+    HallJsonParser::applyDetailFields(detail, m_detailBySlug.value(slug));
     return detail;
 }
 
@@ -348,56 +265,28 @@ void HallAPI::startSyncStep(int step)
     constexpr int kTotal = 4;
     m_syncStep = step;
 
-    QUrlQuery params;
     QUrl url;
 
     switch (step) {
         case 0:
             emit syncProgress(1, kTotal, tr("同步地图列表…"));
             m_kind = Request::SyncList;
-            params.addQueryItem(QStringLiteral("select"), QStringLiteral("*"));
-            params.addQueryItem(QStringLiteral("limit"), QStringLiteral("1000"));
-            params.addQueryItem(QStringLiteral("order"), QStringLiteral("sort_date.desc.nullslast"));
-            // 单次上限 1000 行，必须按 offset 翻页；否则后一半地图静默消失
-            if (m_syncListOffset > 0)
-                params.addQueryItem(QStringLiteral("offset"), QString::number(m_syncListOffset));
-            url = QUrl(QStringLiteral("%1/rest/v1/maps_search_view").arg(m_endpoint));
+            url = HallQueryBuilder::syncList(m_endpoint, m_syncListOffset);
             break;
         case 1:
             emit syncProgress(2, kTotal, tr("同步地图详情…"));
             m_kind = Request::SyncDetails;
-            // 只要详情页用得上的列：三列简介 + 下载链接，避免整表拉全字段
-            params.addQueryItem(QStringLiteral("select"),
-                                QStringLiteral("slug,description_1,description_2,description_3,download,"
-                                               "download_links,trailer"));
-            /**
-             * 按 slug 排序 + offset 分页。踩过的坑：maps 表默认顺序和 maps_search_view
-             * 的 sort_date 顺序**不一样**，两边各取前 1000 得到的 slug 集合差很多 ——
-             * 结果就是「列表里有、详情没有」，点开一张图只能回落网络（又慢又常失败）。
-             */
-            params.addQueryItem(QStringLiteral("order"), QStringLiteral("slug.asc"));
-            params.addQueryItem(QStringLiteral("limit"), QStringLiteral("1000"));
-            if (m_syncDetailOffset > 0)
-                params.addQueryItem(QStringLiteral("offset"), QString::number(m_syncDetailOffset));
-            url = QUrl(QStringLiteral("%1/rest/v1/maps").arg(m_endpoint));
+            url = HallQueryBuilder::syncDetails(m_endpoint, m_syncDetailOffset);
             break;
         case 2:
             emit syncProgress(3, kTotal, tr("同步玩家名字…"));
             m_kind = Request::SyncUsers;
-            params.addQueryItem(QStringLiteral("select"), QStringLiteral("user_uuid,username"));
-            params.addQueryItem(QStringLiteral("limit"), QStringLiteral("3000"));
-            url = QUrl(QStringLiteral("%1/rest/v1/users").arg(m_endpoint));
+            url = HallQueryBuilder::syncUsers(m_endpoint);
             break;
         case 3:
             emit syncProgress(4, kTotal, tr("同步评论…"));
             m_kind = Request::SyncReviews;
-            params.addQueryItem(QStringLiteral("select"),
-                                QStringLiteral("ledger_uuid,map_uuid,user_uuid,rating,review,played_date,"
-                                               "playtime_total_minutes"));
-            params.addQueryItem(QStringLiteral("review"), QStringLiteral("not.is.null"));
-            params.addQueryItem(QStringLiteral("order"), QStringLiteral("played_date.desc"));
-            params.addQueryItem(QStringLiteral("limit"), QStringLiteral("1000"));
-            url = QUrl(QStringLiteral("%1/rest/v1/user_maps").arg(m_endpoint));
+            url = HallQueryBuilder::syncReviews(m_endpoint);
             break;
         default:
             m_pending.fetchedAt = QDateTime::currentDateTimeUtc();
@@ -418,7 +307,6 @@ void HallAPI::startSyncStep(int step)
             return;
     }
 
-    url.setQuery(params);
     get(url);
 }
 
@@ -490,18 +378,6 @@ QString HallAPI::endpoint() const
     return m_endpoint;
 }
 
-QString HallAPI::inList(const QStringList& values)
-{
-    QStringList cleaned;
-    for (auto value : values) {
-        value.remove(QLatin1Char('('));
-        value.remove(QLatin1Char(')'));
-        value.remove(QLatin1Char(','));
-        cleaned.append(value);
-    }
-    return QStringLiteral("in.(%1)").arg(cleaned.join(QLatin1Char(',')));
-}
-
 void HallAPI::abort()
 {
     if (m_browser != nullptr && m_browser->isRunning())
@@ -524,8 +400,7 @@ void HallAPI::probe()
 void HallAPI::sendProbe(bool useProxy, qint64 startedAt)
 {
     // 用真查询而不是 /rest/v1/ 根路径：能同时证明"连得上"和"anon key + RLS 还能读"
-    QNetworkRequest request(
-        QUrl(m_endpoint + QStringLiteral("/rest/v1/maps_search_view?select=name&limit=1")));
+    QNetworkRequest request(HallQueryBuilder::probe(m_endpoint));
     request.setRawHeader("apikey", m_anonKey.toUtf8());
     request.setRawHeader("Authorization", QByteArray("Bearer ") + m_anonKey.toUtf8());
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
@@ -828,7 +703,7 @@ void HallAPI::handlePayload(const QByteArray& payload, const QByteArray& content
             m_syncListOffset += page.size();
 
             // 站方改版时先收手：缺 slug/name 的行写进缓存只会让整个大厅变成"(未命名)"
-            if (looksLikeSchemaChange(m_pending.listRows)) {
+            if (HallJsonParser::looksLikeSchemaChange(m_pending.listRows)) {
                 finishSync(false, tr("地图站点返回的列表缺少 slug / name 字段，接口可能改版了。"));
                 return;
             }
@@ -843,7 +718,7 @@ void HallAPI::handlePayload(const QByteArray& payload, const QByteArray& content
         }
         case Request::SyncDetails: {
             const auto page = document.array();
-            if (looksLikeSchemaChange(page)) {
+            if (HallJsonParser::looksLikeSchemaChange(page)) {
                 // 详情字段变了但列表还在：别把整次同步作废，跳过详情继续拿用户/评论
                 if (!m_pending.listRows.isEmpty()) {
                     startSyncStep(2);
@@ -863,12 +738,12 @@ void HallAPI::handlePayload(const QByteArray& payload, const QByteArray& content
                 QSet<QString> detailSlugs;
                 detailSlugs.reserve(m_pending.detailRows.size());
                 for (const auto& detail : m_pending.detailRows) {
-                    const QString slug = textOr(detail.toObject().value(QStringLiteral("slug")));
+                    const QString slug = textOf(detail.toObject().value(QStringLiteral("slug")));
                     if (!slug.isEmpty())
                         detailSlugs.insert(slug);
                 }
                 for (const auto& value : m_pending.listRows) {
-                    const QString slug = textOr(value.toObject().value(QStringLiteral("slug")));
+                    const QString slug = textOf(value.toObject().value(QStringLiteral("slug")));
                     if (slug.isEmpty())
                         continue;
                     if (!detailSlugs.contains(slug))
@@ -899,7 +774,7 @@ void HallAPI::handlePayload(const QByteArray& payload, const QByteArray& content
                 return;
             }
             const auto rows = document.array();
-            if (looksLikeSchemaChange(rows)) {
+            if (HallJsonParser::looksLikeSchemaChange(rows)) {
                 emit failed(HallError::SchemaChanged,
                             QCoreApplication::translate("maps", "地图站点返回的列表缺少 slug / name 字段，接口可能改版了。"),
                             QString::fromUtf8(payload.left(240)));
@@ -908,7 +783,7 @@ void HallAPI::handlePayload(const QByteArray& payload, const QByteArray& content
             QList<HallItem> items;
             for (const auto& value : rows) {
                 if (value.isObject())
-                    items.append(itemFromJson(value.toObject()));
+                    items.append(HallJsonParser::itemFromRow(value.toObject()));
             }
             if (items.isEmpty())
                 emit failed(HallError::Empty, QCoreApplication::translate("maps", "没有符合条件的地图，换个关键词或放宽筛选试试。"), {});
@@ -924,36 +799,16 @@ void HallAPI::handlePayload(const QByteArray& payload, const QByteArray& content
                 return;
             }
             const auto row = rows.first().toObject();
-            if (textOr(row.value(QStringLiteral("slug"))).isEmpty()) {
+            if (textOf(row.value(QStringLiteral("slug"))).isEmpty()) {
                 emit failed(HallError::SchemaChanged,
                             QCoreApplication::translate("maps", "地图站点返回的详情缺少 slug 字段，接口可能改版了。"),
                             QString::fromUtf8(payload.left(240)));
                 return;
             }
             HallDetail detail;
-            detail.item = itemFromJson(row);
+            detail.item = HallJsonParser::itemFromRow(row);
             detail.item.pageUrl = QStringLiteral("https://www.ctmmaps.com/map/%1").arg(detail.item.slug);
-
-            QStringList description;
-            for (const auto* key : { "description_1", "description_2", "description_3" }) {
-                const QString part = textOr(row.value(QLatin1String(key)));
-                if (!part.isEmpty())
-                    description.append(part);
-            }
-            detail.description = description.join(QStringLiteral("\n\n"));
-            detail.trailerUrl = textOr(row.value(QStringLiteral("trailer")));
-
-            const auto direct = textOr(row.value(QStringLiteral("download")));
-            if (!direct.isEmpty())
-                detail.downloadLinks.append(direct);
-            const auto links = row.value(QStringLiteral("download_links")).toObject();
-            for (auto it = links.constBegin(); it != links.constEnd(); ++it) {
-                const QString url = it.value().toString();
-                if (!url.isEmpty())
-                    detail.downloadLinks.append(url);
-            }
-            if (!detail.downloadLinks.isEmpty())
-                detail.item.downloadUrl = detail.downloadLinks.first();
+            HallJsonParser::applyDetailFields(detail, row);
 
             emit detailDone(detail);
             return;
@@ -970,7 +825,7 @@ void HallAPI::handlePayload(const QByteArray& payload, const QByteArray& content
                 if (!value.isObject())
                     continue;
                 rawRows.append(value.toObject());
-                rows.append(reviewFromJson(value.toObject()));
+                rows.append(HallJsonParser::reviewFromRow(value.toObject(), m_userById));
             }
 
             /**
@@ -980,10 +835,10 @@ void HallAPI::handlePayload(const QByteArray& payload, const QByteArray& content
             if (!m_lastReviewsMapUuid.isEmpty() && !rawRows.isEmpty()) {
                 auto& bucket = m_reviewRowsByMap[m_lastReviewsMapUuid];
                 for (const auto& row : rawRows) {
-                    const QString id = textOr(row.value(QStringLiteral("ledger_uuid")));
+                    const QString id = textOf(row.value(QStringLiteral("ledger_uuid")));
                     bool exists = false;
                     for (const auto& known : bucket) {
-                        if (textOr(known.value(QStringLiteral("ledger_uuid"))) == id) {
+                        if (textOf(known.value(QStringLiteral("ledger_uuid"))) == id) {
                             exists = true;
                             break;
                         }
@@ -993,7 +848,7 @@ void HallAPI::handlePayload(const QByteArray& payload, const QByteArray& content
                 }
             }
 
-            const int total = totalFromContentRange(contentRange);
+            const int total = HallJsonParser::totalFromContentRange(contentRange);
             emit reviewsDone(rows, total, total >= 0, m_reviewOffset);
             return;
         }
@@ -1004,36 +859,12 @@ void HallAPI::handlePayload(const QByteArray& payload, const QByteArray& content
                 emit userNamesDone({});
                 return;
             }
-            QHash<QString, QString> names;
-            for (const auto& value : document.array()) {
-                const auto row = value.toObject();
-                const QString uuid = textOr(row.value(QStringLiteral("user_uuid")));
-                const QString name = textOr(row.value(QStringLiteral("username")),
-                                            textOr(row.value(QStringLiteral("name")), textOr(row.value(QStringLiteral("display_name")))));
-                if (!uuid.isEmpty() && !name.isEmpty())
-                    names.insert(uuid, name);
-            }
-            emit userNamesDone(names);
+            emit userNamesDone(HallJsonParser::userNamesFromRows(document.array()));
             return;
         }
 
         case Request::Facets: {
-            HallFacets facets;
-            for (const auto& value : document.array()) {
-                const auto row = value.toObject();
-                const auto add = [](QStringList& list, const QString& item) {
-                    if (!item.isEmpty() && !list.contains(item))
-                        list.append(item);
-                };
-                add(facets.series, textOr(row.value(QStringLiteral("series"))));
-                add(facets.difficulties, textOr(row.value(QStringLiteral("difficulty"))));
-                add(facets.lengths, textOr(row.value(QStringLiteral("length"))));
-                add(facets.editions, textOr(row.value(QStringLiteral("edition"))));
-                const QString date = textOr(row.value(QStringLiteral("sort_date")));
-                if (date.size() >= 4)
-                    add(facets.years, date.left(4));
-            }
-            emit facetsDone(facets);
+            emit facetsDone(HallJsonParser::facetsFromRows(document.array()));
             return;
         }
     }
@@ -1059,59 +890,7 @@ void HallAPI::search(const HallQuery& query)
         return;
     }
 
-    const int limit = std::clamp(query.limit <= 0 ? 20 : query.limit, 1, 60);
-    const int offset = std::max(0, query.offset);
-
-    QUrlQuery params;
-    params.addQueryItem(QStringLiteral("select"), QStringLiteral("*"));
-    params.addQueryItem(QStringLiteral("limit"), QString::number(limit));
-    params.addQueryItem(QStringLiteral("offset"), QString::number(offset));
-
-    const QString text = query.text.trimmed();
-    if (!text.isEmpty()) {
-        QString pattern = text;
-        for (const auto* forbidden : { "%", ",", "(", ")", "*" })
-            pattern.remove(QLatin1String(forbidden));
-        const QString like = QStringLiteral("*%1*").arg(pattern);
-        params.addQueryItem(QStringLiteral("or"),
-                            QStringLiteral("(name.ilike.%1,series.ilike.%1,event.ilike.%1)").arg(like));
-    }
-    if (!query.series.isEmpty())
-        params.addQueryItem(QStringLiteral("series"), QStringLiteral("eq.%1").arg(query.series));
-    if (!query.difficulties.isEmpty())
-        params.addQueryItem(QStringLiteral("difficulty"), inList(query.difficulties));
-    if (!query.lengths.isEmpty())
-        params.addQueryItem(QStringLiteral("length"), inList(query.lengths));
-    if (!query.edition.isEmpty())
-        params.addQueryItem(QStringLiteral("edition"), QStringLiteral("eq.%1").arg(query.edition));
-    if (query.year.size() == 4 && query.year.toInt() > 0) {
-        // PostgREST 允许同一个键出现两次来表示区间
-        params.addQueryItem(QStringLiteral("sort_date"), QStringLiteral("gte.%1-01-01").arg(query.year));
-        params.addQueryItem(QStringLiteral("sort_date"), QStringLiteral("lte.%1-12-31").arg(query.year));
-    }
-    if (query.ratingMin > 0)
-        params.addQueryItem(QStringLiteral("avg_rating"), QStringLiteral("gte.%1").arg(query.ratingMin));
-    if (query.playtimeMax > 0)
-        params.addQueryItem(QStringLiteral("average_playtime_minutes"), QStringLiteral("lte.%1").arg(query.playtimeMax));
-
-    static const QHash<QString, QStringList> sortOrders{
-        { QStringLiteral("release_desc"), { QStringLiteral("sort_date.desc.nullslast") } },
-        { QStringLiteral("release_asc"), { QStringLiteral("sort_date.asc.nullslast") } },
-        { QStringLiteral("rating_desc"), { QStringLiteral("avg_rating.desc.nullslast") } },
-        { QStringLiteral("rating_asc"), { QStringLiteral("avg_rating.asc.nullslast") } },
-        { QStringLiteral("popularity_desc"),
-          { QStringLiteral("total_unique_plays.desc.nullslast"), QStringLiteral("avg_rating.desc.nullslast") } },
-        { QStringLiteral("popularity_asc"), { QStringLiteral("total_unique_plays.asc.nullslast") } },
-        { QStringLiteral("playtime_desc"), { QStringLiteral("average_playtime_minutes.desc.nullslast") } },
-        { QStringLiteral("playtime_asc"), { QStringLiteral("average_playtime_minutes.asc.nullslast") } },
-    };
-    const auto order = sortOrders.value(query.sort, sortOrders.value(QStringLiteral("release_desc")));
-    for (const auto& clause : order)
-        params.addQueryItem(QStringLiteral("order"), clause);
-
-    QUrl url(QStringLiteral("%1/rest/v1/maps_search_view").arg(m_endpoint));
-    url.setQuery(params);
-    get(url);
+    get(HallQueryBuilder::search(m_endpoint, query));
 }
 
 void HallAPI::detail(const QString& slug)
@@ -1128,14 +907,7 @@ void HallAPI::detail(const QString& slug)
         return;
     }
 
-    QUrlQuery params;
-    params.addQueryItem(QStringLiteral("select"), QStringLiteral("*"));
-    params.addQueryItem(QStringLiteral("slug"), QStringLiteral("eq.%1").arg(slug));
-    params.addQueryItem(QStringLiteral("limit"), QStringLiteral("1"));
-
-    QUrl url(QStringLiteral("%1/rest/v1/maps").arg(m_endpoint));
-    url.setQuery(params);
-    get(url);
+    get(HallQueryBuilder::detail(m_endpoint, slug));
 }
 
 void HallAPI::reviews(const QString& mapUuid, int limit, int offset)
@@ -1158,7 +930,7 @@ void HallAPI::reviews(const QString& mapUuid, int limit, int offset)
         if (!rows.isEmpty() || !capped) {
             QList<HallReview> page;
             for (int i = m_reviewOffset; i < rows.size() && page.size() < lim; ++i)
-                page.append(reviewFromJson(rows.at(i)));
+                page.append(HallJsonParser::reviewFromRow(rows.at(i), m_userById));
             const int total = rows.size();
             m_reply = nullptr;
             // 窗口被截断时 rows.size() 只是"能看到几条"，不是总数
@@ -1170,20 +942,7 @@ void HallAPI::reviews(const QString& mapUuid, int limit, int offset)
         }
     }
 
-    QUrlQuery params;
-    params.addQueryItem(QStringLiteral("select"),
-                        QStringLiteral("ledger_uuid,user_uuid,rating,review,played_date,playtime_total_minutes,"
-                                       "deaths,bonus_objectives,hearts,speedrun"));
-    params.addQueryItem(QStringLiteral("map_uuid"), QStringLiteral("eq.%1").arg(mapUuid));
-    params.addQueryItem(QStringLiteral("review"), QStringLiteral("not.is.null"));
-    params.addQueryItem(QStringLiteral("order"), QStringLiteral("played_date.desc"));
-    params.addQueryItem(QStringLiteral("limit"), QString::number(lim));
-    // offset=0 时不写：PostgREST 对两者等价，少一个参数少一处出错
-    if (m_reviewOffset > 0)
-        params.addQueryItem(QStringLiteral("offset"), QString::number(m_reviewOffset));
-
-    QUrl url(QStringLiteral("%1/rest/v1/user_maps").arg(m_endpoint));
-    url.setQuery(params);
+    QUrl url = HallQueryBuilder::reviews(m_endpoint, mapUuid, lim, m_reviewOffset);
 
     /**
      * 评论这条要带 `Prefer: count=exact`（总数只能从 Content-Range 读），
@@ -1233,22 +992,7 @@ void HallAPI::userNames(const QStringList& uuids)
     }
 
     m_kind = Request::Users;
-
-    QStringList escaped;
-    for (auto uuid : uuids) {
-        uuid.remove(QLatin1Char('('));
-        uuid.remove(QLatin1Char(')'));
-        uuid.remove(QLatin1Char(','));
-        escaped.append(uuid);
-    }
-
-    QUrlQuery params;
-    params.addQueryItem(QStringLiteral("select"), QStringLiteral("*"));
-    params.addQueryItem(QStringLiteral("user_uuid"), QStringLiteral("in.(%1)").arg(escaped.join(QLatin1Char(','))));
-
-    QUrl url(QStringLiteral("%1/rest/v1/users").arg(m_endpoint));
-    url.setQuery(params);
-    get(url);
+    get(HallQueryBuilder::userNames(m_endpoint, uuids));
 }
 
 void HallAPI::facets()
@@ -1275,103 +1019,12 @@ void HallAPI::facets()
         return;
     }
 
-    QUrlQuery params;
-    params.addQueryItem(QStringLiteral("select"),
-                        QStringLiteral("series,difficulty,length,edition,sort_date"));
-    params.addQueryItem(QStringLiteral("limit"), QStringLiteral("2000"));
-
-    QUrl url(QStringLiteral("%1/rest/v1/maps_search_view").arg(m_endpoint));
-    url.setQuery(params);
-    get(url);
-}
-
-HallReview HallAPI::reviewFromJson(const QJsonObject& row) const
-{
-    HallReview review;
-    review.id = textOr(row.value(QStringLiteral("ledger_uuid")));
-    review.mapUuid = textOr(row.value(QStringLiteral("map_uuid")));
-    review.userUuid = textOr(row.value(QStringLiteral("user_uuid")));
-    review.rating = static_cast<int>(numberOr(row.value(QStringLiteral("rating")), -1));
-    review.text = textOr(row.value(QStringLiteral("review")));
-    review.playedDate = textOr(row.value(QStringLiteral("played_date"))).left(10);
-    review.playtimeMinutes = static_cast<int>(numberOr(row.value(QStringLiteral("playtime_total_minutes")), -1));
-    review.deaths = static_cast<int>(numberOr(row.value(QStringLiteral("deaths")), -1));
-    review.bonusObjectives = static_cast<int>(numberOr(row.value(QStringLiteral("bonus_objectives")), -1));
-    review.hearts = static_cast<int>(numberOr(row.value(QStringLiteral("hearts")), -1));
-    review.speedrun = row.value(QStringLiteral("speedrun")).toBool(false);
-    /**
-     * 名字在解析时就地补：users 表 220/239 有 username（其余是真没填），
-     * 不补的话每个界面都得自己再查一遍 —— 之前「地图」页就是这样写死了「匿名玩家」。
-     */
-    if (!review.userUuid.isEmpty())
-        review.userName = m_userById.value(review.userUuid);
-    return review;
+    get(HallQueryBuilder::facets(m_endpoint));
 }
 
 int HallAPI::totalFromContentRange(const QByteArray& header)
 {
-    // `0-7/123` -> 123；`0-7/*` 或没有这个头 -> -1（不知道，别编 0）
-    const int slash = header.lastIndexOf('/');
-    if (slash < 0)
-        return -1;
-    bool ok = false;
-    const int total = header.mid(slash + 1).trimmed().toInt(&ok);
-    return ok ? total : -1;
-}
-
-HallItem HallAPI::itemFromJson(const QJsonObject& row)
-{
-    HallItem item;
-    item.mapUuid = textOr(row.value(QStringLiteral("map_uuid")));
-    item.slug = textOr(row.value(QStringLiteral("slug")), item.mapUuid);
-    item.id = item.slug;
-    item.title = textOr(row.value(QStringLiteral("name")));
-    if (item.title.isEmpty())
-        item.title = QCoreApplication::translate("maps", "(未命名)");
-
-    item.creators = csv(row.value(QStringLiteral("creators_array")));
-    if (item.creators.isEmpty()) {
-        const QString single = textOr(row.value(QStringLiteral("creator")));
-        if (!single.isEmpty())
-            item.creators.append(single);
-    }
-    item.author = item.creators.join(QStringLiteral(", "));
-    item.series = textOr(row.value(QStringLiteral("series")));
-    QStringList subtitleParts;
-    if (!item.series.isEmpty())
-        subtitleParts.append(item.series);
-    if (!item.author.isEmpty())
-        subtitleParts.append(item.author);
-    item.subtitle = subtitleParts.join(QStringLiteral(" · "));
-
-    item.edition = textOr(row.value(QStringLiteral("edition")));
-    item.version = textOr(row.value(QStringLiteral("version")));
-    item.difficulty = textOr(row.value(QStringLiteral("difficulty")));
-    item.length = textOr(row.value(QStringLiteral("length")));
-    for (const auto& tag : { item.difficulty, item.length, item.edition }) {
-        if (!tag.isEmpty())
-            item.tags.append(tag);
-    }
-
-    item.coverUrl = textOr(row.value(QStringLiteral("image_main")));
-    item.pageUrl = QStringLiteral("https://www.ctmmaps.com/map/%1").arg(item.slug);
-    item.downloadUrl = textOr(row.value(QStringLiteral("download")));
-
-    item.seriesNum = static_cast<int>(numberOr(row.value(QStringLiteral("series_num")), -1));
-    item.objectives = static_cast<int>(numberOr(row.value(QStringLiteral("objectives")), -1));
-    item.bonuses = static_cast<int>(numberOr(row.value(QStringLiteral("bonus_objectives")), -1));
-    item.minutes = numberOr(row.value(QStringLiteral("average_playtime_minutes")), -1);
-    item.plays = static_cast<int>(numberOr(row.value(QStringLiteral("total_unique_plays")), -1));
-
-    const double rating = numberOr(row.value(QStringLiteral("avg_rating")), -1);
-    // 站方给的是 1.75000000000000000000 这种高精度值，界面只要一位小数
-    item.rating = rating < 0 ? -1 : std::round(rating * 10) / 10;
-
-    const QString date = textOr(row.value(QStringLiteral("release_date")), textOr(row.value(QStringLiteral("sort_date"))));
-    item.releaseDate = date.left(10);
-    item.lostMedia = row.value(QStringLiteral("lost_media")).toBool(false);
-
-    return item;
+    return HallJsonParser::totalFromContentRange(header);
 }
 
 }  // namespace maps

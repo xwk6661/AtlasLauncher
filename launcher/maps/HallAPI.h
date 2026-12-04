@@ -191,9 +191,6 @@ class HallAPI : public QObject {
     static HallError classify(QNetworkReply* reply, const QByteArray& body, QString* humanReason);
     /// WAF / Cloudflare 质询的判据：cf-ray 头、server 头、页面特征串，三者任一命中
     static bool looksLikeWaf(const QByteArray& body, const QByteArray& server, const QByteArray& cfRay);
-    static HallItem itemFromJson(const QJsonObject& row);
-    HallReview reviewFromJson(const QJsonObject& row) const;
-    static QString inList(const QStringList& values);
 
     QString m_endpoint;
     QString m_anonKey;
