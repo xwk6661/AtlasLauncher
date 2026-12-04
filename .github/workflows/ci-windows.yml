@@ -104,7 +104,7 @@ jobs:
         run: |
           $env:PATH = "$env:QT_ROOT_DIR\bin;$env:GITHUB_WORKSPACE\build\vcpkg_installed\x64-windows\bin;$env:PATH"
           # 没有真实地图夹具时 MapArchiveScan / MapVariant 的 3 条用例会自己跳过，不算失败
-          python tools/ctest_summary.py --config Release --check
+          python tools/ctest_summary.py --build-dir build --config Release --check
         continue-on-error: false
 
       - name: 打包便携版（仅 main / tag）

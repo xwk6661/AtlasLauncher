@@ -186,6 +186,7 @@ def compare_baseline(suites: dict[str, dict[str, int]], baseline_path: Path) -> 
     baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
     base_suites: dict = baseline.get("suites", {})
     problems: list[str] = []
+    warnings: list[str] = []
 
     for name in sorted(set(base_suites) | set(suites)):
         if name not in suites:
@@ -200,7 +201,14 @@ def compare_baseline(suites: dict[str, dict[str, int]], baseline_path: Path) -> 
         if got["failed"]:
             problems.append(f"{name}: {got['failed']} 条失败")
         if want["skipped"] != got["skipped"]:
-            problems.append(f"{name}: 跳过数 {want['skipped']} -> {got['skipped']}")
+            # 跳过数是**环境**属性（符号链接权限、有没有真实夹具），不是代码属性：
+            # 同一份代码在开发者机器与 CI runner 上本来就会不同。只提示，不判红。
+            warnings.append(f"{name}: 跳过数 {want['skipped']} -> {got['skipped']}（环境差异，不计入失败）")
+
+    if warnings:
+        print("跳过数与本机基线不同（环境差异，仅供参考）：")
+        for w in warnings:
+            print(f"  ~ {w}")
 
     if problems:
         print(f"与基线不一致（{baseline_path.relative_to(ROOT)}）：")
