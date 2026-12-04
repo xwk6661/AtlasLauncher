@@ -22,6 +22,7 @@
 #include <memory>
 
 #include "MapMeta.h"
+#include "MapDetailView.h"
 #include "MapHallLink.h"
 #include "MapNotes.h"
 #include "ui/pages/BasePage.h"
@@ -97,7 +98,7 @@ class MapInstancePage : public QWidget, public BasePage {
     void requestAboutCover(const QString& url, const QString& title);
     void applyAboutCover(const QImage& image);
     /// 简介页右侧的键值列：一次重建，字段顺序固定，值可换行
-    void setAboutFacts(const QList<QPair<QString, QString>>& facts);
+    void setAboutFacts(const QList<MapDetailField>& facts);
     void pickHallMap();
     void linkTo(const HallItem& item);
     void ensureHallApi();

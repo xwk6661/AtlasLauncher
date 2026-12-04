@@ -801,6 +801,8 @@ set(MAPS_SOURCES
     maps/HallQueryBuilder.cpp
     maps/HallJsonParser.h
     maps/HallJsonParser.cpp
+    maps/MapDetailView.h
+    maps/MapDetailView.cpp
     maps/HallProxy.h
     maps/HallProxy.cpp
     maps/BrowserFetch.h

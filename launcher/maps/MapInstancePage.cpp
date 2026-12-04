@@ -60,6 +60,7 @@
 #include "HallAPI.h"
 #include "HallCache.h"
 #include "MapCoverLoader.h"
+#include "MapDetailView.h"
 #include "MapHallLink.h"
 #include "MapLibrary.h"
 #include "MapLinkService.h"
@@ -529,7 +530,7 @@ void MapInstancePage::applyAboutCover(const QImage& image)
                                         ABOUT_COVER_W, ABOUT_COVER_H));
 }
 
-void MapInstancePage::setAboutFacts(const QList<QPair<QString, QString>>& facts)
+void MapInstancePage::setAboutFacts(const QList<MapDetailField>& facts)
 {
     if (m_aboutInfoLayout == nullptr)
         return;
@@ -545,16 +546,7 @@ void MapInstancePage::setAboutFacts(const QList<QPair<QString, QString>>& facts)
     grid->setHorizontalSpacing(ui::kSpaceM + 2);
     grid->setVerticalSpacing(ui::kSpaceS);
     grid->setColumnStretch(1, 1);
-
-    int row = 0;
-    for (const auto& fact : facts) {
-        grid->addWidget(ui::makeKeyLabel(fact.first, m_aboutInfo), row, 0, Qt::AlignTop);
-        auto* value = new QLabel(fact.second, m_aboutInfo);
-        value->setWordWrap(true);
-        value->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        grid->addWidget(value, row, 1);
-        ++row;
-    }
+    MapDetailView::populateFacts(grid, m_aboutInfo, facts);
     m_aboutInfoLayout->addLayout(grid);
 }
 
@@ -604,28 +596,8 @@ void MapInstancePage::ensureHallApi()
     connect(m_hall, &HallAPI::detailDone, this, [this](const HallDetail& detail) {
         if (detail.item.slug != m_hallSlug || m_aboutState == nullptr)
             return;
-        QList<QPair<QString, QString>> facts;
         const auto& item = detail.item;
-        const auto add = [&facts](const QString& key, const QString& value) {
-            if (!value.isEmpty())
-                facts.append({ key, value });
-        };
-        add(tr("系列"), item.series);
-        add(tr("作者"), item.author);
-        add(tr("版本"), item.version);
-        add(tr("难度"), item.difficulty);
-        add(tr("长度"), item.length);
-        add(tr("类型"), item.edition);
-        if (item.rating >= 0)
-            add(tr("评分"), QString::number(item.rating, 'f', 1));
-        if (item.minutes > 0)
-            add(tr("平均时长"), item.minutes >= 60 ? tr("%1 小时").arg(item.minutes / 60.0, 0, 'f', 1)
-                                                  : tr("%1 分钟").arg(item.minutes));
-        if (item.plays > 0)
-            add(tr("游玩人数"), QString::number(item.plays));
-        add(tr("发布"), item.releaseDate);
-
-        setAboutFacts(facts);
+        setAboutFacts(MapDetailView::fromHallItem(item, true, false));
         const QString description = detail.description.trimmed();
         m_aboutState->setText(description.isEmpty() ? tr("（站上没写简介）")
                                                     : description.toHtmlEscaped().replace("\n", "<br/>"));

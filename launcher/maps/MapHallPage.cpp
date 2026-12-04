@@ -70,6 +70,7 @@
 #include "minecraft/MinecraftInstance.h"
 #include "MapTheme.h"
 #include "MapStyle.h"
+#include "MapDetailView.h"
 #include "MapInfoCard.h"
 #include "MapReviewCard.h"
 #include "MapTextUtils.h"
@@ -922,38 +923,10 @@ void MapHallPage::onDetail(const HallDetail& detail)
 
     const auto& item = detail.item;
 
-    // 11 项属性：两列（字段名 / 值）填进「基本信息」卡片；缺的整行跳过，别显示「-0」
+    // 11 项属性：两列（字段名 / 值）填进「基本信息」卡片；字段口径与实例「简介」共用
     ui::clearLayout(m_factsGrid);
     QWidget* factsParent = m_factsGrid->parentWidget() != nullptr ? m_factsGrid->parentWidget() : this;
-    int factRow = 0;
-    const auto addFact = [this, factsParent, &factRow](const QString& label, const QString& value) {
-        if (value.isEmpty())
-            return;
-        m_factsGrid->addWidget(ui::makeKeyLabel(label, factsParent), factRow, 0, Qt::AlignTop);
-        auto* valueLabel = new QLabel(value, factsParent);
-        valueLabel->setWordWrap(true);
-        valueLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        m_factsGrid->addWidget(valueLabel, factRow, 1);
-        ++factRow;
-    };
-    addFact(tr("系列"), item.series);
-    addFact(tr("版本"), item.version);
-    addFact(tr("难度"), item.difficulty);
-    addFact(tr("长度"), item.length);
-    addFact(tr("类型"), item.edition);
-    if (item.objectives >= 0)
-        addFact(tr("目标"), QString::number(item.objectives));
-    if (item.bonuses >= 0)
-        addFact(tr("奖励目标"), QString::number(item.bonuses));
-    if (item.rating >= 0)
-        addFact(tr("评分"), QString::number(item.rating, 'f', 1));
-    if (item.minutes >= 0)
-        addFact(tr("平均时长"), formatLength(item.minutes));
-    if (item.plays >= 0)
-        addFact(tr("游玩人数"), QString::number(item.plays));
-    addFact(tr("发布"), item.releaseDate);
-    if (item.lostMedia)
-        addFact(tr("提醒"), tr("原下载已失效"));
+    MapDetailView::populateFacts(m_factsGrid, factsParent, MapDetailView::fromHallItem(item, false, true));
 
     // 统计 chip：★ 评分 / 平均时长 / 游玩人数（AIO hall-detail 顶部那排 stat）
     while (m_statRow->count() > 1) {
