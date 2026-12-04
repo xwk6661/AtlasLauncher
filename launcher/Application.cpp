@@ -826,7 +826,8 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         m_settings->registerSetting("InstanceHall", 0);             // 0 = 地图厅，1 = 整合厅（记住上次）
         // 地图库表格的列宽（QHeaderView::saveState 的 base64）。空 = 用默认五列宽度
         m_settings->registerSetting("MapLibraryColumnState", "");
-        m_settings->registerSetting("MapHallEndpoint", "");         // 空 = 用 ctmmaps 官方地址
+        m_settings->registerSetting("MapHallEndpoint", "");         // 空 = 用随包 / 覆盖文件里的地址
+        m_settings->registerSetting("MapHallAnonKey", "");          // 空 = 用随包公开密钥
         m_settings->registerSetting("MapHallProxyMode", "auto");    // auto / manual / off
         m_settings->registerSetting("MapHallProxyUrl", "");         // manual 模式下生效
         // 大厅传输方式：auto（直连被判阻断就自动改用本机浏览器）/ network / browser

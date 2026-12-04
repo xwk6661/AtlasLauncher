@@ -20,6 +20,7 @@
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -53,6 +54,10 @@ constexpr int COVER_WIDTH = 480;       ///< 落盘宽度：列表 288、详情 9
 constexpr int DIRECT_TIMEOUT_MS = 6000;
 constexpr int BROWSER_TIMEOUT_MS = 45000;
 constexpr int MAX_ATTEMPTS = 2;
+/// 浏览器通道连续几次 403/CF 质询后熔断该图床（整改 T6）：
+/// 3 次后本会话内 10 分钟不再为它起浏览器，剩余封面直接落占位图。
+constexpr int BROWSER_BLOCK_HITS = 3;
+constexpr qint64 BROWSER_BLOCK_MS = 10 * 60 * 1000;
 
 QString unescapeHtml(QByteArray text)
 {
@@ -401,6 +406,12 @@ void MapCoverLoader::setHostMode(const QString& host, HostMode mode)
         m_hostModes.insert(host, mode);
 }
 
+bool MapCoverLoader::hostTripped(const QString& host) const
+{
+    const qint64 until = m_hostBlockedUntil.value(host);
+    return until > QDateTime::currentMSecsSinceEpoch();
+}
+
 void MapCoverLoader::dispatch()
 {
     if (m_busy)
@@ -419,11 +430,18 @@ void MapCoverLoader::dispatch()
     for (const auto& url : m_batch) {
         const auto host = QUrl(url).host();
         if (m_transport == QLatin1String("browser")) {
-            m_browserQueue.append(url);
+            // 浏览器通道已连续被这个图床拒绝：本会话内不再为它起进程，直接落占位图
+            if (hostTripped(host))
+                failUrl(url, tr("该图床连续拒绝封面请求（403），本会话暂时跳过"));
+            else
+                m_browserQueue.append(url);
         } else if (m_transport == QLatin1String("network")) {
             m_directQueue.append(url);
         } else if (hostMode(host) == HostMode::Browser) {
-            m_browserQueue.append(url);
+            if (hostTripped(host))
+                failUrl(url, tr("该图床连续拒绝封面请求（403），本会话暂时跳过"));
+            else
+                m_browserQueue.append(url);
         } else {
             // 未知主机先直连探一次：没被阻断的网络里 Qt 比开浏览器快一个数量级
             m_directQueue.append(url);
@@ -475,6 +493,9 @@ void MapCoverLoader::tryDirect()
                 setHostMode(QUrl(url).host(), HostMode::Browser);
                 if (m_transport == QLatin1String("network")) {
                     failUrl(url, tr("网络通道取图失败"));
+                } else if (hostTripped(QUrl(url).host())) {
+                    // 浏览器通道对这个主机已熔断：直连失败后也别再起浏览器
+                    failUrl(url, tr("该图床连续拒绝封面请求（403），本会话暂时跳过"));
                 } else {
                     // 换浏览器通道再试：SNI 阻断只有 Chromium 的 ECH 能过
                     if (!m_browserQueue.contains(url))
@@ -530,9 +551,19 @@ function loadOne(i, attempt) {
     finishOne();
     if (next < URLS.length) loadOne(next++, 1);
   };
-  img.onerror = () => {
+  img.onerror = async () => {
     if (attempt < 2) { setTimeout(() => loadOne(i, attempt + 1), 220); return; }
-    results[i] = { ok: false, error: 'imgError' };
+    // <img> 只知道失败，不知道状态码；补一次 HEAD 探针，区分 404 与 403/CF 质询。
+    // 熔断只在浏览器通道按主机计 403，别把"图没了"也算成"图床拒绝"。
+    let status = 0;
+    let blocked = false;
+    try {
+      const r = await fetch(URLS[i], { method: 'HEAD', cache: 'no-store' });
+      status = r.status;
+      const server = (r.headers.get('server') || '').toLowerCase();
+      blocked = status === 403 || server.includes('cloudflare') || !!r.headers.get('cf-ray');
+    } catch (e) {}
+    results[i] = { ok: false, error: 'imgError', status: status, blocked: blocked };
     finishOne();
     if (next < URLS.length) loadOne(next++, 1);
   };
@@ -643,7 +674,24 @@ void MapCoverLoader::startBrowser()
             const auto bytes = entry.value(QStringLiteral("ok")).toBool()
                                    ? decodeDataUrl(entry.value(QStringLiteral("data")).toString())
                                    : QByteArray{};
+            const QString host = QUrl(url).host();
             if (bytes.isEmpty()) {
+                // 页面里的 HEAD 探针把 403/CF 质询标出来：按主机累计连续次数，
+                // 到阈值就熔断 —— 否则一批 8 张、每批都起浏览器，首屏会一直空转。
+                const bool blocked = entry.value(QStringLiteral("blocked")).toBool() ||
+                                     entry.value(QStringLiteral("status")).toInt() == 403;
+                if (blocked) {
+                    const int hits = m_hostBlockedHits.value(host) + 1;
+                    m_hostBlockedHits.insert(host, hits);
+                    if (hits >= BROWSER_BLOCK_HITS) {
+                        m_hostBlockedUntil.insert(host, QDateTime::currentMSecsSinceEpoch() + BROWSER_BLOCK_MS);
+                        qWarning() << "Map cover: browser channel got 403" << hits << "times from" << host
+                                   << "- skipping this host for 10 minutes";
+                    }
+                    failUrl(url, tr("封面被站点拦截（HTTP 403）：%1").arg(host));
+                    continue;
+                }
+
                 const auto attempts = m_attempts.value(url) + 1;
                 m_attempts.insert(url, attempts);
                 if (attempts < MAX_ATTEMPTS) {
@@ -656,6 +704,8 @@ void MapCoverLoader::startBrowser()
                 }
                 continue;
             }
+            // 成功一次说明这个主机还能出图：连续计数清零，熔断只针对"连续"失败
+            m_hostBlockedHits.remove(host);
             acceptImage(url, bytes, true);
         }
 

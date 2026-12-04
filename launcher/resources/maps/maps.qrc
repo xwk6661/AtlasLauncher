@@ -3,5 +3,6 @@
     <qresource prefix="/maps">
         <file>dataversion.json</file>
         <file>series.json</file>
+        <file>hall-provider.json</file>
     </qresource>
 </RCC>

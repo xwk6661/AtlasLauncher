@@ -111,6 +111,9 @@ class MapHallPage : public QWidget, public BasePage {
     void importFromPath(const QString& path);
     /// 空态面板：照 AIO 的 renderHallFail（标题 / 说明 / 三条建议 / 四个动作 / 技术细节）
     void showFailure(HallError kind, const QString& reason, const QString& detail);
+    /// 离线只读横幅：在线刷新失败但本地缓存还在时显示；成功刷新后收起
+    void showOfflineBanner(const QString& reason);
+    void hideOfflineBanner();
     void runProbe();
     /// 「反代模板」：把可直接粘贴到 Cloudflare Workers 的 20 行代码摊开，附一键复制
     void showRelayHelp();
@@ -154,6 +157,9 @@ class MapHallPage : public QWidget, public BasePage {
     /// 「更新数据」/「下载地图库」
     QPushButton* m_syncButton = nullptr;
     QLabel* m_status = nullptr;
+    /// 离线只读横幅（页面顶部，失败但本地缓存仍可用时出现）
+    QWidget* m_offlineBanner = nullptr;
+    QLabel* m_offlineText = nullptr;
     bool m_syncing = false;
 
     QLabel* m_cover = nullptr;

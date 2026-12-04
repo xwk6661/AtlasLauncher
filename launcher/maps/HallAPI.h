@@ -50,9 +50,15 @@ class HallAPI : public QObject {
     explicit HallAPI(QObject* parent = nullptr);
     ~HallAPI() override;
 
-    /// 覆盖基地址（设置项 MapHallEndpoint）；空 = 用默认
-    void setEndpoint(const QString& base);
+    /**
+     * 重新解析 endpoint / anon key（设置里改完、或覆盖文件更新后调用）。
+     * 来源优先级见 HallProvider：随包 JSON → `<数据根>/maps/hall-provider.override.json` → 设置项。
+     */
+    void reloadProvider();
     QString endpoint() const;
+    QString anonKey() const { return m_anonKey; }
+    /// 当前 endpoint / key 来自哪一层（内置 / 覆盖文件 / 设置项），诊断用
+    QString providerSource() const { return m_providerSource; }
 
     /**
      * 传输方式（设置项 MapHallTransport）：
@@ -182,12 +188,16 @@ class HallAPI : public QObject {
     void sendViaBrowser(const QUrl& url);
     /// 解析 JSON（网络通道与浏览器通道共用）
     void handlePayload(const QByteArray& body, const QByteArray& contentRange);
-    static HallError classify(QNetworkReply* reply, QString* humanReason);
+    static HallError classify(QNetworkReply* reply, const QByteArray& body, QString* humanReason);
+    /// WAF / Cloudflare 质询的判据：cf-ray 头、server 头、页面特征串，三者任一命中
+    static bool looksLikeWaf(const QByteArray& body, const QByteArray& server, const QByteArray& cfRay);
     static HallItem itemFromJson(const QJsonObject& row);
     HallReview reviewFromJson(const QJsonObject& row) const;
     static QString inList(const QStringList& values);
 
     QString m_endpoint;
+    QString m_anonKey;
+    QString m_providerSource;
     QNetworkReply* m_reply = nullptr;
     Transport m_transport = Transport::Auto;
     /// 直连被判阻断后自动切换，并记住（同一会话内不再先撞一次墙）

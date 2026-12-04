@@ -92,6 +92,8 @@ class MapSettingsWidget : public QWidget {
     QCheckBox* m_separateHalls = nullptr;
     QLineEdit* m_libraryDir = nullptr;
     QLineEdit* m_hallEndpoint = nullptr;
+    /// 可选：站方轮换 anon key 或换反代时填这里（空 = 随包公开密钥）
+    QLineEdit* m_hallAnonKey = nullptr;
     QComboBox* m_hallTransport = nullptr;
     QComboBox* m_hallProxyMode = nullptr;
     QLineEdit* m_hallProxyUrl = nullptr;

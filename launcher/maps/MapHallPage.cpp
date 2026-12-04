@@ -166,8 +166,7 @@ MapHallPage::MapHallPage(NewInstanceDialog* dialog, QWidget* parent) : QWidget(p
     buildUi();
 
     m_api = new HallAPI(this);
-    // 设置项里可以换成等价反代（见 docs/atlas/01 §9）
-    m_api->setEndpoint(APPLICATION->settings()->get("MapHallEndpoint").toString());
+    // endpoint / anon key 由 HallProvider 在构造时解析（随包 JSON → 覆盖文件 → 设置项）
 
     connect(m_api, &HallAPI::searchDone, this, &MapHallPage::onSearchDone);
     connect(m_api, &HallAPI::detailDone, this, &MapHallPage::onDetail);
@@ -184,6 +183,7 @@ MapHallPage::MapHallPage(NewInstanceDialog* dialog, QWidget* parent) : QWidget(p
         m_status->setText(message);
         updateLibraryHint();
         if (ok) {
+            hideOfflineBanner();
             startSearch();
             m_api->facets();
         }
@@ -237,6 +237,7 @@ void MapHallPage::openedImpl()
      * 每次打开都从磁盘重读一次，后台刚更新完也能立刻看到。
      */
     m_api->reloadLibrary();
+    hideOfflineBanner();
     updateLibraryHint();
     // 本地地图库（压缩包那一侧）：每张图"我有没有"由它回答
     reloadLocalLibrary();
@@ -340,6 +341,41 @@ void MapHallPage::buildUi()
     filterRow->addWidget(m_year);
     filterRow->addWidget(m_resetFilters);
     layout->addLayout(filterRow);
+
+    /**
+     * 离线只读横幅（整改 T6）：在线刷新失败但本地缓存还在时出现。
+     * 不弹失败面板、不清缓存 —— 明确告诉用户"现在用的是哪天的数据"，
+     * 并给出重试与网络设置两个动作。
+     */
+    m_offlineBanner = new QFrame(this);
+    m_offlineBanner->setObjectName(QStringLiteral("mapCard"));
+    m_offlineBanner->setStyleSheet(ui::cardStyle());
+    auto* offlineLayout = new QHBoxLayout(m_offlineBanner);
+    offlineLayout->setContentsMargins(ui::kSpaceM, ui::kSpaceS, ui::kSpaceM, ui::kSpaceS);
+    offlineLayout->setSpacing(ui::kSpaceS);
+    m_offlineText = new QLabel(m_offlineBanner);
+    m_offlineText->setWordWrap(true);
+    m_offlineText->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_offlineText->setStyleSheet(QStringLiteral("color: %1;").arg(ui::noticeColorName()));
+    auto* offlineRetry = new QPushButton(tr("重试"), m_offlineBanner);
+    auto* offlineSettings = new QPushButton(tr("网络设置…"), m_offlineBanner);
+    ui::applySecondaryButton(offlineRetry);
+    ui::applySecondaryButton(offlineSettings);
+    offlineLayout->addWidget(m_offlineText, 1);
+    offlineLayout->addWidget(offlineRetry);
+    offlineLayout->addWidget(offlineSettings);
+    m_offlineBanner->setVisible(false);
+    layout->addWidget(m_offlineBanner);
+
+    connect(offlineRetry, &QPushButton::clicked, this, [this] {
+        // 用户可能刚打开代理：先让出口重新探活，再整库刷新
+        HallAPI::invalidateProxyCache();
+        syncLibrary();
+    });
+    connect(offlineSettings, &QPushButton::clicked, this, [this] {
+        APPLICATION->ShowGlobalSettings(this, QStringLiteral("map-settings"));
+        HallAPI::invalidateProxyCache();
+    });
 
     // ── 列表 + 详情 ──
     auto* splitter = new QSplitter(Qt::Horizontal, this);
@@ -1027,6 +1063,9 @@ void MapHallPage::onFailed(HallError kind, const QString& humanReason, const QSt
             m_reviewLayout->insertWidget(0, note);
         }
         m_status->setText(tr("评论没取到（%1）").arg(humanReason));
+        // 列表与详情都还在本地：顶部同时亮一条离线只读提示，别让用户以为大厅坏了
+        if (m_api->hasLibrary())
+            showOfflineBanner(tr("评论没取到（%1）").arg(humanReason));
         return;
     }
 
@@ -1050,12 +1089,23 @@ void MapHallPage::onFailed(HallError kind, const QString& humanReason, const QSt
                               .arg(humanReason,
                                    at.isValid() ? at.toString(QStringLiteral("MM-dd HH:mm")) : tr("上次同步"),
                                    QString::number(m_api->libraryItemCount())));
+        showOfflineBanner(humanReason);
         return;
     }
 
     if (m_syncing) {
         m_syncing = false;
         m_syncButton->setEnabled(true);
+    }
+
+    /**
+     * 还有本地缓存就**不**用失败面板顶掉列表（整改 T6）：搜索/详情/评论都在内存里，
+     * 一次在线刷新失败只是数据旧一点。顶部的离线只读横幅已经说清楚状态与下一步。
+     */
+    if (m_api->hasLibrary()) {
+        showOfflineBanner(humanReason);
+        m_status->setText(tr("刷新失败：%1 · 仍用本地缓存").arg(humanReason));
+        return;
     }
 
     /**
@@ -1074,6 +1124,24 @@ void MapHallPage::setFailMode(bool on)
     // 失败时右栏只剩「基本信息 / 简介」两张空卡片，纯噪声
     if (m_detailPanel != nullptr)
         m_detailPanel->setVisible(!on);
+}
+
+void MapHallPage::showOfflineBanner(const QString& reason)
+{
+    if (m_offlineBanner == nullptr || !m_api->hasLibrary())
+        return;
+    const QDateTime at = m_api->libraryFetchedAt().toLocalTime();
+    m_offlineText->setText(tr("离线只读：%1 · 数据更新于 %2（%3 张），可继续浏览与关联；缓存不会被清掉。")
+                               .arg(reason,
+                                    at.isValid() ? at.toString(QStringLiteral("MM-dd HH:mm")) : tr("上次同步"),
+                                    QString::number(m_api->libraryItemCount())));
+    m_offlineBanner->setVisible(true);
+}
+
+void MapHallPage::hideOfflineBanner()
+{
+    if (m_offlineBanner != nullptr)
+        m_offlineBanner->setVisible(false);
 }
 
 void MapHallPage::showFailure(HallError kind, const QString& reason, const QString& detail)
@@ -1131,6 +1199,32 @@ void MapHallPage::showFailure(HallError kind, const QString& reason, const QStri
                       tr("展开「技术细节」看状态码，反馈时一起带上"),
                       tr("换了代理出口的话，换回直连试试") };
             break;
+        case HallError::AuthChanged:
+            title = tr("CTMMaps 拒绝了访问密钥");
+            meta = tr("网络是通的，站点返回 401/403 —— 公开 anon key 可能已轮换，或读取权限被收紧。");
+            why = tr("大厅用的是站点前端的公开 anon key（受 RLS 约束）。站方轮换 key 后，"
+                     "随包的那份就会失效；这种情况重试多少次都一样，换 key 才能恢复。");
+            steps = { tr("在「更多 → 网络设置…」里填新的数据地址 / 访问密钥，或更新 hall-provider.override.json"),
+                      tr("点「重试」验证新密钥"),
+                      tr("暂时先用「打开原站」+「选择已下载的文件…」导入（完全离线）") };
+            break;
+        case HallError::BlockedByWaf:
+            title = tr("被站点防火墙拦下");
+            meta = tr("站点前面的 Cloudflare 对这次请求发起了质询（HTTP 403），不是断网，也不是 key 失效。");
+            why = tr("质询页要求执行一段脚本或点一次验证，Qt 网络栈不会执行它；"
+                     "浏览器通道通常能过一次，但也可能被更严格的规则挡住。");
+            steps = { tr("点「重试」——自动模式会改走本机浏览器再试一次"),
+                      tr("换一条网络或代理出口"),
+                      tr("打开原站挑图，下载后用「选择已下载的文件…」导入") };
+            break;
+        case HallError::SchemaChanged:
+            title = tr("CTMMaps 的数据格式变了");
+            meta = tr("返回的是合法 JSON，但关键字段（slug / name）不见了 —— 站方改版了接口。");
+            why = tr("程序按旧结构解析会拿到一堆空标题；这一版先停下，不把坏数据写进本地缓存。");
+            steps = { tr("点「重试」看是否只是某一次异常返回"),
+                      tr("把「技术细节」里的原文反馈给维护者"),
+                      tr("先用「打开原站」+「选择已下载的文件…」导入") };
+            break;
         case HallError::Parse:
             title = tr("CTMMaps 返回的数据看不懂");
             meta = tr("网络是通的，但返回的内容不是预期的 JSON —— 站方可能改了接口。");
@@ -1159,8 +1253,9 @@ void MapHallPage::showFailure(HallError kind, const QString& reason, const QStri
     m_failTips->setText(lines.join(QString()));
 
     QString detailText =
-        tr("数据地址：%1\n失败原因：%2\n当前通道：%3")
+        tr("数据地址：%1（来源：%2）\n失败原因：%3\n当前通道：%4")
             .arg(m_api->endpoint(),
+                 m_api->providerSource(),
                  detail.isEmpty() ? reason : QStringLiteral("%1（%2）").arg(reason, detail),
                  m_api->transportNote());
     if (!why.isEmpty())
@@ -1170,7 +1265,7 @@ void MapHallPage::showFailure(HallError kind, const QString& reason, const QStri
     m_probeResult->setVisible(false);
     if (m_relayAction != nullptr) {
         m_relayAction->setVisible(kind == HallError::Blocked || kind == HallError::Tls ||
-                                  kind == HallError::Timeout);
+                                  kind == HallError::Timeout || kind == HallError::BlockedByWaf);
     }
 
     setFailMode(true);

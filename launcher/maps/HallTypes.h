@@ -117,8 +117,15 @@ enum class HallError {
     Blocked,
     Timeout,
     Http,
+    /// 401 / 403 且没有防火墙特征：公开 anon key 失效，或 RLS 读取权限收紧。
+    /// 与 Http 分开，是因为这类失败改地址/密钥能立刻恢复，重试没用。
+    AuthChanged,
+    /// 403 且带 Cloudflare / WAF 特征：是站点前面的防火墙质询，不是 key 的问题。
+    BlockedByWaf,
     Empty,
     Parse,
+    /// 响应是合法 JSON，但关键字段（slug / name）不见了：站方改了接口结构。
+    SchemaChanged,
 };
 
 QString hallErrorToString(HallError error);

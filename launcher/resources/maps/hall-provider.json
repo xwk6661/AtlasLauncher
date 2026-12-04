@@ -1,0 +1,5 @@
+{
+    "endpoint": "https://qtxjbukjyuylqjgiphxs.supabase.co",
+    "anonKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF0eGpidWtqeXV5bHFqZ2lwaHhzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU2NTYzNzMsImV4cCI6MjA5MTIzMjM3M30.JBgF0FaS4JkzsKvxAQdC2tQSVhoStIosH5l6vmnkirY",
+    "note": "ctmmaps.com 前端自带的公开 anon key（受 RLS 约束，只能读公开表）。可被 <数据根>/maps/hall-provider.override.json 或设置项 MapHallEndpoint / MapHallAnonKey 覆盖。"
+}

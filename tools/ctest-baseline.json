@@ -253,6 +253,13 @@
       "total": 6,
       "rc": 0
     },
+    "HallAPI": {
+      "passed": 10,
+      "failed": 0,
+      "skipped": 0,
+      "total": 10,
+      "rc": 0
+    },
     "MapInstanceBarUi": {
       "passed": 5,
       "failed": 0,
@@ -269,10 +276,10 @@
     }
   },
   "totals": {
-    "suites": 38,
-    "passed": 480,
+    "suites": 39,
+    "passed": 490,
     "failed": 0,
     "skipped": 11,
-    "total": 491
+    "total": 501
   }
 }

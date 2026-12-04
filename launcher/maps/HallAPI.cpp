@@ -35,21 +35,21 @@
 #include "settings/SettingsObject.h"
 #include "BrowserFetch.h"
 #include "HallCache.h"
+#include "HallProvider.h"
 #include "HallProxy.h"
 
 namespace maps {
 namespace {
 
-/// ctmmaps.com 前端包里自带的公开 anon key（受 RLS 约束，只能读公开表）
-constexpr const char* ANON_KEY =
-    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
-    "eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF0eGpidWtqeXV5bHFqZ2lwaHhzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU2NTYzNzMsImV4cCI6"
-    "MjA5MTIzMjM3M30.JBgF0FaS4JkzsKvxAQdC2tQSVhoStIosH5l6vmnkirY";
-
-constexpr const char* DEFAULT_ENDPOINT = "https://qtxjbukjyuylqjgiphxs.supabase.co";
-
 /// 单次请求的超时。站点在部分网络下只握手不回包，没有这个值对话框会一直转圈。
 constexpr int REQUEST_TIMEOUT_MS = 15000;
+
+/// 无 Application（无头单测）时读设置：拿不到就返回空，调用方按默认值走
+QString settingString(const char* key)
+{
+    auto* app = APPLICATION_DYN;
+    return app != nullptr ? app->settings()->get(key).toString() : QString();
+}
 
 QStringList csv(const QJsonValue& value)
 {
@@ -94,6 +94,26 @@ QString textOr(const QJsonValue& value, const QString& fallback = {})
     return fallback;
 }
 
+/// 一页/一组行里是否至少有一行带这个关键字段。全都缺 = 站方改版（SchemaChanged），
+/// 个别行缺 = 数据本来就不全，照常按占位符显示。
+bool hasAnyField(const QJsonArray& rows, const char* key)
+{
+    const QString name = QString::fromLatin1(key);
+    for (const auto& value : rows) {
+        if (value.isObject() && !textOr(value.toObject().value(name)).isEmpty())
+            return true;
+    }
+    return false;
+}
+
+bool looksLikeSchemaChange(const QJsonArray& rows)
+{
+    if (rows.isEmpty())
+        return false;
+    // 列表/详情都至少要有 slug 与 name；两个都全缺才判定为改版，避免误伤个别脏行
+    return !hasAnyField(rows, "slug") && !hasAnyField(rows, "name");
+}
+
 }  // namespace
 
 QString hallErrorToString(HallError error)
@@ -105,20 +125,35 @@ QString hallErrorToString(HallError error)
             return QStringLiteral("dns");
         case HallError::Tls:
             return QStringLiteral("tls");
+        case HallError::Blocked:
+            return QStringLiteral("blocked");
         case HallError::Timeout:
             return QStringLiteral("timeout");
         case HallError::Http:
             return QStringLiteral("http");
+        case HallError::AuthChanged:
+            return QStringLiteral("auth_changed");
+        case HallError::BlockedByWaf:
+            return QStringLiteral("blocked_by_waf");
         case HallError::Empty:
             return QStringLiteral("empty");
+        case HallError::SchemaChanged:
+            return QStringLiteral("schema_changed");
         case HallError::Parse:
             break;
     }
     return QStringLiteral("parse");
 }
 
-HallAPI::HallAPI(QObject* parent) : QObject(parent), m_endpoint(QString::fromLatin1(DEFAULT_ENDPOINT))
+HallAPI::HallAPI(QObject* parent) : QObject(parent)
 {
+    // endpoint / anon key 走三层配置（随包 JSON → 本机覆盖文件 → 设置项），
+    // 换域或轮换 key 不需要重新编译（整改 T6）。
+    const auto provider = HallProvider::load();
+    m_endpoint = provider.endpoint;
+    m_anonKey = provider.anonKey;
+    m_providerSource = provider.source;
+
     // 大厅走自己的出口：启动器全局代理常常被设成"直连"（meta/下载更快），
     // 而 *.supabase.co 反过来必须走代理 —— 两边需求相反，不能共用一个 NAM。
     m_nam = new QNetworkAccessManager(this);
@@ -144,7 +179,7 @@ HallAPI::HallAPI(QObject* parent) : QObject(parent), m_endpoint(QString::fromLat
     applySnapshot(HallCache::load());
 
     // 传输方式来自设置：auto（默认）/ network / browser
-    const QString mode = APPLICATION->settings()->get("MapHallTransport").toString();
+    const QString mode = settingString("MapHallTransport");
     if (mode == QLatin1String("network"))
         m_transport = Transport::Network;
     else if (mode == QLatin1String("browser"))
@@ -441,12 +476,13 @@ HallAPI::~HallAPI()
     abort();
 }
 
-void HallAPI::setEndpoint(const QString& base)
+void HallAPI::reloadProvider()
 {
-    const QString trimmed = base.trimmed();
-    m_endpoint = trimmed.isEmpty() ? QString::fromLatin1(DEFAULT_ENDPOINT) : trimmed;
-    while (m_endpoint.endsWith(QLatin1Char('/')))
-        m_endpoint.chop(1);
+    const auto provider = HallProvider::load();
+    m_endpoint = provider.endpoint;
+    m_anonKey = provider.anonKey;
+    m_providerSource = provider.source;
+    applyProxy();
 }
 
 QString HallAPI::endpoint() const
@@ -490,8 +526,8 @@ void HallAPI::sendProbe(bool useProxy, qint64 startedAt)
     // 用真查询而不是 /rest/v1/ 根路径：能同时证明"连得上"和"anon key + RLS 还能读"
     QNetworkRequest request(
         QUrl(m_endpoint + QStringLiteral("/rest/v1/maps_search_view?select=name&limit=1")));
-    request.setRawHeader("apikey", QByteArray(ANON_KEY));
-    request.setRawHeader("Authorization", QByteArray("Bearer ") + QByteArray(ANON_KEY));
+    request.setRawHeader("apikey", m_anonKey.toUtf8());
+    request.setRawHeader("Authorization", QByteArray("Bearer ") + m_anonKey.toUtf8());
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setTransferTimeout(8000);
 
@@ -540,13 +576,14 @@ QNetworkReply* HallAPI::get(const QUrl& url)
     m_lastUrl = url;
 
     // 每次请求前重读一次通道设置：设置在对话框里改完立刻生效，不用重开大厅页
-    const QString mode = APPLICATION->settings()->get("MapHallTransport").toString();
+    const QString mode = settingString("MapHallTransport");
     if (mode == QLatin1String("network"))
         m_transport = Transport::Network;
     else if (mode == QLatin1String("browser"))
         m_transport = Transport::Browser;
-    else if (m_transport == Transport::Network || m_transport == Transport::Browser)
+    else if (!mode.isEmpty() && (m_transport == Transport::Network || m_transport == Transport::Browser))
         m_transport = Transport::Auto;  // 从"只用 X"切回自动时清掉之前的选择
+    // 没有设置项（无头单测）时保留 setTransport() 显式指定的通道
 
     if (m_transport == Transport::Browser || m_browserPreferred) {
         sendViaBrowser(url);
@@ -566,7 +603,7 @@ void HallAPI::sendViaBrowser(const QUrl& url)
     QUrl target(url);
     QUrlQuery query(target);
     if (!query.hasQueryItem(QStringLiteral("apikey")))
-        query.addQueryItem(QStringLiteral("apikey"), QString::fromLatin1(ANON_KEY));
+        query.addQueryItem(QStringLiteral("apikey"), m_anonKey);
     target.setQuery(query);
 
     m_browserBusy = true;
@@ -576,8 +613,8 @@ void HallAPI::sendViaBrowser(const QUrl& url)
 QNetworkReply* HallAPI::send(const QUrl& url, bool allowProxy)
 {
     QNetworkRequest request(url);
-    request.setRawHeader("apikey", QByteArray(ANON_KEY));
-    request.setRawHeader("Authorization", QByteArray("Bearer ") + QByteArray(ANON_KEY));
+    request.setRawHeader("apikey", m_anonKey.toUtf8());
+    request.setRawHeader("Authorization", QByteArray("Bearer ") + m_anonKey.toUtf8());
     request.setRawHeader("Accept", "application/json");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setTransferTimeout(REQUEST_TIMEOUT_MS);
@@ -617,10 +654,45 @@ QNetworkReply* HallAPI::send(const QUrl& url, bool allowProxy)
     return reply;
 }
 
-HallError HallAPI::classify(QNetworkReply* reply, QString* humanReason)
+bool HallAPI::looksLikeWaf(const QByteArray& body, const QByteArray& server, const QByteArray& cfRay)
+{
+    // cf-ray 是 Cloudflare 的响应头；server 头在质询页上也会写 cloudflare
+    if (!cfRay.trimmed().isEmpty())
+        return true;
+    if (server.toLower().contains("cloudflare"))
+        return true;
+    const auto lower = body.left(4096).toLower();
+    return lower.contains("just a moment") || lower.contains("attention required") || lower.contains("cf-error") ||
+           lower.contains("captcha") || lower.contains("challenge-platform");
+}
+
+HallError HallAPI::classify(QNetworkReply* reply, const QByteArray& body, QString* humanReason)
 {
     const auto error = reply->error();
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+
+    // 401/403 先于通用错误分类：Qt 把它们映射成 AuthenticationRequired / ContentAccessDenied，
+    // 混在 Http 里用户只会看到"站点出错了"，而这两类的恢复动作完全不同（换 key / 过质询）。
+    if (status == 401 || status == 403) {
+        if (status == 403 && looksLikeWaf(body, reply->rawHeader("server"), reply->rawHeader("cf-ray"))) {
+            if (humanReason != nullptr)
+                *humanReason = QCoreApplication::translate(
+                                   "maps", "地图站点前面的防火墙拦下了这次请求（HTTP 403，Cloudflare 质询）。");
+            return HallError::BlockedByWaf;
+        }
+        if (humanReason != nullptr)
+            *humanReason = QCoreApplication::translate(
+                               "maps", "地图站点拒绝了访问密钥（HTTP %1）：公开 anon key 可能已轮换，或读取权限被收紧。")
+                               .arg(status);
+        return HallError::AuthChanged;
+    }
+
     if (error == QNetworkReply::NoError) {
+        if (status >= 400) {
+            if (humanReason != nullptr)
+                *humanReason = QCoreApplication::translate("maps", "%1 返回了错误（HTTP %2）。").arg(reply->url().host()).arg(status);
+            return HallError::Http;
+        }
         return HallError::None;
     }
 
@@ -654,11 +726,11 @@ HallError HallAPI::classify(QNetworkReply* reply, QString* humanReason)
             break;
     }
 
-    if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() >= 400) {
+    if (status >= 400) {
         if (humanReason != nullptr)
             *humanReason = QCoreApplication::translate("maps", "%1 返回了错误（HTTP %2），可能是站点改了接口或 key 轮换了。")
                                .arg(host)
-                               .arg(reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt());
+                               .arg(status);
         return HallError::Http;
     }
 
@@ -679,13 +751,14 @@ void HallAPI::finish(QNetworkReply* reply)
     const QByteArray contentRange = reply->rawHeader("content-range");
 
     QString humanReason;
-    const auto error = classify(reply, &humanReason);
+    const auto error = classify(reply, body, &humanReason);
     const QString errorString = reply->errorString();
     reply->deleteLater();
 
-    if (error == HallError::Blocked && m_transport == Transport::Auto) {
-        // "连接被掐断" = 这条线路的 SNI 被拦，换浏览器通道（它走 ECH）重发这一条。
-        // 成功一次之后 m_browserPreferred 保持为真，同一会话不再先撞一次墙。
+    if ((error == HallError::Blocked || error == HallError::BlockedByWaf) && m_transport == Transport::Auto) {
+        // "连接被掐断" = 这条线路的 SNI 被拦；403 + CF 质询也可能被浏览器过一次。
+        // 换浏览器通道（它走 ECH）重发这一条。成功一次之后 m_browserPreferred 保持为真，
+        // 同一会话不再先撞一次墙。
         sendViaBrowser(m_lastUrl);
         return;
     }
@@ -754,6 +827,12 @@ void HallAPI::handlePayload(const QByteArray& payload, const QByteArray& content
                 m_pending.listRows.append(value);
             m_syncListOffset += page.size();
 
+            // 站方改版时先收手：缺 slug/name 的行写进缓存只会让整个大厅变成"(未命名)"
+            if (looksLikeSchemaChange(m_pending.listRows)) {
+                finishSync(false, tr("地图站点返回的列表缺少 slug / name 字段，接口可能改版了。"));
+                return;
+            }
+
             // 满一页就继续翻，直到拿到不满 1000 行的尾页（上限 5 页 = 5000 张，防异常数据死循环）
             if (page.size() >= 1000 && m_syncListOffset < 5000) {
                 startSyncStep(0);
@@ -764,6 +843,15 @@ void HallAPI::handlePayload(const QByteArray& payload, const QByteArray& content
         }
         case Request::SyncDetails: {
             const auto page = document.array();
+            if (looksLikeSchemaChange(page)) {
+                // 详情字段变了但列表还在：别把整次同步作废，跳过详情继续拿用户/评论
+                if (!m_pending.listRows.isEmpty()) {
+                    startSyncStep(2);
+                    return;
+                }
+                finishSync(false, tr("地图站点返回的详情缺少 slug / 简介字段，接口可能改版了。"));
+                return;
+            }
             for (const auto& value : page)
                 m_pending.detailRows.append(value);
             m_syncDetailOffset += page.size();
@@ -810,8 +898,15 @@ void HallAPI::handlePayload(const QByteArray& payload, const QByteArray& content
                 emit failed(HallError::Parse, QCoreApplication::translate("maps", "搜索结果格式不对。"), document.toJson(QJsonDocument::Compact));
                 return;
             }
+            const auto rows = document.array();
+            if (looksLikeSchemaChange(rows)) {
+                emit failed(HallError::SchemaChanged,
+                            QCoreApplication::translate("maps", "地图站点返回的列表缺少 slug / name 字段，接口可能改版了。"),
+                            QString::fromUtf8(payload.left(240)));
+                return;
+            }
             QList<HallItem> items;
-            for (const auto& value : document.array()) {
+            for (const auto& value : rows) {
                 if (value.isObject())
                     items.append(itemFromJson(value.toObject()));
             }
@@ -829,6 +924,12 @@ void HallAPI::handlePayload(const QByteArray& payload, const QByteArray& content
                 return;
             }
             const auto row = rows.first().toObject();
+            if (textOr(row.value(QStringLiteral("slug"))).isEmpty()) {
+                emit failed(HallError::SchemaChanged,
+                            QCoreApplication::translate("maps", "地图站点返回的详情缺少 slug 字段，接口可能改版了。"),
+                            QString::fromUtf8(payload.left(240)));
+                return;
+            }
             HallDetail detail;
             detail.item = itemFromJson(row);
             detail.item.pageUrl = QStringLiteral("https://www.ctmmaps.com/map/%1").arg(detail.item.slug);
@@ -1098,8 +1199,8 @@ void HallAPI::reviews(const QString& mapUuid, int limit, int offset)
     }
 
     QNetworkRequest request(url);
-    request.setRawHeader("apikey", QByteArray(ANON_KEY));
-    request.setRawHeader("Authorization", QByteArray("Bearer ") + QByteArray(ANON_KEY));
+    request.setRawHeader("apikey", m_anonKey.toUtf8());
+    request.setRawHeader("Authorization", QByteArray("Bearer ") + m_anonKey.toUtf8());
     request.setRawHeader("Accept", "application/json");
     request.setRawHeader("Prefer", "count=exact");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);

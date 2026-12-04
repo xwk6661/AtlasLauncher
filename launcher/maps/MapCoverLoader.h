@@ -131,6 +131,8 @@ class MapCoverLoader : public QObject {
     QString cachePath(const QString& url) const;
     HostMode hostMode(const QString& host) const;
     void setHostMode(const QString& host, HostMode mode);
+    /// 浏览器通道对某个图床是否已在短时熔断期内（连续 403/CF 质询后跳过）
+    bool hostTripped(const QString& host) const;
     QStringList takeBatch();
     QString generatePage(const QStringList& urls) const;
 
@@ -146,6 +148,9 @@ class MapCoverLoader : public QObject {
     QSet<QString> m_bad;
     QHash<QString, int> m_attempts;
     QHash<QString, HostMode> m_hostModes;
+    /// 浏览器通道连续 403/CF 的次数与熔断截止时间（会话级、按时长自愈）
+    QHash<QString, int> m_hostBlockedHits;
+    QHash<QString, qint64> m_hostBlockedUntil;
 
     // 内存缩略图（LRU，避免 1000 张 × 0.5 MB 常驻）
     QHash<QString, QImage> m_memory;

@@ -374,9 +374,14 @@ void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
 
     m_hallEndpoint = new QLineEdit(hallBox);
     m_hallEndpoint->setPlaceholderText(QStringLiteral("https://qtxjbukjyuylqjgiphxs.supabase.co"));
-    m_hallEndpoint->setToolTip(tr("留空则使用官方地址；走反向代理时填基地址。"));
-    m_hallEndpoint->setPlaceholderText(QStringLiteral("https://qtxjbukjyuylqjgiphxs.supabase.co"));
+    m_hallEndpoint->setToolTip(tr("留空则使用随包地址；走反向代理时填基地址。"));
     hallForm->addRow(tr("数据地址"), m_hallEndpoint);
+
+    m_hallAnonKey = new QLineEdit(hallBox);
+    m_hallAnonKey->setPlaceholderText(tr("留空 = 用随包公开密钥"));
+    m_hallAnonKey->setToolTip(tr("站方轮换 anon key 或换反代时填这里；"
+                                 "也可以改数据目录下的 maps/hall-provider.override.json（免编译热修）。"));
+    hallForm->addRow(tr("访问密钥（可选）"), m_hallAnonKey);
 
     /**
      * 传输方式。默认 auto：先走 Qt 网络（有代理时最快），一旦被判"连接被掐断"
@@ -454,7 +459,7 @@ void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
     connect(m_probeButton, &QPushButton::clicked, this, [this] {
         // 先落盘再探测：探测的必须是"这套设置"，不是上一套
         saveSettings();
-        m_hallApi->setEndpoint(m_hallEndpoint->text().trimmed());
+        m_hallApi->reloadProvider();
         m_probeResult->setText(tr("测试中…"));
         m_probeButton->setEnabled(false);
         m_hallApi->probe();
@@ -607,6 +612,7 @@ void MapSettingsWidget::loadSettings()
     m_libraryDir->setText(m_settings->get("MapLibraryDir").toString());
     m_separateHalls->setChecked(m_settings->get("SeparateInstanceHalls").toBool());
     m_hallEndpoint->setText(m_settings->get("MapHallEndpoint").toString());
+    m_hallAnonKey->setText(m_settings->get("MapHallAnonKey").toString());
     m_hallTransport->setCurrentIndex(
         std::max(0, m_hallTransport->findData(m_settings->get("MapHallTransport").toString())));
     m_hallProxyMode->setCurrentIndex(
@@ -649,6 +655,7 @@ void MapSettingsWidget::saveSettings()
     m_settings->set("MapLibraryDir", m_libraryDir->text().trimmed());
     m_settings->set("SeparateInstanceHalls", m_separateHalls->isChecked());
     m_settings->set("MapHallEndpoint", m_hallEndpoint->text().trimmed());
+    m_settings->set("MapHallAnonKey", m_hallAnonKey->text().trimmed());
     m_settings->set("MapHallTransport", m_hallTransport->currentData().toString());
     m_settings->set("MapHallProxyMode", m_hallProxyMode->currentData().toString());
     m_settings->set("MapHallProxyUrl", m_hallProxyUrl->text().trimmed());

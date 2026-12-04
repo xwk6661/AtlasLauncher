@@ -795,6 +795,8 @@ set(MAPS_SOURCES
     maps/JavaRecommend.h
     maps/JavaRecommend.cpp
     maps/HallTypes.h
+    maps/HallProvider.h
+    maps/HallProvider.cpp
     maps/HallProxy.h
     maps/HallProxy.cpp
     maps/BrowserFetch.h
