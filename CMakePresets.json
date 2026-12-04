@@ -40,7 +40,9 @@
             "cacheVariables": {
                 "ENABLE_LTO": "OFF",
                 "Launcher_WARNING_AS_ERROR": "OFF",
-                "Launcher_BUILD_PLATFORM": "Windows-MSVC-CI"
+                "Launcher_BUILD_PLATFORM": "Windows-MSVC-CI",
+                "CMAKE_C_COMPILER": "cl",
+                "CMAKE_CXX_COMPILER": "cl"
             }
         },
         {

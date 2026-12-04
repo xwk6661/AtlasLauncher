@@ -58,6 +58,9 @@ jobs:
         with:
           submodules: recursive
 
+      - name: 进入 MSVC 环境（runner 的 PATH 里有 Strawberry Perl 的 c++.exe，不初始化会误选 GCC）
+        uses: ilammy/msvc-dev-cmd@v1
+
       - name: 安装 Qt ${{ env.QT_VERSION }}（msvc2022_64 + qtnetworkauth）
         uses: jurplel/install-qt-action@v4
         with:
