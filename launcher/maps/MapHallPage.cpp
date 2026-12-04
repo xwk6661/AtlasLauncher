@@ -957,25 +957,6 @@ void MapHallPage::onDetail(const HallDetail& detail)
         });
     }
 
-    // 临时诊断（2026-12-02）：定位「基本信息 / 简介」两张卡之间的空隙为何随实例变化。
-    // 打出每个 item 的 y / 高度、视口与内容高度、滚动值、简介长度 —— 定位完就删。
-    if (m_aboutScroll != nullptr && m_aboutScroll->widget() != nullptr && m_aboutScroll->widget()->layout() != nullptr) {
-        QLayout* body = m_aboutScroll->widget()->layout();
-        QStringList items;
-        for (int i = 0; i < body->count(); ++i) {
-            QLayoutItem* layoutItem = body->itemAt(i);
-            const QRect geo = layoutItem->geometry();
-            items << QStringLiteral("%1[y=%2 h=%3]")
-                         .arg(layoutItem->widget() != nullptr ? QStringLiteral("w") : QStringLiteral("spacer"))
-                         .arg(geo.y())
-                         .arg(geo.height());
-        }
-        qInfo().noquote() << "Hall about diag:" << items.join(QLatin1Char(' ')) << "| viewport"
-                          << m_aboutScroll->viewport()->height() << "widget" << m_aboutScroll->widget()->height()
-                          << "scroll" << m_aboutScroll->verticalScrollBar()->value() << "desc" << description.size()
-                          << "labelH" << m_description->height() << "labelHint" << m_description->sizeHint().height();
-    }
-
     // 简介拿到之后再取评论：HallAPI 同一时刻只允许一个在途请求
     if (m_tabs != nullptr)
         m_tabs->setCurrentIndex(0);

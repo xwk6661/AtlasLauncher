@@ -22,7 +22,10 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <memory>
+
 #include "archive/ArchiveReader.h"
+#include "maps/AgentBootstrap.h"
 #include "maps/MapDiagnostics.h"
 
 /// 「导出诊断包」：收什么、截断怎么标记、不碰什么、zip 能不能读回来
@@ -30,6 +33,8 @@ class MapDiagnosticsTest : public QObject {
     Q_OBJECT
 
    private:
+    std::unique_ptr<QTemporaryDir> m_agentsRoot;
+
     /// 造一个文件（父目录自动建）
     static void writeFile(const QString& path, const QByteArray& data)
     {
@@ -75,6 +80,17 @@ class MapDiagnosticsTest : public QObject {
     }
 
    private slots:
+    /// 诊断包会顺带收 `agents/introskip-*.log`：把释放根钉到临时目录，
+    /// 免得跑测试的机器上真实 `%APPDATA%` 里的日志混进断言（整改 T9）。
+    void initTestCase()
+    {
+        m_agentsRoot = std::make_unique<QTemporaryDir>();
+        QVERIFY(m_agentsRoot->isValid());
+        maps::AgentBootstrap::setAgentsRoot(m_agentsRoot->path());
+    }
+
+    void cleanupTestCase() { maps::AgentBootstrap::setAgentsRoot(QString()); }
+
     /**
      * 日志只收最新 2 份；地图实例的 map.json 全收；普通实例一条不收；焦点实例多收三份。
      */
@@ -202,9 +218,47 @@ class MapDiagnosticsTest : public QObject {
 
         // 便携安装（exe 旁）原样保留 —— 这条路径本身就是排错时要看的信息
         maps::MapDiagnostics::Input portable;
-        portable.dataRoot = QStringLiteral("E:/Program File/AtlasLaucher");
+        portable.dataRoot = QStringLiteral("D:/AtlasPortable");
         const auto portablePlan = maps::MapDiagnostics::plan(portable);
-        QVERIFY(QString::fromUtf8(portablePlan.entries.first().data).contains(QStringLiteral("E:/Program File/AtlasLaucher")));
+        QVERIFY(QString::fromUtf8(portablePlan.entries.first().data).contains(QStringLiteral("D:/AtlasPortable")));
+    }
+
+    /// Agent 释放根可以被注入（便携模式），也可以回落到默认位置（无头单测）
+    void agentsRootIsInjectable()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        maps::AgentBootstrap::setAgentsRoot(dir.path());
+        QCOMPARE(maps::AgentBootstrap::agentsRoot(), dir.path());
+
+        // 清掉注入之后回落到 AppData 下的 agents/（老行为，单测/无 Application 时用）
+        maps::AgentBootstrap::setAgentsRoot(QString());
+        const QString fallback = maps::AgentBootstrap::agentsRoot();
+        QVERIFY2(fallback.endsWith(QStringLiteral("agents")), qPrintable(fallback));
+
+        // 复原成 initTestCase 那个临时根，别把后面的用例带偏
+        maps::AgentBootstrap::setAgentsRoot(m_agentsRoot->path());
+    }
+
+    /// introskip 的日志在 agents/ 下（不在实例目录），诊断包要一起收
+    void collectsIntroskipLogs()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.path();
+        const QString instances = QDir(root).absoluteFilePath(QStringLiteral("instances"));
+        const QString alpha = makeMapInstance(instances, QStringLiteral("Alpha"), QStringLiteral("Alpha"), QStringLiteral("1.20.1"));
+
+        writeFile(QDir(m_agentsRoot->path()).absoluteFilePath(QStringLiteral("introskip-1.20.1.log")),
+                  QByteArrayLiteral("introskip: 已跳过确认页\n"));
+
+        maps::MapDiagnostics::Input input;
+        input.dataRoot = root;
+        input.instanceRoots = { alpha };
+        input.focusInstanceRoot = alpha;
+
+        const auto plan = maps::MapDiagnostics::plan(input);
+        QVERIFY(hasEntry(plan, QStringLiteral("agents/introskip-1.20.1.log")));
     }
 
     /// 关键行只留最后 limit 条，顺序不变

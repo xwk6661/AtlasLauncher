@@ -47,6 +47,8 @@ class MapGalleryWindow : public QMainWindow {
     void importRequested(const QString& archivePath);
     void launchRequested(const QString& instanceId, const QString& worldFolder);
     void instanceOpenRequested(const QString& instanceId);
+    /// 「地图大厅」：宿主（MainWindow）把新建实例对话框开到 CTM 地图页
+    void hallRequested();
 
    private:
     MapGalleryPage* m_page = nullptr;

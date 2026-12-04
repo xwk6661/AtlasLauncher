@@ -505,7 +505,7 @@ bool TranslationsModel::selectLanguage(QString key) const
     bool successful = false;
     /**
      * Atlas: 便携包不带 Qt 安装目录，`QLibraryInfo::TranslationsPath` 指向的是**编译机**上的
-     * Qt（`E:/Program File/Qt/6.8.3/...`），用户机器上根本不存在 —— 于是「确定 / 取消」
+     * Qt（编译机上那个 Qt 安装目录），用户机器上根本不存在 —— 于是「确定 / 取消」
      * 这类 Qt 内置串永远是英文（上游那句 FIXME 说的就是这个）。
      *
      * 现在发布包会把 `qt_zh_CN.qm` 与它依赖的 `qtbase_zh_CN.qm` 一起放进应用自己的

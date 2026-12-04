@@ -94,6 +94,21 @@ class AgentBootstrap : public QObject {
     static bool hasAgentJar();
     static QString agentJarPath();
 
+    /**
+     * Agent jar 与 `introskip-*.log` 的释放目录。
+     *
+     * 默认（没调过 `setAgentsRoot`）回落到 `QStandardPaths::AppDataLocation/agents` ——
+     * 这是无头单测与老版本的行为。**应用启动时必须显式传数据根下的 `agents/`**，
+     * 否则便携版会把 jar 释放到 `%APPDATA%`，违背"便携版数据全在 exe 旁"的承诺
+     * （P2 #31 / 整改 T9）。
+     *
+     * 之所以用显式注入而不是在底层读 `APPLICATION->dataRoot()`：
+     * `AgentBootstrap` 被 `MapArchiveScan_test` 直接链接，加单例依赖等于给底层模块
+     * 反向耦合到 `Application`。
+     */
+    static void setAgentsRoot(const QString& root);
+    static QString agentsRoot();
+
     /// 某个 MC 版本是否有「跳过实验性设置确认页」的签名（`:/agents/introskip.json`）
     static std::optional<IntroSkipRule> introSkipRule(const QString& mcVersion, QString* error = nullptr);
     static bool hasIntroSkipJar();

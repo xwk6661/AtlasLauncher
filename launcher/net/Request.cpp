@@ -100,6 +100,18 @@ auto idleTimeoutMs() -> int
     return fromEnv > 0 ? fromEnv : Request::IDLE_TIMEOUT_MS;
 }
 
+/**
+ * 重试退避的基数（毫秒）。
+ *
+ * 默认 400；`PRISM_NET_RETRY_BACKOFF_MS` 可以改小。单测把它压到几十毫秒，
+ * 把"退避定时器在高负载下被拉长"这条不确定因素从关键路径上挪走（整改 T3）。
+ */
+auto retryBackoffMs() -> int
+{
+    const int fromEnv = qEnvironmentVariableIntValue("PRISM_NET_RETRY_BACKOFF_MS");
+    return fromEnv > 0 ? fromEnv : Request::RETRY_BACKOFF_MS;
+}
+
 }  // namespace
 
 Request::Request() : Request(Spec{}) {}
@@ -691,7 +703,7 @@ auto Request::tryNetworkRetry(QNetworkReply::NetworkError error) -> bool
     // 立刻重置 m_reply 等于在信号派发过程中析构发信号的对象。
     m_networkRetryTimer.setTimerType(Qt::CoarseTimer);
     m_networkRetryTimer.setSingleShot(true);
-    m_networkRetryTimer.start(400 * m_networkRetryCount);
+    m_networkRetryTimer.start(retryBackoffMs() * m_networkRetryCount);
     return true;
 }
 

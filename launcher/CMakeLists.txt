@@ -837,8 +837,6 @@ set(MAPS_SOURCES
     maps/MapGalleryPage.cpp
     maps/MapGalleryWindow.h
     maps/MapGalleryWindow.cpp
-    maps/HallDialog.h
-    maps/HallDialog.cpp
     maps/MapHallPage.h
     maps/MapHallPage.cpp
     maps/LocalLibraryPage.h

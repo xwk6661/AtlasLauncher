@@ -130,6 +130,16 @@ class Request : public Task {
     static constexpr int IDLE_TIMEOUT_MS = 20000;
 
     /**
+     * 重试退避的基数（毫秒）：第 n 次重试等 `BASE * n`。
+     *
+     * 默认 400（→ 400 / 800 / 1200，合计 2.4 秒）；`PRISM_NET_RETRY_BACKOFF_MS`
+     * 可以改。单测把它压到几十毫秒：**真实退避在负载高的机器上会被拉长**，
+     * 与固定 `QSignalSpy::wait(8000)` 的裕度只剩 3 倍，是偶发红灯的来源之一
+     * （2026-12-04 整改 T3）。压缩之后裕度回到两个数量级。
+     */
+    static constexpr int RETRY_BACKOFF_MS = 400;
+
+    /**
      * 已经因为"停滞/龟速"放弃过一次连接之后，空闲窗口缩到这个值（10 秒）。
      *
      * 20 秒是给"第一次、还不知道对面好不好"留的余量；而同一份文件已经被掐过一次，

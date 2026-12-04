@@ -32,6 +32,7 @@
 #include "FileSystem.h"
 #include "MMCZip.h"
 #include "archive/ArchiveWriter.h"
+#include "AgentBootstrap.h"
 
 namespace maps {
 
@@ -134,7 +135,7 @@ QString readText(const QString& path)
  * 文档承诺的是"不含账号"，路径里带出去的名字算同一件事。
  *
  * 只管 `Users` / `home` 这两段（Windows 与 Linux 的标准位置）；
- * 便携安装（`E:/Program File/AtlasLaucher`）原样保留，那本来就是有用信息。
+ * 便携安装（数据根就在 exe 旁，如 `D:/AtlasPortable`）原样保留，那本来就是有用信息。
  */
 QString maskUserPath(const QString& path)
 {
@@ -329,6 +330,25 @@ MapDiagnostics::Plan MapDiagnostics::plan(const Input& input)
             plan.entries.append(entry);
             if (truncated)
                 plan.notes.append(QStringLiteral("%1 只收了尾部（原 %2）").arg(entry.zipPath, humanBytes(sourceBytes)));
+        }
+
+        // introskip 的日志不在实例目录里（它在 agents/ 下，名字带版本 key）：
+        // 1.20+ 卡在确认页时，这份日志才是现场（整改 T9）。
+        const QDir agentsDir(AgentBootstrap::agentsRoot());
+        const auto skipLogs = agentsDir.entryInfoList({ QStringLiteral("introskip-*.log") }, QDir::Files, QDir::Time);
+        for (const QFileInfo& info : skipLogs.mid(0, 3)) {
+            bool truncated = false;
+            qint64 sourceBytes = 0;
+            const QByteArray data = readTail(info.absoluteFilePath(), kFileTailBytes, &truncated, &sourceBytes);
+            if (data.isEmpty())
+                continue;
+            Entry entry;
+            entry.zipPath = QStringLiteral("agents/%1").arg(info.fileName());
+            entry.data = data;
+            entry.truncated = truncated;
+            entry.sourceBytes = sourceBytes;
+            plan.rawBytes += data.size();
+            plan.entries.append(entry);
         }
     }
 

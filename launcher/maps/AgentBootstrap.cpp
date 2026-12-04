@@ -35,6 +35,21 @@
 #include "minecraft/MinecraftInstance.h"
 #include "settings/SettingsObject.h"
 
+// 只为了 GetShortPathNameW：老版 JVM 解析不了 -javaagent 里的中文路径（整改 T9）。
+//
+// **必须放在项目头之后**：`winnt.h` 会把 `OPTIONAL` 之类定义成空宏，而
+// `modplatform/ModIndex.h` 的枚举里正好有个 `OPTIONAL` —— 放在前面会把那个头炸掉。
+// T12（抽离 Windows 平台层）落地时，这个调用要一起搬进 `launcher/maps/platform/`。
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 // 静态库里的 qrc 不会自动注册（与 maps.qrc 同理）。
 // Q_INIT_RESOURCE 必须在全局作用域展开，否则会声明成 maps::qInitResources_agents。
 static void ensureAgentsResources()
@@ -52,10 +67,56 @@ namespace {
 /// Agent 打在日志里的标记前缀
 constexpr const char* AGENT_MARKER = "[mcml-agent]";
 
+/// 应用启动时注入的释放根（空 = 还没注入，走 AppData 回落）
+QString& agentsRootOverride()
+{
+    static QString root;
+    return root;
+}
+
 QString dataRoot()
 {
+    const QString& injected = agentsRootOverride();
+    if (!injected.isEmpty())
+        return injected;
+    // 无头单测 / 老版本：没有 Application 上下文，只能落 AppData
     const QString path = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     return FS::PathCombine(path, "agents");
+}
+
+/**
+ * 老版 JVM 的 `-javaagent:<path>=<args>` 解析不吃非 ASCII 与 `=`/`,`。
+ *
+ * Windows 上优先换成 8.3 短路径（`GetShortPathNameW`）：短名一定是 ASCII 且不含
+ * 分隔符歧义。卷上关了 8.3（`fsutil 8dot3name query` 为 2）时转换失败，
+ * 这时保留原路径并在日志里说清楚 —— 不静默失败，排障才知道该看哪儿。
+ */
+QString agentPathForJvm(const QString& path)
+{
+#ifdef Q_OS_WIN
+    const bool needsShort = std::any_of(path.begin(), path.end(), [](QChar c) {
+        return c.unicode() > 127 || c == QLatin1Char('=') || c == QLatin1Char(',');
+    });
+    if (!needsShort)
+        return path;
+
+    constexpr int kBufferChars = MAX_PATH * 2;
+    const QString native = QDir::toNativeSeparators(path);
+    wchar_t shortBuffer[kBufferChars] = {};
+    const DWORD written = GetShortPathNameW(reinterpret_cast<const wchar_t*>(native.utf16()), shortBuffer,
+                                            static_cast<DWORD>(kBufferChars));
+    if (written > 0 && written < static_cast<DWORD>(kBufferChars)) {
+        const QString shortPath = QString::fromWCharArray(shortBuffer, static_cast<int>(written));
+        qInfo().noquote() << "Agent: javaagent path has non-ASCII characters, using 8.3 short path:" << shortPath;
+        return shortPath;
+    }
+    qWarning().noquote() << "Agent: javaagent path has non-ASCII characters and 8.3 short names are unavailable"
+                         << "(check `fsutil 8dot3name query`) - passing the long path; an old JVM may fail to parse it:"
+                         << native;
+    return native;
+#else
+    return path;
+#endif
 }
 
 QString jarTargetPath()
@@ -112,6 +173,16 @@ QString dotted(const QString& internalName)
 }
 
 }  // namespace
+
+void AgentBootstrap::setAgentsRoot(const QString& root)
+{
+    agentsRootOverride() = root;
+}
+
+QString AgentBootstrap::agentsRoot()
+{
+    return dataRoot();
+}
 
 bool AgentBootstrap::hasAgentJar()
 {
@@ -330,7 +401,9 @@ constexpr const char* MAP_AGENT_PROPERTY = "mapsJavaAgents";
 
 QString agentArgument(const QString& jarPath, const QString& agentArgs)
 {
-    const QString jar = QDir::toNativeSeparators(jarPath);
+    // 老版 JVM（尤其 Java 8）对 -javaagent 里的非 ASCII 与 `=`/`,` 有解析缺陷，
+    // 中文/空格便携目录必须走 8.3 短路径（整改 T9）。
+    const QString jar = agentPathForJvm(jarPath);
     return agentArgs.isEmpty() ? QStringLiteral("-javaagent:%1").arg(jar)
                                : QStringLiteral("-javaagent:%1=%2").arg(jar, agentArgs);
 }
@@ -339,7 +412,7 @@ QString agentArgument(const QString& jarPath, const QString& agentArgs)
 /// 直接作为 argv 元素交给 JVM：不经 JvmArgs 的字符串拼接与二次切分，也不用引号来回转义。
 void setMapAgent(MinecraftInstance* instance, const QString& jarPath, const QString& agentArgs)
 {
-    const QString prefix = QStringLiteral("-javaagent:%1=").arg(QDir::toNativeSeparators(jarPath));
+    const QString prefix = QStringLiteral("-javaagent:%1=").arg(agentPathForJvm(jarPath));
     QStringList agents = instance->property(MAP_AGENT_PROPERTY).toStringList();
     for (int i = agents.size() - 1; i >= 0; --i) {
         if (agents.at(i).startsWith(prefix))

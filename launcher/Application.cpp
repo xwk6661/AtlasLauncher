@@ -127,6 +127,7 @@
 
 // 地图启动器：所有启动入口的统一准备点（见 launch()）
 #include "maps/MapDiskCleanup.h"
+#include "maps/AgentBootstrap.h"
 #include "maps/HallCache.h"
 #include "maps/MapLaunchPrep.h"
 #include "maps/MapPage.h"
@@ -458,6 +459,11 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         return;
     }
     m_dataPath = dataPath;
+
+    // Agent jar 与 introskip 日志的释放根（整改 T9 / P2 #31）：
+    // 便携版必须落在数据根下的 agents/，而不是 %APPDATA%\Atlas\Atlas\agents。
+    // 显式注入而不是让 AgentBootstrap 反查 APPLICATION，避免底层模块反向依赖 Application。
+    maps::AgentBootstrap::setAgentsRoot(FS::PathCombine(dataPath, "agents"));
 
     /*
      * Establish the mechanism for communication with an already running Atlas that uses the same data path.

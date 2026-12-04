@@ -114,7 +114,6 @@
 
 #include "maps/HallAPI.h"
 #include "maps/HallCache.h"
-#include "maps/HallDialog.h"
 #include "maps/InstanceHallUi.h"
 #include "maps/MapArchiveScanner.h"
 #include "maps/MapGalleryPage.h"
@@ -554,13 +553,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         connect(galleryWindowAction, &QAction::triggered, this, &MainWindow::openMapGallery);
         ui->viewMenu->addAction(galleryWindowAction);
 
-        // 大厅：发现地图的唯一入口（只读公开表，下载交给系统浏览器）
+        // 大厅：发现地图的唯一入口。**卡片大厅（MapHallPage）是唯一形态** ——
+        // 旧的表格版 HallDialog 已于 2026-12-04 下线（整改 T11 第一批）：
+        // 这里直接把「新建实例」对话框开到 CTM 地图页，看得见也导得进来。
         auto* hallAction = new QAction(tr("地图大厅…"), this);
         hallAction->setObjectName(QStringLiteral("actionMapHall"));
-        connect(hallAction, &QAction::triggered, this, [this] {
-            maps::HallDialog dialog(this);
-            dialog.exec();
-        });
+        connect(hallAction, &QAction::triggered, this, [this] { addInstanceViaPage(QStringLiteral("ctmmaps")); });
         ui->viewMenu->addAction(hallAction);
     }
 
@@ -3220,6 +3218,8 @@ void MainWindow::openMapGallery()
         m_mapGallery->setAttribute(Qt::WA_DeleteOnClose, false);
         connect(m_mapGallery, &maps::MapGalleryWindow::importRequested, this, &MainWindow::importMapArchive);
         connect(m_mapGallery, &maps::MapGalleryWindow::launchRequested, this, &MainWindow::launchMapInstance);
+        connect(m_mapGallery, &maps::MapGalleryWindow::hallRequested, this,
+                [this] { addInstanceViaPage(QStringLiteral("ctmmaps")); });
         connect(m_mapGallery, &maps::MapGalleryWindow::instanceOpenRequested, this, [this](const QString& instanceId) {
             if (APPLICATION->instances()->getInstanceById(instanceId) != nullptr)
                 instanceActivated(APPLICATION->instances()->getInstanceIndexById(instanceId));

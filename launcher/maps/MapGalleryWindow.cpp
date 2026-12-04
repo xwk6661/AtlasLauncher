@@ -22,7 +22,6 @@
 #include <QStatusBar>
 #include <QToolBar>
 
-#include "HallDialog.h"
 #include "MapGalleryPage.h"
 
 namespace maps {
@@ -43,10 +42,7 @@ MapGalleryWindow::MapGalleryWindow(InstanceList* instances, QWidget* parent) : Q
     connect(importAction, &QAction::triggered, this, &MapGalleryWindow::chooseArchive);
 
     auto* hallAction = toolbar->addAction(tr("地图大厅"));
-    connect(hallAction, &QAction::triggered, this, [this] {
-        HallDialog dialog(this);
-        dialog.exec();
-    });
+    connect(hallAction, &QAction::triggered, this, &MapGalleryWindow::hallRequested);
 
     auto* refreshAction = toolbar->addAction(tr("刷新"));
     connect(refreshAction, &QAction::triggered, m_page, &MapGalleryPage::refresh);

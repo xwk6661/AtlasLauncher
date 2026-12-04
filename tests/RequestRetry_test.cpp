@@ -340,6 +340,18 @@ class RequestRetryTest : public QObject {
     Q_OBJECT
 
    private slots:
+    /**
+     * 整套压掉"时间"这条不确定因素（整改 T3）。
+     *
+     * 真实退避是 400 / 800 / 1200 ms：在负载高的机器上定时器会被拉长，而每条用例的
+     * `QSignalSpy::wait(8000)` 只留了 3 倍裕度 —— 这就是 `RequestRetry_test` 偶发红灯的
+     * 根因。压到 20 ms 之后，退避总共只占几十毫秒，等待上限的裕度变成两个数量级；
+     * 断言看的是"发了几次请求、回到哪个 URL"，与退避长短无关。
+     */
+    void initTestCase() { qputenv("PRISM_NET_RETRY_BACKOFF_MS", "20"); }
+
+    void cleanupTestCase() { qunsetenv("PRISM_NET_RETRY_BACKOFF_MS"); }
+
     void retriesOnlyConnectionLevelErrors()
     {
         using Net::Request;
@@ -858,8 +870,10 @@ class RequestRetryTest : public QObject {
             }
         });
 
-        // 真实的 20 秒窗口在这里没意义：压到 300ms，四条尝试加起来仍然只有几秒
-        ScopedEnv idleWindow("PRISM_NET_IDLE_TIMEOUT_MS", "300");
+        // 真实的 20 秒窗口在这里没意义：压到 800ms，四条尝试加起来约 3.2 秒，
+        // 相对 15 秒的等待上限留了近 5 倍裕度（原来是 300ms —— 机器一忙，连上
+        // 本地 loopback 都可能来不及，socket 计数就对不上了，整改 T3）。
+        ScopedEnv idleWindow("PRISM_NET_IDLE_TIMEOUT_MS", "800");
 
         RealNetworkRequest request(QUrl(QStringLiteral("http://127.0.0.1:%1/blackhole.jar").arg(server.serverPort())),
                                    Net::Request::Option::NoSourceRewrite);
