@@ -94,3 +94,6 @@ program_info/archive/source-2026-11-27/*.jpeg
 # 真实值留在下面这两个未追踪文件里，日常开发靠它们回忆上下文。
 docs/atlas/local-state.md
 .atlas-local.env
+
+# 工作区本地数据（会话记忆等），不属于仓库内容
+.workbuddy/
