@@ -51,6 +51,24 @@ QMutex g_indexMutex;
 QHash<QString, QJsonObject> g_index;
 QDateTime g_indexStamp;
 
+/**
+ * 整份快照的进程内缓存（2026-12-06 加）。
+ *
+ * 为什么必须缓存：`HallCache::load()` 要把 3.6 MB 的 JSON 解析成四张表。本机实测
+ * `QJsonDocument::fromJson` 单次 **43 ms**（见 06 §194），而调用点全在 UI 线程上：
+ * 启动 20 秒后的 `maybeUpdateHallLibrary`、打开大厅页的 `reloadLibrary`、本地库页、
+ * 待确认关联页、`MapLibrary` 的自动关联各一次 —— 每次切页都白卡 40 多毫秒。
+ *
+ * 原来 `warm()` 只把 slug 索引留下、把解析出来的快照丢掉，于是"预热过"和"没预热"
+ * 对 `load()` 毫无区别。现在两份缓存共用一个 mtime：文件没变就返回内存里这份
+ * （QJsonArray 是隐式共享，拷出去不复制数据）；文件被同步流程整体换掉时 mtime 变，
+ * 下一次调用才重新解析。
+ */
+QMutex g_snapshotMutex;
+HallSnapshot g_snapshot;
+QDateTime g_snapshotStamp;
+bool g_snapshotCached = false;
+
 QHash<QString, QJsonObject> buildIndex(const HallSnapshot& snapshot)
 {
     QHash<QString, QJsonObject> built;
@@ -74,6 +92,23 @@ QString HallCache::path()
 
 HallSnapshot HallCache::load()
 {
+    const QFileInfo info(path());
+    if (!info.exists()) {
+        QMutexLocker lock(&g_snapshotMutex);
+        g_snapshot = HallSnapshot{};
+        g_snapshotStamp = QDateTime();
+        g_snapshotCached = false;
+        return {};
+    }
+
+    // 文件没变就直接给内存里那份：43 ms 的解析只在"真的换了文件"时付一次
+    const QDateTime stamp = info.lastModified();
+    {
+        QMutexLocker lock(&g_snapshotMutex);
+        if (g_snapshotCached && stamp == g_snapshotStamp)
+            return g_snapshot;
+    }
+
     HallSnapshot snapshot;
     QFile file(path());
     if (!file.open(QIODevice::ReadOnly))
@@ -93,6 +128,15 @@ HallSnapshot HallCache::load()
     snapshot.detailRows = root.value(QStringLiteral("details")).toArray();
     snapshot.userRows = root.value(QStringLiteral("users")).toArray();
     snapshot.reviewRows = root.value(QStringLiteral("reviews")).toArray();
+
+    // 存的时候仍用读之前那个 stamp：解析期间文件若被换掉，下一次调用会因 mtime
+    // 不同而重新解析，不会把旧内容当成新内容。
+    {
+        QMutexLocker lock(&g_snapshotMutex);
+        g_snapshot = snapshot;
+        g_snapshotStamp = stamp;
+        g_snapshotCached = snapshot.isValid();
+    }
     return snapshot;
 }
 
@@ -140,6 +184,14 @@ bool HallCache::save(const HallSnapshot& snapshot, QString* error)
             *error = file.errorString();
         return false;
     }
+
+    // 刚写进去的就是最新内容：缓存跟着换成这一份，省掉下一次 43 ms 的重新解析
+    {
+        QMutexLocker lock(&g_snapshotMutex);
+        g_snapshot = snapshot;
+        g_snapshotStamp = QFileInfo(target).lastModified();
+        g_snapshotCached = snapshot.isValid();
+    }
     return true;
 }
 
@@ -184,7 +236,11 @@ void HallCache::warm()
             return;
     }
 
+    // load() 会顺带把整份快照放进进程内缓存：预热之后 UI 侧再调 load() 只花一次 stat
     const HallSnapshot snapshot = load();
+    if (!snapshot.isValid())
+        return;
+
     QMutexLocker lock(&g_indexMutex);
     g_index = buildIndex(snapshot);
     g_indexStamp = stamp;
@@ -203,6 +259,12 @@ void HallCache::clear()
     QMutexLocker lock(&g_indexMutex);
     g_index.clear();
     g_indexStamp = QDateTime();
+    {
+        QMutexLocker snapshotLock(&g_snapshotMutex);
+        g_snapshot = HallSnapshot{};
+        g_snapshotStamp = QDateTime();
+        g_snapshotCached = false;
+    }
 }
 
 qint64 HallCache::sizeBytes()

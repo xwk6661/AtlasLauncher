@@ -65,6 +65,15 @@ class HallCache {
    public:
     static QString path();
 
+    /**
+     * 读快照（带进程内缓存）。
+     *
+     * 3.6 MB 的 `QJsonDocument::fromJson` 本机实测 **43 ms**；这份表在 UI 线程上被读的
+     * 地方不少（启动 20 秒后的自动更新检查、打开大厅 / 本地库 / 待确认关联页）。
+     * 所以解析结果按文件 mtime 缓存在进程内：文件没换时只做一次 `lastModified()`，
+     * 返回的 `QJsonArray` 是隐式共享的，不会复制数据。文件被同步流程整体换掉后
+     * mtime 变化，下一次调用重新解析。`warmAsync()` 预热的就是这份缓存 + slug 索引。
+     */
     static HallSnapshot load();
     /// 写盘（原子替换：先写 .part 再 rename，避免半个文件把缓存弄坏）
     static bool save(const HallSnapshot& snapshot, QString* error = nullptr);
