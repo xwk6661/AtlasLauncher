@@ -143,6 +143,27 @@ qint64 HallAPI::libraryBytes() const
 
 void HallAPI::applySnapshot(const HallSnapshot& snapshot)
 {
+    /**
+     * 同一份快照不重复展开。
+     *
+     * `reloadLibrary()` 在**每次打开大厅页**都会调进来（[MapHallPage::openedImpl](../MapHallPage.cpp)），
+     * 而下面这段要把 2298 行转成 `HallItem`、再造三张索引表（详情 / 用户 / 评论），
+     * 本机实测 **20–30 ms**，跑的又是 UI 线程 —— 于是每次点回"大厅"页签都要顿一下。
+     * 快照本身已经按 mtime 缓存（§194），这里只是别再把同一份内容反复翻译一遍。
+     *
+     * 判据：`fetchedAt` + 四张表的行数。`fetchedAt` 是同步收尾时写的
+     * `currentDateTimeUtc()`（`HallAPI` 里 `m_pending.fetchedAt`），每次真正同步都会变；
+     * 行数用来兜住"同一秒内两次同步"这种理论上才有的碰撞。
+     */
+    const bool sameContent = m_snapshot.fetchedAt.isValid() && m_snapshot.fetchedAt == snapshot.fetchedAt
+                             && m_snapshot.listRows.size() == snapshot.listRows.size()
+                             && m_snapshot.detailRows.size() == snapshot.detailRows.size()
+                             && m_snapshot.userRows.size() == snapshot.userRows.size()
+                             && m_snapshot.reviewRows.size() == snapshot.reviewRows.size()
+                             && !m_items.isEmpty();
+    if (sameContent)
+        return;
+
     m_snapshot = snapshot;
     m_detailBySlug.clear();
     m_userById.clear();

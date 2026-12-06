@@ -124,8 +124,10 @@ bool versionAtLeast(const QString& mcVersion, int major, int minor)
 void tryInjectIntroSkip(MinecraftInstance* instance, const MapMeta& meta, MapLaunchPrep::Plan* plan)
 {
     if (!instance->settings()->get("MapSkipExperimentalPrompt").toBool()) {
-        // 关掉开关还不够：上一次启动写进 JvmArgs 的那条会继续生效，得摘掉
-        (void) AgentBootstrap::clearIntroSkip(instance);
+        // 关掉开关还不够：上一次启动写进 JvmArgs 的那条会继续生效，得摘掉。
+        // 摘不掉不影响启动，但那条会一直留在 JvmArgs 里 —— 记一行日志，别让它无声失败。
+        if (const auto cleared = AgentBootstrap::clearIntroSkip(instance); !cleared)
+            qWarning() << "Map intro-skip: 关闭开关后清理 JvmArgs 失败：" << cleared.error();
         return;
     }
 
@@ -133,7 +135,8 @@ void tryInjectIntroSkip(MinecraftInstance* instance, const MapMeta& meta, MapLau
     const auto rule = AgentBootstrap::introSkipRule(meta.version.mcVersion, &error);
     if (!rule) {
         plan->warnings.append(error);
-        (void) AgentBootstrap::clearIntroSkip(instance);
+        if (const auto cleared = AgentBootstrap::clearIntroSkip(instance); !cleared)
+            qWarning() << "Map intro-skip: 没有可用规则，清理旧 JvmArgs 失败：" << cleared.error();
         return;
     }
 

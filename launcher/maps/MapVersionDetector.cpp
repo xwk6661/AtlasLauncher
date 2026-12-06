@@ -249,11 +249,16 @@ MapVersionDetector::NormalizedVersion MapVersionDetector::normalizeVersion(const
     if (cleaned.isEmpty())
         return result;
 
-    // 1) 完全命中
-    if (table.isKnownVersion(cleaned)) {
+    /**
+     * 1) 完全命中。
+     *
+     * 查一次 `entry()` 而不是「先 isKnownVersion 再 entry()->」：后者成立要依赖
+     * 「contains(id) 与 value(id) 永远同生共死」这条隐含约定，而 `->` 一旦落空就是
+     * 对 optional 的空解引用 —— 这条路是**不坏档红线的入口**，宁可多写两行。
+     */
+    if (const auto hit = table.entry(cleaned)) {
         result.value = cleaned;
-        result.kind = table.entry(cleaned)->type == QLatin1String("release") ? QStringLiteral("release")
-                                                                            : QStringLiteral("snapshot");
+        result.kind = hit->type == QLatin1String("release") ? QStringLiteral("release") : QStringLiteral("snapshot");
         return result;
     }
 
@@ -272,11 +277,11 @@ MapVersionDetector::NormalizedVersion MapVersionDetector::normalizeVersion(const
         fragments.append(it.next().captured(0));
 
     for (const auto& fragment : fragments) {
-        if (!table.isKnownVersion(fragment))
-            continue;
+        const auto hit = table.entry(fragment);
+        if (!hit)
+            continue;  // 对照表里没有：不是这个片段
         result.value = fragment;
-        result.kind = table.entry(fragment)->type == QLatin1String("release") ? QStringLiteral("release")
-                                                                             : QStringLiteral("snapshot");
+        result.kind = hit->type == QLatin1String("release") ? QStringLiteral("release") : QStringLiteral("snapshot");
         result.note = QStringLiteral("从 \"%1\" 中提取到 %2").arg(cleaned, fragment);
         return result;
     }
