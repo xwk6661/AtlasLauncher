@@ -2,7 +2,7 @@ name: CI
 
 # 两道门禁（整改 T5）：
 #   docs-and-hygiene      文档链接 / § 引用 / 调试残留 / 本机隐私路径 / 词表 / 符号表结构 —— 1 分钟内出结果
-#   build-and-test-win64  在干净的 windows-latest 上真的编一遍、跑一遍 38 个套件 —— 顺带验通 BUILDING.md
+#   build-and-test-win64  在干净的 windows-latest 上真的编一遍、跑一遍 39 个套件 —— 顺带验通 BUILDING.md
 #
 # 为什么不在这里开 LTO 与 -Werror：MSVC 镜像每月都可能换版本，一个新增警告就会把
 # 非业务改动染红；LTO 又会让链接时间翻倍。`win-ci` 预设里这两个都关掉，
