@@ -274,12 +274,8 @@ void MapHallPage::openedImpl()
         m_dialog->setSuggestedPack(m_dialog->instName(), nullptr);
 }
 
-void MapHallPage::buildUi()
+void MapHallPage::buildFilterBar(QVBoxLayout* root)
 {
-    auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(6);
-
     // ── 搜索与筛选 ──
     m_search = new QLineEdit(this);
     m_search->setPlaceholderText(tr("搜索地图名 / 系列 / 作者（留空 = 最新发布）"));
@@ -331,7 +327,7 @@ void MapHallPage::buildUi()
     filterTop->addWidget(m_search, 1);
     filterTop->addWidget(go);
     filterTop->addWidget(m_syncButton);
-    layout->addLayout(filterTop);
+    root->addLayout(filterTop);
 
     auto* filterRow = new QHBoxLayout();
     filterRow->setSpacing(6);
@@ -341,8 +337,30 @@ void MapHallPage::buildUi()
     filterRow->addWidget(m_length);
     filterRow->addWidget(m_year);
     filterRow->addWidget(m_resetFilters);
-    layout->addLayout(filterRow);
+    root->addLayout(filterRow);
 
+    connect(go, &QPushButton::clicked, this, &MapHallPage::startSearch);
+    connect(m_search, &QLineEdit::returnPressed, this, &MapHallPage::startSearch);
+    connect(m_sort, &QComboBox::currentIndexChanged, this, [this](int) { startSearch(); });
+    connect(m_series, &QComboBox::currentIndexChanged, this, [this](int) { startSearch(); });
+    connect(m_difficulty, &QComboBox::currentIndexChanged, this, [this](int) { startSearch(); });
+    connect(m_length, &QComboBox::currentIndexChanged, this, [this](int) { startSearch(); });
+    connect(m_year, &QComboBox::currentIndexChanged, this, [this](int) { startSearch(); });
+    connect(m_resetFilters, &QToolButton::clicked, this, [this] {
+        // 只挡信号会漏掉"搜索词被清空"的联动，直接逐个改完再统一搜一次
+        const QSignalBlocker b1(m_sort), b2(m_series), b3(m_difficulty), b4(m_length), b5(m_year);
+        m_search->clear();
+        m_sort->setCurrentIndex(0);
+        m_series->setCurrentIndex(0);
+        m_difficulty->setCurrentIndex(0);
+        m_length->setCurrentIndex(0);
+        m_year->setCurrentIndex(0);
+        startSearch();
+    });
+}
+
+void MapHallPage::buildOfflineBanner(QVBoxLayout* root)
+{
     /**
      * 离线只读横幅（整改 T6）：在线刷新失败但本地缓存还在时出现。
      * 不弹失败面板、不清缓存 —— 明确告诉用户"现在用的是哪天的数据"，
@@ -366,7 +384,7 @@ void MapHallPage::buildUi()
     offlineLayout->addWidget(offlineRetry);
     offlineLayout->addWidget(offlineSettings);
     m_offlineBanner->setVisible(false);
-    layout->addWidget(m_offlineBanner);
+    root->addWidget(m_offlineBanner);
 
     connect(offlineRetry, &QPushButton::clicked, this, [this] {
         // 用户可能刚打开代理：先让出口重新探活，再整库刷新
@@ -377,10 +395,11 @@ void MapHallPage::buildUi()
         APPLICATION->ShowGlobalSettings(this, QStringLiteral("map-settings"));
         HallAPI::invalidateProxyCache();
     });
+}
 
+void MapHallPage::buildListAndFailurePanel(QSplitter* splitter)
+{
     // ── 列表 + 详情 ──
-    auto* splitter = new QSplitter(Qt::Horizontal, this);
-
     m_leftStack = new QStackedWidget(splitter);
 
     m_list = new QListWidget(m_leftStack);
@@ -513,13 +532,11 @@ void MapHallPage::buildUi()
     m_leftStack->addWidget(m_failBox);
     splitter->addWidget(m_leftStack);
 
-    auto* detail = new QWidget(splitter);
-    m_detailPanel = detail;
-    detail->setMinimumWidth(320);
-    auto* detailLayout = new QVBoxLayout(detail);
-    detailLayout->setContentsMargins(10, 6, 4, 4);
-    detailLayout->setSpacing(ui::kSpaceS);
+    connect(m_list, &QListWidget::currentRowChanged, this, &MapHallPage::showRow);
+}
 
+void MapHallPage::buildDetailHeader(QWidget* detail, QVBoxLayout* detailLayout)
+{
     /**
      * 头部：缩略图 + 标题，横排。
      *
@@ -562,11 +579,10 @@ void MapHallPage::buildUi()
 
     head->addLayout(headText, 1);
     detailLayout->addLayout(head);
+}
 
-    // ── 简介 / 评论 两个页签：各自独立滚动，谁也挤不着谁 ──
-    m_tabs = new QTabWidget(detail);
-    m_tabs->setDocumentMode(true);
-
+QWidget* MapHallPage::buildAboutTab()
+{
     /**
      * 「简介」：与实例「地图 → 简介」同款 —— 写基本信息的卡片 + 写正文的卡片，
      * 整页一个滚动区（以前正文单独套一个滚动框，和属性区互相抢高度）。
@@ -612,8 +628,11 @@ void MapHallPage::buildUi()
     aboutScroll->setWidget(aboutBody);
     aboutLayout->addWidget(aboutScroll, 1);
 
-    m_tabs->addTab(about, tr("简介"));
+    return about;
+}
 
+QWidget* MapHallPage::buildReviewsTab()
+{
     auto* reviewsTab = new QWidget(m_tabs);
     auto* reviewsLayout = new QVBoxLayout(reviewsTab);
     reviewsLayout->setContentsMargins(ui::pageMargins());
@@ -637,9 +656,16 @@ void MapHallPage::buildUi()
     m_reviewMore->setVisible(false);
     reviewsLayout->addWidget(m_reviewMore);
 
-    m_tabs->addTab(reviewsTab, tr("评论"));
-    m_reviewsTabIndex = m_tabs->count() - 1;
+    connect(m_reviewMore, &QPushButton::clicked, this, [this] {
+        if (!m_reviewMapUuid.isEmpty())
+            requestReviews(m_reviews.size());
+    });
 
+    return reviewsTab;
+}
+
+QWidget* MapHallPage::buildMineTab()
+{
     // 「我的」：本机视角 —— 哪张实例关联了这张图、它的评分笔记与游玩记录
     // 「我的」：与实例「地图 → 我的」同款卡片列表，内容随选中项重建
     auto* mineTab = new QWidget(m_tabs);
@@ -660,10 +686,11 @@ void MapHallPage::buildUi()
     mineScroll->setWidget(m_mineBody);
     mineLayout->addWidget(mineScroll, 1);
 
-    m_tabs->addTab(mineTab, tr("我的"));
+    return mineTab;
+}
 
-    detailLayout->addWidget(m_tabs, 1);
-
+void MapHallPage::buildDetailActions(QWidget* detail, QVBoxLayout* detailLayout)
+{
     auto* actions = new QHBoxLayout();
     // 「从本地库导入」排第一：库里已经有这张图时，它才是玩家真正想点的那个
     m_localImport = new QPushButton(tr("从本地库导入"), detail);
@@ -682,44 +709,6 @@ void MapHallPage::buildUi()
     m_hint->setEnabled(false);
     detailLayout->addWidget(m_hint);
 
-    splitter->addWidget(detail);
-    splitter->setStretchFactor(0, 3);
-    splitter->setStretchFactor(1, 2);
-    layout->addWidget(splitter, 1);
-
-    m_status = new QLabel(this);
-    m_status->setWordWrap(true);
-    layout->addWidget(m_status);
-
-    m_loadMore = new QPushButton(tr("加载更多…"), this);
-    m_loadMore->setVisible(false);
-    layout->addWidget(m_loadMore);
-
-    connect(go, &QPushButton::clicked, this, &MapHallPage::startSearch);
-    connect(m_search, &QLineEdit::returnPressed, this, &MapHallPage::startSearch);
-    connect(m_sort, &QComboBox::currentIndexChanged, this, [this](int) { startSearch(); });
-    connect(m_series, &QComboBox::currentIndexChanged, this, [this](int) { startSearch(); });
-    connect(m_difficulty, &QComboBox::currentIndexChanged, this, [this](int) { startSearch(); });
-    connect(m_length, &QComboBox::currentIndexChanged, this, [this](int) { startSearch(); });
-    connect(m_year, &QComboBox::currentIndexChanged, this, [this](int) { startSearch(); });
-    connect(m_resetFilters, &QToolButton::clicked, this, [this] {
-        // 只挡信号会漏掉"搜索词被清空"的联动，直接逐个改完再统一搜一次
-        const QSignalBlocker b1(m_sort), b2(m_series), b3(m_difficulty), b4(m_length), b5(m_year);
-        m_search->clear();
-        m_sort->setCurrentIndex(0);
-        m_series->setCurrentIndex(0);
-        m_difficulty->setCurrentIndex(0);
-        m_length->setCurrentIndex(0);
-        m_year->setCurrentIndex(0);
-        startSearch();
-    });
-    connect(m_loadMore, &QPushButton::clicked, this, &MapHallPage::loadMore);
-    connect(m_reviewMore, &QPushButton::clicked, this, [this] {
-        if (!m_reviewMapUuid.isEmpty())
-            requestReviews(m_reviews.size());
-    });
-    connect(m_list, &QListWidget::currentRowChanged, this, &MapHallPage::showRow);
-
     connect(openButton, &QPushButton::clicked, this, [this] {
         const QString url = currentDownloadUrl();
         if (url.isEmpty()) {
@@ -733,7 +722,64 @@ void MapHallPage::buildUi()
     });
     connect(pickButton, &QPushButton::clicked, this, &MapHallPage::pickLocalArchive);
     connect(m_localImport, &QPushButton::clicked, this, &MapHallPage::onImportLocalClicked);
+}
 
+void MapHallPage::buildDetailPanel(QSplitter* splitter)
+{
+    auto* detail = new QWidget(splitter);
+    m_detailPanel = detail;
+    detail->setMinimumWidth(320);
+    auto* detailLayout = new QVBoxLayout(detail);
+    detailLayout->setContentsMargins(10, 6, 4, 4);
+    detailLayout->setSpacing(ui::kSpaceS);
+
+    buildDetailHeader(detail, detailLayout);
+
+    // ── 简介 / 评论 / 我的 三个页签：各自独立滚动，谁也挤不着谁 ──
+    m_tabs = new QTabWidget(detail);
+    m_tabs->setDocumentMode(true);
+
+    m_tabs->addTab(buildAboutTab(), tr("简介"));
+    m_tabs->addTab(buildReviewsTab(), tr("评论"));
+    m_reviewsTabIndex = m_tabs->count() - 1;
+    m_tabs->addTab(buildMineTab(), tr("我的"));
+
+    detailLayout->addWidget(m_tabs, 1);
+    buildDetailActions(detail, detailLayout);
+
+    splitter->addWidget(detail);
+}
+
+void MapHallPage::buildStatusBar(QVBoxLayout* root)
+{
+    m_status = new QLabel(this);
+    m_status->setWordWrap(true);
+    root->addWidget(m_status);
+
+    m_loadMore = new QPushButton(tr("加载更多…"), this);
+    m_loadMore->setVisible(false);
+    root->addWidget(m_loadMore);
+
+    connect(m_loadMore, &QPushButton::clicked, this, &MapHallPage::loadMore);
+}
+
+void MapHallPage::buildUi()
+{
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(6);
+
+    buildFilterBar(layout);
+    buildOfflineBanner(layout);
+
+    auto* splitter = new QSplitter(Qt::Horizontal, this);
+    buildListAndFailurePanel(splitter);
+    buildDetailPanel(splitter);
+    splitter->setStretchFactor(0, 3);
+    splitter->setStretchFactor(1, 2);
+    layout->addWidget(splitter, 1);
+
+    buildStatusBar(layout);
     m_status->setText(tr("数据来自 CTMMaps；下载交给浏览器"));
 }
 

@@ -37,7 +37,9 @@ class QListWidget;
 class QPushButton;
 class QResizeEvent;
 class QScrollArea;
+class QSplitter;
 class QStackedWidget;
+class QVBoxLayout;
 class QAction;
 class QToolButton;
 
@@ -74,6 +76,17 @@ class MapHallPage : public QWidget, public BasePage {
 
    private:
     void buildUi();
+    /// buildUi 的五个段落：创建顺序与信号连接原样保留，便于逐块定位
+    void buildFilterBar(QVBoxLayout* root);
+    void buildOfflineBanner(QVBoxLayout* root);
+    void buildListAndFailurePanel(QSplitter* splitter);
+    void buildDetailPanel(QSplitter* splitter);
+    void buildDetailHeader(QWidget* detail, QVBoxLayout* detailLayout);
+    QWidget* buildAboutTab();
+    QWidget* buildReviewsTab();
+    QWidget* buildMineTab();
+    void buildDetailActions(QWidget* detail, QVBoxLayout* detailLayout);
+    void buildStatusBar(QVBoxLayout* root);
     /// 按当前宽度把「简介」标签的高度钉死：QLabel 的 wordWrap 高度传不到卡片外面
     void syncDescriptionHeight();
     void startSearch();

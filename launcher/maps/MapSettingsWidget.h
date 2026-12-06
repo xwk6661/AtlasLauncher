@@ -62,6 +62,12 @@ class MapSettingsWidget : public QWidget {
    private:
     void buildBehaviorGroup(QWidget* parent, QVBoxLayout* layout);
     void buildGlobalGroups(QWidget* parent, QVBoxLayout* layout);
+    /// buildGlobalGroups 的五个设置组
+    void buildHallsGroup(QWidget* parent, QVBoxLayout* layout);
+    void buildLibraryGroup(QWidget* parent, QVBoxLayout* layout);
+    void buildHallGroup(QWidget* parent, QVBoxLayout* layout);
+    void buildConsoleTabsGroup(QWidget* parent, QVBoxLayout* layout);
+    void buildDiagnosticsGroup(QWidget* parent, QVBoxLayout* layout);
     /// 实例作用域才有：按该实例的 MC 版本推荐/设定 Java
     void buildJavaGroup(QWidget* parent, QVBoxLayout* layout);
     void refreshJavaChoices();

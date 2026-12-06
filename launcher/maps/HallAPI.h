@@ -26,6 +26,7 @@
 #include "HallCache.h"
 #include "HallTypes.h"
 
+class QJsonDocument;
 class QNetworkAccessManager;
 class QNetworkReply;
 
@@ -188,6 +189,18 @@ class HallAPI : public QObject {
     void sendViaBrowser(const QUrl& url);
     /// 解析 JSON（网络通道与浏览器通道共用）
     void handlePayload(const QByteArray& body, const QByteArray& contentRange);
+    /// 同步四步（列表 / 详情 / 用户名 / 评论）共用同一个失败判定
+    bool isSyncRequest() const;
+    void handlePostgrestError(const QJsonObject& object, const QByteArray& payload);
+    void handleSyncList(const QJsonDocument& document);
+    void handleSyncDetails(const QJsonDocument& document);
+    void handleSyncUsers(const QJsonDocument& document);
+    void handleSyncReviews(const QJsonDocument& document);
+    void handleSearch(const QJsonDocument& document, const QByteArray& payload);
+    void handleDetail(const QJsonDocument& document, const QByteArray& payload);
+    void handleReviews(const QJsonDocument& document, const QByteArray& contentRange);
+    void handleUsers(const QJsonDocument& document);
+    void handleFacets(const QJsonDocument& document);
     static HallError classify(QNetworkReply* reply, const QByteArray& body, QString* humanReason);
     /// WAF / Cloudflare 质询的判据：cf-ray 头、server 头、页面特征串，三者任一命中
     static bool looksLikeWaf(const QByteArray& body, const QByteArray& server, const QByteArray& cfRay);

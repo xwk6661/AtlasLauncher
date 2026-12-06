@@ -639,8 +639,7 @@ void HallAPI::finish(QNetworkReply* reply)
     }
     if (error != HallError::None) {
         // 同步过程中的失败要回到「更新数据」按钮，不是大厅失败面板
-        if (m_kind == Request::SyncList || m_kind == Request::SyncDetails || m_kind == Request::SyncUsers ||
-            m_kind == Request::SyncReviews) {
+        if (isSyncRequest()) {
             /**
              * 同步阶段某一步失败：只要列表已经拿到了，就别整批作废 —— 用已有数据落盘，
              * 缺的详情/评论按需回落网络。四步里任何一步都失败时才报告失败。
@@ -657,6 +656,203 @@ void HallAPI::finish(QNetworkReply* reply)
     }
 
     handlePayload(body, contentRange);
+}
+
+bool HallAPI::isSyncRequest() const
+{
+    return m_kind == Request::SyncList || m_kind == Request::SyncDetails || m_kind == Request::SyncUsers || m_kind == Request::SyncReviews;
+}
+
+/// PostgREST 的错误体也是合法 JSON：{code, message}。单独拦下来，别让它走到"格式不对"
+void HallAPI::handlePostgrestError(const QJsonObject& object, const QByteArray& payload)
+{
+    const QString message = tr("地图站点返回了错误：%1").arg(object.value(QStringLiteral("message")).toString());
+    if (isSyncRequest()) {
+        // 同步阶段某一步失败：只要列表已经拿到了，就用已有数据落盘
+        if (!m_pending.listRows.isEmpty()) {
+            startSyncStep(4);
+            return;
+        }
+        finishSync(false, message);
+        return;
+    }
+    emit failed(HallError::Http, message, QString::fromUtf8(payload.left(240)));
+}
+
+void HallAPI::handleSyncList(const QJsonDocument& document)
+{
+    const auto page = document.array();
+    for (const auto& value : page)
+        m_pending.listRows.append(value);
+    m_syncListOffset += page.size();
+
+    // 站方改版时先收手：缺 slug/name 的行写进缓存只会让整个大厅变成"(未命名)"
+    if (HallJsonParser::looksLikeSchemaChange(m_pending.listRows)) {
+        finishSync(false, tr("地图站点返回的列表缺少 slug / name 字段，接口可能改版了。"));
+        return;
+    }
+
+    // 满一页就继续翻，直到拿到不满 1000 行的尾页（上限 5 页 = 5000 张，防异常数据死循环）
+    if (page.size() >= 1000 && m_syncListOffset < 5000) {
+        startSyncStep(0);
+        return;
+    }
+    startSyncStep(1);
+}
+
+void HallAPI::handleSyncDetails(const QJsonDocument& document)
+{
+    const auto page = document.array();
+    if (HallJsonParser::looksLikeSchemaChange(page)) {
+        // 详情字段变了但列表还在：别把整次同步作废，跳过详情继续拿用户/评论
+        if (!m_pending.listRows.isEmpty()) {
+            startSyncStep(2);
+            return;
+        }
+        finishSync(false, tr("地图站点返回的详情缺少 slug / 简介字段，接口可能改版了。"));
+        return;
+    }
+    for (const auto& value : page)
+        m_pending.detailRows.append(value);
+    m_syncDetailOffset += page.size();
+
+    // 覆盖检查：列表里所有 slug 都有详情了才收工（上限 3 页，防止异常数据死循环）。
+    // 列表现在有 2287 行，逐条去 detailRows 里线性找是 2287² 次字符串比较 ——
+    // 先建一次 slug 集合，退化成 O(n)。
+    const bool coversAll = [this] {
+        QSet<QString> detailSlugs;
+        detailSlugs.reserve(m_pending.detailRows.size());
+        for (const auto& detail : m_pending.detailRows) {
+            const QString slug = textOf(detail.toObject().value(QStringLiteral("slug")));
+            if (!slug.isEmpty())
+                detailSlugs.insert(slug);
+        }
+        for (const auto& value : m_pending.listRows) {
+            const QString slug = textOf(value.toObject().value(QStringLiteral("slug")));
+            if (slug.isEmpty())
+                continue;
+            if (!detailSlugs.contains(slug))
+                return false;
+        }
+        return true;
+    }();
+
+    if (!coversAll && page.size() >= 1000 && m_syncDetailOffset < 3000) {
+        startSyncStep(1);  // 同一步再翻一页
+        return;
+    }
+    startSyncStep(2);
+}
+
+void HallAPI::handleSyncUsers(const QJsonDocument& document)
+{
+    m_pending.userRows = document.array();
+    startSyncStep(3);
+}
+
+void HallAPI::handleSyncReviews(const QJsonDocument& document)
+{
+    m_pending.reviewRows = document.array();
+    startSyncStep(4);
+}
+
+void HallAPI::handleSearch(const QJsonDocument& document, const QByteArray& payload)
+{
+    if (!document.isArray()) {
+        emit failed(HallError::Parse, QCoreApplication::translate("maps", "搜索结果格式不对。"), document.toJson(QJsonDocument::Compact));
+        return;
+    }
+    const auto rows = document.array();
+    if (HallJsonParser::looksLikeSchemaChange(rows)) {
+        emit failed(HallError::SchemaChanged,
+                    QCoreApplication::translate("maps", "地图站点返回的列表缺少 slug / name 字段，接口可能改版了。"),
+                    QString::fromUtf8(payload.left(240)));
+        return;
+    }
+    QList<HallItem> items;
+    for (const auto& value : rows) {
+        if (value.isObject())
+            items.append(HallJsonParser::itemFromRow(value.toObject()));
+    }
+    if (items.isEmpty())
+        emit failed(HallError::Empty, QCoreApplication::translate("maps", "没有符合条件的地图，换个关键词或放宽筛选试试。"), {});
+    else
+        emit searchDone(items);
+}
+
+void HallAPI::handleDetail(const QJsonDocument& document, const QByteArray& payload)
+{
+    const auto rows = document.array();
+    if (rows.isEmpty()) {
+        emit failed(HallError::Empty, QCoreApplication::translate("maps", "找不到这张地图的详情（可能已下架）。"), {});
+        return;
+    }
+    const auto row = rows.first().toObject();
+    if (textOf(row.value(QStringLiteral("slug"))).isEmpty()) {
+        emit failed(HallError::SchemaChanged, QCoreApplication::translate("maps", "地图站点返回的详情缺少 slug 字段，接口可能改版了。"),
+                    QString::fromUtf8(payload.left(240)));
+        return;
+    }
+    HallDetail detail;
+    detail.item = HallJsonParser::itemFromRow(row);
+    detail.item.pageUrl = QStringLiteral("https://www.ctmmaps.com/map/%1").arg(detail.item.slug);
+    HallJsonParser::applyDetailFields(detail, row);
+
+    emit detailDone(detail);
+}
+
+void HallAPI::handleReviews(const QJsonDocument& document, const QByteArray& contentRange)
+{
+    if (!document.isArray()) {
+        emit failed(HallError::Parse, QCoreApplication::translate("maps", "评论数据格式不对。"), {});
+        return;
+    }
+    QList<HallReview> rows;
+    QList<QJsonObject> rawRows;
+    for (const auto& value : document.array()) {
+        if (!value.isObject())
+            continue;
+        rawRows.append(value.toObject());
+        rows.append(HallJsonParser::reviewFromRow(value.toObject(), m_userById));
+    }
+
+    /**
+     * 把这次拉到的并进按图索引：同一张图翻第二页时就命中本地，不再起浏览器。
+     * 按 ledger_uuid 去重，避免翻页重复。
+     */
+    if (!m_lastReviewsMapUuid.isEmpty() && !rawRows.isEmpty()) {
+        auto& bucket = m_reviewRowsByMap[m_lastReviewsMapUuid];
+        for (const auto& row : rawRows) {
+            const QString id = textOf(row.value(QStringLiteral("ledger_uuid")));
+            bool exists = false;
+            for (const auto& known : bucket) {
+                if (textOf(known.value(QStringLiteral("ledger_uuid"))) == id) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists)
+                bucket.append(row);
+        }
+    }
+
+    const int total = HallJsonParser::totalFromContentRange(contentRange);
+    emit reviewsDone(rows, total, total >= 0, m_reviewOffset);
+}
+
+void HallAPI::handleUsers(const QJsonDocument& document)
+{
+    if (!document.isArray()) {
+        // 不是数组说明接口变了；给空名字让界面继续显示「匿名玩家」，别整个失败
+        emit userNamesDone({});
+        return;
+    }
+    emit userNamesDone(HallJsonParser::userNamesFromRows(document.array()));
+}
+
+void HallAPI::handleFacets(const QJsonDocument& document)
+{
+    emit facetsDone(HallJsonParser::facetsFromRows(document.array()));
 }
 
 void HallAPI::handlePayload(const QByteArray& payload, const QByteArray& contentRange)
@@ -679,194 +875,39 @@ void HallAPI::handlePayload(const QByteArray& payload, const QByteArray& content
     if (document.isObject()) {
         const auto object = document.object();
         if (object.contains(QStringLiteral("message")) && object.contains(QStringLiteral("code"))) {
-            if (m_kind == Request::SyncList || m_kind == Request::SyncDetails || m_kind == Request::SyncUsers ||
-                m_kind == Request::SyncReviews) {
-                if (!m_pending.listRows.isEmpty()) {
-                    startSyncStep(4);
-                    return;
-                }
-                finishSync(false, tr("地图站点返回了错误：%1").arg(object.value(QStringLiteral("message")).toString()));
-                return;
-            }
-            emit failed(HallError::Http,
-                        tr("地图站点返回了错误：%1").arg(object.value(QStringLiteral("message")).toString()),
-                        QString::fromUtf8(payload.left(240)));
+            handlePostgrestError(object, payload);
             return;
         }
     }
 
     switch (m_kind) {
-        case Request::SyncList: {
-            const auto page = document.array();
-            for (const auto& value : page)
-                m_pending.listRows.append(value);
-            m_syncListOffset += page.size();
-
-            // 站方改版时先收手：缺 slug/name 的行写进缓存只会让整个大厅变成"(未命名)"
-            if (HallJsonParser::looksLikeSchemaChange(m_pending.listRows)) {
-                finishSync(false, tr("地图站点返回的列表缺少 slug / name 字段，接口可能改版了。"));
-                return;
-            }
-
-            // 满一页就继续翻，直到拿到不满 1000 行的尾页（上限 5 页 = 5000 张，防异常数据死循环）
-            if (page.size() >= 1000 && m_syncListOffset < 5000) {
-                startSyncStep(0);
-                return;
-            }
-            startSyncStep(1);
+        case Request::SyncList:
+            handleSyncList(document);
             return;
-        }
-        case Request::SyncDetails: {
-            const auto page = document.array();
-            if (HallJsonParser::looksLikeSchemaChange(page)) {
-                // 详情字段变了但列表还在：别把整次同步作废，跳过详情继续拿用户/评论
-                if (!m_pending.listRows.isEmpty()) {
-                    startSyncStep(2);
-                    return;
-                }
-                finishSync(false, tr("地图站点返回的详情缺少 slug / 简介字段，接口可能改版了。"));
-                return;
-            }
-            for (const auto& value : page)
-                m_pending.detailRows.append(value);
-            m_syncDetailOffset += page.size();
-
-            // 覆盖检查：列表里所有 slug 都有详情了才收工（上限 3 页，防止异常数据死循环）。
-            // 列表现在有 2287 行，逐条去 detailRows 里线性找是 2287² 次字符串比较 ——
-            // 先建一次 slug 集合，退化成 O(n)。
-            const bool coversAll = [this] {
-                QSet<QString> detailSlugs;
-                detailSlugs.reserve(m_pending.detailRows.size());
-                for (const auto& detail : m_pending.detailRows) {
-                    const QString slug = textOf(detail.toObject().value(QStringLiteral("slug")));
-                    if (!slug.isEmpty())
-                        detailSlugs.insert(slug);
-                }
-                for (const auto& value : m_pending.listRows) {
-                    const QString slug = textOf(value.toObject().value(QStringLiteral("slug")));
-                    if (slug.isEmpty())
-                        continue;
-                    if (!detailSlugs.contains(slug))
-                        return false;
-                }
-                return true;
-            }();
-
-            if (!coversAll && page.size() >= 1000 && m_syncDetailOffset < 3000) {
-                startSyncStep(1);  // 同一步再翻一页
-                return;
-            }
-            startSyncStep(2);
+        case Request::SyncDetails:
+            handleSyncDetails(document);
             return;
-        }
         case Request::SyncUsers:
-            m_pending.userRows = document.array();
-            startSyncStep(3);
+            handleSyncUsers(document);
             return;
         case Request::SyncReviews:
-            m_pending.reviewRows = document.array();
-            startSyncStep(4);
+            handleSyncReviews(document);
             return;
-
-        case Request::Search: {
-            if (!document.isArray()) {
-                emit failed(HallError::Parse, QCoreApplication::translate("maps", "搜索结果格式不对。"), document.toJson(QJsonDocument::Compact));
-                return;
-            }
-            const auto rows = document.array();
-            if (HallJsonParser::looksLikeSchemaChange(rows)) {
-                emit failed(HallError::SchemaChanged,
-                            QCoreApplication::translate("maps", "地图站点返回的列表缺少 slug / name 字段，接口可能改版了。"),
-                            QString::fromUtf8(payload.left(240)));
-                return;
-            }
-            QList<HallItem> items;
-            for (const auto& value : rows) {
-                if (value.isObject())
-                    items.append(HallJsonParser::itemFromRow(value.toObject()));
-            }
-            if (items.isEmpty())
-                emit failed(HallError::Empty, QCoreApplication::translate("maps", "没有符合条件的地图，换个关键词或放宽筛选试试。"), {});
-            else
-                emit searchDone(items);
+        case Request::Search:
+            handleSearch(document, payload);
             return;
-        }
-
-        case Request::Detail: {
-            const auto rows = document.array();
-            if (rows.isEmpty()) {
-                emit failed(HallError::Empty, QCoreApplication::translate("maps", "找不到这张地图的详情（可能已下架）。"), {});
-                return;
-            }
-            const auto row = rows.first().toObject();
-            if (textOf(row.value(QStringLiteral("slug"))).isEmpty()) {
-                emit failed(HallError::SchemaChanged,
-                            QCoreApplication::translate("maps", "地图站点返回的详情缺少 slug 字段，接口可能改版了。"),
-                            QString::fromUtf8(payload.left(240)));
-                return;
-            }
-            HallDetail detail;
-            detail.item = HallJsonParser::itemFromRow(row);
-            detail.item.pageUrl = QStringLiteral("https://www.ctmmaps.com/map/%1").arg(detail.item.slug);
-            HallJsonParser::applyDetailFields(detail, row);
-
-            emit detailDone(detail);
+        case Request::Detail:
+            handleDetail(document, payload);
             return;
-        }
-
-        case Request::Reviews: {
-            if (!document.isArray()) {
-                emit failed(HallError::Parse, QCoreApplication::translate("maps", "评论数据格式不对。"), {});
-                return;
-            }
-            QList<HallReview> rows;
-            QList<QJsonObject> rawRows;
-            for (const auto& value : document.array()) {
-                if (!value.isObject())
-                    continue;
-                rawRows.append(value.toObject());
-                rows.append(HallJsonParser::reviewFromRow(value.toObject(), m_userById));
-            }
-
-            /**
-             * 把这次拉到的并进按图索引：同一张图翻第二页时就命中本地，不再起浏览器。
-             * 按 ledger_uuid 去重，避免翻页重复。
-             */
-            if (!m_lastReviewsMapUuid.isEmpty() && !rawRows.isEmpty()) {
-                auto& bucket = m_reviewRowsByMap[m_lastReviewsMapUuid];
-                for (const auto& row : rawRows) {
-                    const QString id = textOf(row.value(QStringLiteral("ledger_uuid")));
-                    bool exists = false;
-                    for (const auto& known : bucket) {
-                        if (textOf(known.value(QStringLiteral("ledger_uuid"))) == id) {
-                            exists = true;
-                            break;
-                        }
-                    }
-                    if (!exists)
-                        bucket.append(row);
-                }
-            }
-
-            const int total = HallJsonParser::totalFromContentRange(contentRange);
-            emit reviewsDone(rows, total, total >= 0, m_reviewOffset);
+        case Request::Reviews:
+            handleReviews(document, contentRange);
             return;
-        }
-
-        case Request::Users: {
-            if (!document.isArray()) {
-                // 不是数组说明接口变了；给空名字让界面继续显示「匿名玩家」，别整个失败
-                emit userNamesDone({});
-                return;
-            }
-            emit userNamesDone(HallJsonParser::userNamesFromRows(document.array()));
+        case Request::Users:
+            handleUsers(document);
             return;
-        }
-
-        case Request::Facets: {
-            emit facetsDone(HallJsonParser::facetsFromRows(document.array()));
+        case Request::Facets:
+            handleFacets(document);
             return;
-        }
     }
 }
 

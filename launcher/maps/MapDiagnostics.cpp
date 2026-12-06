@@ -251,17 +251,37 @@ QString MapDiagnostics::defaultFileName(const QDateTime& now)
     return QStringLiteral("Atlas-diag-%1.zip").arg(now.toString(QStringLiteral("yyyyMMdd-HHmmss")));
 }
 
-MapDiagnostics::Plan MapDiagnostics::plan(const Input& input)
-{
-    Plan plan;
+namespace {
 
-    // ── 启动器日志：按修改时间取最新几份 ──
+void appendEntry(MapDiagnostics::Plan& plan,
+                 const QString& zipPath,
+                 const QByteArray& data,
+                 bool truncated,
+                 qint64 sourceBytes,
+                 bool noteTruncated)
+{
+    if (data.isEmpty())
+        return;
+    MapDiagnostics::Entry entry;
+    entry.zipPath = zipPath;
+    entry.data = data;
+    entry.truncated = truncated;
+    entry.sourceBytes = sourceBytes;
+    plan.rawBytes += data.size();
+    plan.entries.append(entry);
+    if (truncated && noteTruncated)
+        plan.notes.append(QStringLiteral("%1 只收了尾部（原 %2）").arg(zipPath, humanBytes(sourceBytes)));
+}
+
+/// 启动器日志：按修改时间取最新几份
+void collectLauncherLogs(const MapDiagnostics::Input& input, MapDiagnostics::Plan& plan)
+{
     QList<QFileInfo> logs;
     const QDir logDir(FS::PathCombine(input.dataRoot, QStringLiteral("logs")));
     if (logDir.exists()) {
         logs = logDir.entryInfoList({ QStringLiteral("Atlas-*.log") }, QDir::Files, QDir::Time);
-        if (logs.size() > kMaxLogFiles)
-            logs = logs.mid(0, kMaxLogFiles);
+        if (logs.size() > MapDiagnostics::kMaxLogFiles)
+            logs = logs.mid(0, MapDiagnostics::kMaxLogFiles);
     } else {
         plan.notes.append(QStringLiteral("没找到 logs/ 目录：%1").arg(logDir.absolutePath()));
     }
@@ -269,90 +289,70 @@ MapDiagnostics::Plan MapDiagnostics::plan(const Input& input)
     for (const QFileInfo& info : logs) {
         bool truncated = false;
         qint64 sourceBytes = 0;
-        const QByteArray data = readTail(info.absoluteFilePath(), kFileTailBytes, &truncated, &sourceBytes);
-        if (data.isEmpty())
-            continue;
-        Entry entry;
-        entry.zipPath = QStringLiteral("logs/") + info.fileName();
-        entry.data = data;
-        entry.truncated = truncated;
-        entry.sourceBytes = sourceBytes;
-        plan.rawBytes += data.size();
-        plan.entries.append(entry);
-        if (truncated)
-            plan.notes.append(QStringLiteral("%1 只收了尾部（原 %2）").arg(entry.zipPath, humanBytes(sourceBytes)));
+        const QByteArray data = readTail(info.absoluteFilePath(), MapDiagnostics::kFileTailBytes, &truncated, &sourceBytes);
+        appendEntry(plan, QStringLiteral("logs/") + info.fileName(), data, truncated, sourceBytes, true);
     }
+}
 
-    // ── 实例 ──
-    QList<InstanceFacts> factsList;
-    factsList.reserve(input.instanceRoots.size());
-    for (const QString& root : input.instanceRoots)
-        factsList.append(readFacts(root));
-
+struct InstanceCollection {
+    QList<InstanceFacts> facts;
     int mapCount = 0;
-    for (const InstanceFacts& facts : factsList) {
+};
+
+/// 实例清单 + 每个地图实例的 map.json（版本判定证据链的唯一现场）
+InstanceCollection collectInstances(const MapDiagnostics::Input& input, MapDiagnostics::Plan& plan)
+{
+    InstanceCollection out;
+    out.facts.reserve(input.instanceRoots.size());
+    for (const QString& root : input.instanceRoots)
+        out.facts.append(readFacts(root));
+
+    for (const InstanceFacts& facts : out.facts) {
         if (!facts.isMap)
             continue;
-        ++mapCount;
+        ++out.mapCount;
 
         bool truncated = false;
         qint64 sourceBytes = 0;
         const QByteArray data =
-            readTail(FS::PathCombine(facts.root, QStringLiteral("map.json")), kFileTailBytes, &truncated, &sourceBytes);
-        if (data.isEmpty())
-            continue;
-        Entry entry;
-        entry.zipPath = QStringLiteral("instances/%1/map.json").arg(facts.dir);
-        entry.data = data;
-        entry.truncated = truncated;
-        entry.sourceBytes = sourceBytes;
-        plan.rawBytes += data.size();
-        plan.entries.append(entry);
+            readTail(FS::PathCombine(facts.root, QStringLiteral("map.json")), MapDiagnostics::kFileTailBytes, &truncated, &sourceBytes);
+        // map.json 通常很小，截断说明本身异常；这里不额外加 note，保持原报告的说明列表稳定
+        appendEntry(plan, QStringLiteral("instances/%1/map.json").arg(facts.dir), data, truncated, sourceBytes, false);
+    }
+    return out;
+}
+
+/// 焦点实例才是出事的那一个：它的 Agent 日志与配置必须全收
+void collectFocusFiles(const MapDiagnostics::Input& input, MapDiagnostics::Plan& plan)
+{
+    if (input.focusInstanceRoot.isEmpty())
+        return;
+
+    const InstanceFacts facts = readFacts(input.focusInstanceRoot);
+    const QString base = QStringLiteral("instances/%1/").arg(facts.dir);
+    for (const QString& name : { QStringLiteral("agent.log"), QStringLiteral("instance.cfg"), QStringLiteral("mmc-pack.json") }) {
+        bool truncated = false;
+        qint64 sourceBytes = 0;
+        const QByteArray data =
+            readTail(FS::PathCombine(input.focusInstanceRoot, name), MapDiagnostics::kFileTailBytes, &truncated, &sourceBytes);
+        appendEntry(plan, base + name, data, truncated, sourceBytes, true);
     }
 
-    // 焦点实例才是出事的那一个：它的 Agent 日志与配置必须全收
-    if (!input.focusInstanceRoot.isEmpty()) {
-        const InstanceFacts facts = readFacts(input.focusInstanceRoot);
-        const QString base = QStringLiteral("instances/%1/").arg(facts.dir);
-        for (const QString& name : { QStringLiteral("agent.log"), QStringLiteral("instance.cfg"), QStringLiteral("mmc-pack.json") }) {
-            bool truncated = false;
-            qint64 sourceBytes = 0;
-            const QByteArray data =
-                readTail(FS::PathCombine(input.focusInstanceRoot, name), kFileTailBytes, &truncated, &sourceBytes);
-            if (data.isEmpty())
-                continue;
-            Entry entry;
-            entry.zipPath = base + name;
-            entry.data = data;
-            entry.truncated = truncated;
-            entry.sourceBytes = sourceBytes;
-            plan.rawBytes += data.size();
-            plan.entries.append(entry);
-            if (truncated)
-                plan.notes.append(QStringLiteral("%1 只收了尾部（原 %2）").arg(entry.zipPath, humanBytes(sourceBytes)));
-        }
-
-        // introskip 的日志不在实例目录里（它在 agents/ 下，名字带版本 key）：
-        // 1.20+ 卡在确认页时，这份日志才是现场（整改 T9）。
-        const QDir agentsDir(AgentBootstrap::agentsRoot());
-        const auto skipLogs = agentsDir.entryInfoList({ QStringLiteral("introskip-*.log") }, QDir::Files, QDir::Time);
-        for (const QFileInfo& info : skipLogs.mid(0, 3)) {
-            bool truncated = false;
-            qint64 sourceBytes = 0;
-            const QByteArray data = readTail(info.absoluteFilePath(), kFileTailBytes, &truncated, &sourceBytes);
-            if (data.isEmpty())
-                continue;
-            Entry entry;
-            entry.zipPath = QStringLiteral("agents/%1").arg(info.fileName());
-            entry.data = data;
-            entry.truncated = truncated;
-            entry.sourceBytes = sourceBytes;
-            plan.rawBytes += data.size();
-            plan.entries.append(entry);
-        }
+    // introskip 的日志不在实例目录里（它在 agents/ 下，名字带版本 key）：
+    // 1.20+ 卡在确认页时，这份日志才是现场（整改 T9）。
+    const QDir agentsDir(AgentBootstrap::agentsRoot());
+    const auto skipLogs = agentsDir.entryInfoList({ QStringLiteral("introskip-*.log") }, QDir::Files, QDir::Time);
+    for (const QFileInfo& info : skipLogs.mid(0, 3)) {
+        bool truncated = false;
+        qint64 sourceBytes = 0;
+        const QByteArray data = readTail(info.absoluteFilePath(), MapDiagnostics::kFileTailBytes, &truncated, &sourceBytes);
+        appendEntry(plan, QStringLiteral("agents/%1").arg(info.fileName()), data, truncated, sourceBytes, false);
     }
+}
 
-    // ── report.txt：一次快照，读这个就不用再翻别的 ──
+/// report.txt：一次快照，读这个就不用再翻别的
+QString buildReport(const MapDiagnostics::Input& input, const MapDiagnostics::Plan& plan, const InstanceCollection& instances)
+{
     QString report;
     QTextStream out(&report);
     out << "Atlas 诊断包\n";
@@ -367,8 +367,8 @@ MapDiagnostics::Plan MapDiagnostics::plan(const Input& input)
             out << "  " << maskUserPath(line) << "\n";
     }
 
-    out << "\n== 实例（" << input.instanceRoots.size() << " 个目录，其中地图实例 " << mapCount << " 个）==\n";
-    for (const InstanceFacts& facts : factsList) {
+    out << "\n== 实例（" << input.instanceRoots.size() << " 个目录，其中地图实例 " << instances.mapCount << " 个）==\n";
+    for (const InstanceFacts& facts : instances.facts) {
         out << "- " << facts.dir << " ｜ " << facts.name << " ｜ " << (facts.isMap ? "地图" : "普通") << " ｜ "
             << (facts.mcVersion.isEmpty() ? QStringLiteral("版本未知") : facts.mcVersion) << " ｜ " << facts.loader;
         if (facts.isMap) {
@@ -392,7 +392,7 @@ MapDiagnostics::Plan MapDiagnostics::plan(const Input& input)
     out << "\n== 关键日志行 ==\n";
     QString newestLogName;
     QString newestLogText;
-    for (const Entry& entry : plan.entries) {
+    for (const MapDiagnostics::Entry& entry : plan.entries) {
         if (entry.zipPath.startsWith(QLatin1String("logs/"))) {
             newestLogName = entry.zipPath;
             newestLogText = QString::fromUtf8(entry.data);
@@ -402,8 +402,8 @@ MapDiagnostics::Plan MapDiagnostics::plan(const Input& input)
     if (newestLogText.isEmpty()) {
         out << "（没有日志）\n";
     } else {
-        out << "来自 " << newestLogName << "（最多 " << kMaxKeyLines << " 行）\n";
-        const QStringList lines = keyLogLines(newestLogText);
+        out << "来自 " << newestLogName << "（最多 " << MapDiagnostics::kMaxKeyLines << " 行）\n";
+        const QStringList lines = MapDiagnostics::keyLogLines(newestLogText);
         if (lines.isEmpty())
             out << "（没有匹配的关键行）\n";
         for (const QString& line : lines)
@@ -412,7 +412,7 @@ MapDiagnostics::Plan MapDiagnostics::plan(const Input& input)
 
     out << "\n== 包内文件 ==\n";
     out << "report.txt ｜ 见下\n";
-    for (const Entry& entry : plan.entries) {
+    for (const MapDiagnostics::Entry& entry : plan.entries) {
         out << entry.zipPath << " ｜ " << humanBytes(entry.data.size());
         if (entry.truncated)
             out << "（原 " << humanBytes(entry.sourceBytes) << "，已截断）";
@@ -429,14 +429,28 @@ MapDiagnostics::Plan MapDiagnostics::plan(const Input& input)
     for (const QString& note : plan.notes)
         out << "- " << maskUserPath(note) << "\n";
     out.flush();
+    return report;
+}
 
-    Entry reportEntry;
+void prependReport(MapDiagnostics::Plan& plan, const QString& report)
+{
+    MapDiagnostics::Entry reportEntry;
     reportEntry.zipPath = QStringLiteral("report.txt");
     reportEntry.data = report.toUtf8();
     reportEntry.sourceBytes = reportEntry.data.size();
     plan.rawBytes += reportEntry.data.size();
     plan.entries.prepend(reportEntry);
+}
 
+}  // namespace
+
+MapDiagnostics::Plan MapDiagnostics::plan(const Input& input)
+{
+    Plan plan;
+    collectLauncherLogs(input, plan);
+    const auto instances = collectInstances(input, plan);
+    collectFocusFiles(input, plan);
+    prependReport(plan, buildReport(input, plan, instances));
     return plan;
 }
 

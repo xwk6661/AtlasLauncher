@@ -309,19 +309,15 @@ MapVersionDetector::NormalizedVersion MapVersionDetector::normalizeVersion(const
     return result;
 }
 
-VersionGuess MapVersionDetector::detect(const MapDetectInput& input)
+namespace {
+
+/// L1：只收集 level.dat 里的显式版本字段，不做裁决
+void collectExplicitCandidates(const LevelDatFacts& level, QList<Candidate>& candidates, QStringList& warnings)
 {
-    const auto& level = input.level;
     const auto& table = DataVersionTable::instance();
 
-    VersionGuess guess;
-    QStringList warnings;
-    QList<Candidate> candidates;
-    const auto mentions = externalMentions(input);
-
-    // ── L1：显式字段 ─────────────────────────────────────────────
     if (!level.versionName.isEmpty()) {
-        const auto normalized = normalizeVersion(level.versionName);
+        const auto normalized = MapVersionDetector::normalizeVersion(level.versionName);
         if (!normalized.note.isEmpty())
             warnings.append(QStringLiteral("Data.Version.Name：%1").arg(normalized.note));
         if (normalized.kind != QLatin1String("unknown")) {
@@ -349,170 +345,182 @@ VersionGuess MapVersionDetector::detect(const MapDetectInput& input)
             warnings.append(QStringLiteral("Data.DataVersion=%1 不在对照表中").arg(*level.dataVersion));
         }
     }
+}
 
-    // ── 结果收敛 ─────────────────────────────────────────────────
-    if (!candidates.isEmpty()) {
-        QStringList distinct;
-        for (const auto& candidate : candidates) {
-            if (!distinct.contains(candidate.value))
-                distinct.append(candidate.value);
+/// L1 的结果收敛：冲突裁决顺序固定（外部旁证 → DataVersion → 取最低），再写证据与置信度
+VersionGuess resolveExplicitCandidates(const MapDetectInput& input,
+                                       const QList<Candidate>& candidates,
+                                       const QList<Mention>& mentions,
+                                       const QStringList& warnings)
+{
+    const auto& table = DataVersionTable::instance();
+    VersionGuess guess;
+
+    QStringList distinct;
+    for (const auto& candidate : candidates) {
+        if (!distinct.contains(candidate.value))
+            distinct.append(candidate.value);
+    }
+
+    QString chosen;
+    Confidence confidence = Confidence::High;
+
+    if (distinct.size() == 1) {
+        chosen = distinct.first();
+    } else {
+        QStringList corroborated;
+        for (const auto& value : distinct) {
+            for (const auto& mention : mentions) {
+                if (mention.version == value) {
+                    corroborated.append(value);
+                    break;
+                }
+            }
         }
 
-        QString chosen;
-        Confidence confidence = Confidence::High;
+        QString dataVersionCandidate;
+        for (const auto& candidate : candidates) {
+            if (candidate.source == QLatin1String(SOURCE_DATA_VERSION)) {
+                dataVersionCandidate = candidate.value;
+                break;
+            }
+        }
 
-        if (distinct.size() == 1) {
-            chosen = distinct.first();
+        if (corroborated.size() == 1) {
+            chosen = corroborated.first();
+            QString sourceName;
+            for (const auto& mention : mentions) {
+                if (mention.version == chosen) {
+                    sourceName = mention.source;
+                    break;
+                }
+            }
+            guess.warnings.append(QStringLiteral("存档内嵌版本字段互相冲突（%1），已依据外部旁证（%2）判定为 %3。")
+                                      .arg(joinCandidates(candidates), sourceName, chosen));
+        } else if (!dataVersionCandidate.isEmpty()) {
+            chosen = dataVersionCandidate;
+            guess.warnings.append(QStringLiteral("存档内嵌版本字段互相冲突（%1），已按 Data.DataVersion"
+                                                 "（DFU 实际读取的格式标记）判定为 %2。")
+                                      .arg(joinCandidates(candidates), chosen));
         } else {
-            QStringList corroborated;
+            chosen = distinct.first();
             for (const auto& value : distinct) {
-                for (const auto& mention : mentions) {
-                    if (mention.version == value) {
-                        corroborated.append(value);
-                        break;
-                    }
-                }
+                if (DataVersionTable::compareRelease(value, chosen) < 0)
+                    chosen = value;
             }
-
-            QString dataVersionCandidate;
-            for (const auto& candidate : candidates) {
-                if (candidate.source == QLatin1String(SOURCE_DATA_VERSION)) {
-                    dataVersionCandidate = candidate.value;
-                    break;
-                }
-            }
-
-            if (corroborated.size() == 1) {
-                chosen = corroborated.first();
-                QString sourceName;
-                for (const auto& mention : mentions) {
-                    if (mention.version == chosen) {
-                        sourceName = mention.source;
-                        break;
-                    }
-                }
-                warnings.append(QStringLiteral("存档内嵌版本字段互相冲突（%1），已依据外部旁证（%2）判定为 %3。")
-                                    .arg(joinCandidates(candidates), sourceName, chosen));
-            } else if (!dataVersionCandidate.isEmpty()) {
-                chosen = dataVersionCandidate;
-                warnings.append(QStringLiteral("存档内嵌版本字段互相冲突（%1），已按 Data.DataVersion"
-                                               "（DFU 实际读取的格式标记）判定为 %2。")
-                                    .arg(joinCandidates(candidates), chosen));
-            } else {
-                chosen = distinct.first();
-                for (const auto& value : distinct) {
-                    if (DataVersionTable::compareRelease(value, chosen) < 0)
-                        chosen = value;
-                }
-                warnings.append(QStringLiteral("存档内嵌版本字段互相冲突（%1），无法裁决，已按保守策略取最低值 %2。")
-                                    .arg(joinCandidates(candidates), chosen));
-            }
-
-            // 跨主次版本分歧必须人工确认
-            bool crossesMinor = false;
-            for (const auto& value : distinct) {
-                if (majorMinor(value) != majorMinor(chosen)) {
-                    crossesMinor = true;
-                    break;
-                }
-            }
-            if (crossesMinor) {
-                confidence = Confidence::Medium;
-                warnings.append(QStringLiteral("版本分歧跨越了主次版本号，已降低置信度，请人工确认后再启动。"));
-            }
+            guess.warnings.append(QStringLiteral("存档内嵌版本字段互相冲突（%1），无法裁决，已按保守策略取最低值 %2。")
+                                      .arg(joinCandidates(candidates), chosen));
         }
 
-        int chosenWeight = 0;
-        for (const auto& candidate : candidates) {
-            if (candidate.value == chosen) {
-                guess.evidence.append({ candidate.source, candidate.weight, candidate.detail });
-                if (chosenWeight == 0)
-                    chosenWeight = candidate.weight;
-            } else {
-                guess.evidence.append({ candidate.source, 0, QStringLiteral("%1（未被采信）").arg(candidate.detail) });
+        // 跨主次版本分歧必须人工确认
+        bool crossesMinor = false;
+        for (const auto& value : distinct) {
+            if (majorMinor(value) != majorMinor(chosen)) {
+                crossesMinor = true;
+                break;
             }
         }
-
-        const auto entry = table.entry(chosen);
-        if (entry && entry->type == QLatin1String("snapshot"))
-            warnings.append(QStringLiteral("%1 是快照版本，启动器可能无法自动下载该版本核心").arg(chosen));
-        if (level.snapshot && *level.snapshot)
-            warnings.append(QStringLiteral("存档标记为 Snapshot，可能来自开发版"));
-
-        guess.mcVersion = chosen;
-        guess.confidence = confidence;
-        guess.score = chosenWeight;
-        guess.recommendedLoader = loaderOf(level, input.hasBundledMods);
-        guess.warnings = warnings;
-        guess.javaMajor = DataVersionTable::javaMajorFor(chosen);
-        return guess;
+        if (crossesMinor) {
+            confidence = Confidence::Medium;
+            guess.warnings.append(QStringLiteral("版本分歧跨越了主次版本号，已降低置信度，请人工确认后再启动。"));
+        }
     }
 
-    // ── L2：旁证文本 ─────────────────────────────────────────────
-    if (!mentions.isEmpty()) {
-        const VersionRange range = impliedRange(input.layout);
-        QList<Mention> plausible;
-        for (const auto& mention : mentions) {
-            if (DataVersionTable::compareRelease(mention.version, range.min) >= 0 &&
-                DataVersionTable::compareRelease(mention.version, range.max) <= 0) {
-                plausible.append(mention);
-            }
+    int chosenWeight = 0;
+    for (const auto& candidate : candidates) {
+        if (candidate.value == chosen) {
+            guess.evidence.append({ candidate.source, candidate.weight, candidate.detail });
+            if (chosenWeight == 0)
+                chosenWeight = candidate.weight;
+        } else {
+            guess.evidence.append({ candidate.source, 0, QStringLiteral("%1（未被采信）").arg(candidate.detail) });
         }
-        const QList<Mention> pool = plausible.isEmpty() ? mentions : plausible;
-
-        // 按「来源权重 × 出现次数」计分，而不是简单取最低值：
-        // README 里常有大量无关数字（地图版本、人数、坐标），取最低会严重误判
-        QStringList distinct;
-        QHash<QString, int> scores;
-        for (const auto& mention : pool) {
-            // 权重比较必须和 push() 用同一个解码方式，否则「压缩包文件名」这一源的 3 倍权重会失效
-            const int weight = mention.source == sourceText(SOURCE_ARCHIVE_NAME) ? 3 : 1;
-            scores[mention.version] = scores.value(mention.version) + weight;
-            if (!distinct.contains(mention.version))
-                distinct.append(mention.version);
-        }
-
-        QStringList ranked = distinct;
-        std::sort(ranked.begin(), ranked.end(), [&scores](const QString& a, const QString& b) {
-            const int delta = scores.value(b) - scores.value(a);
-            if (delta != 0)
-                return delta < 0;
-            return DataVersionTable::compareRelease(a, b) < 0;
-        });
-        const QString chosen = ranked.first();
-
-        if (distinct.size() > 1) {
-            QStringList detail;
-            for (const auto& value : distinct)
-                detail.append(QStringLiteral("%1×%2").arg(value).arg(scores.value(value)));
-            warnings.append(QStringLiteral("外部旁证给出多个版本（%1），已选择权重最高的 %2")
-                                .arg(detail.join(QStringLiteral(" / ")), chosen));
-        }
-
-        for (const auto& mention : mentions) {
-            const bool trusted = mention.version == chosen;
-            guess.evidence.append({ mention.source, trusted ? WEIGHT_TEXT_HINT : 0,
-                                    QStringLiteral("文本中出现 %1%2")
-                                        .arg(mention.version, trusted ? QStringLiteral("（采信）") : QString()) });
-        }
-
-        int score = WEIGHT_TEXT_HINT + addStructuralEvidence(level, input.layout, guess.evidence);
-        if (level.isModded || input.hasBundledMods)
-            score += WEIGHT_FML;
-
-        guess.mcVersion = chosen;
-        guess.confidence = scoreToConfidence(std::min(score, 99));
-        guess.score = score;
-        guess.recommendedLoader = loaderOf(level, input.hasBundledMods);
-        guess.warnings = warnings;
-        guess.warnings.append(QStringLiteral("版本来自文本旁证而非存档内嵌版本号，请务必确认后再启动"));
-        guess.javaMajor = DataVersionTable::javaMajorFor(chosen);
-        return guess;
     }
 
-    // ── L3：容器格式 + 时代特征 ───────────────────────────────────
-    const int structuralScore = addStructuralEvidence(level, input.layout, guess.evidence);
-    const QString loader = loaderOf(level, input.hasBundledMods);
+    const auto entry = table.entry(chosen);
+    if (entry && entry->type == QLatin1String("snapshot"))
+        guess.warnings.append(QStringLiteral("%1 是快照版本，启动器可能无法自动下载该版本核心").arg(chosen));
+    if (input.level.snapshot && *input.level.snapshot)
+        guess.warnings.append(QStringLiteral("存档标记为 Snapshot，可能来自开发版"));
+
+    guess.mcVersion = chosen;
+    guess.confidence = confidence;
+    guess.score = chosenWeight;
+    guess.recommendedLoader = loaderOf(input.level, input.hasBundledMods);
+    guess.warnings = warnings + guess.warnings;
+    guess.javaMajor = DataVersionTable::javaMajorFor(chosen);
+    return guess;
+}
+
+/// L2：没有显式字段时，从压缩包名 / 目录名 / README 里按来源权重投票
+VersionGuess detectFromMentions(const MapDetectInput& input, const QList<Mention>& mentions, const QStringList& warnings)
+{
+    VersionGuess guess;
+    const VersionRange range = impliedRange(input.layout);
+    QList<Mention> plausible;
+    for (const auto& mention : mentions) {
+        if (DataVersionTable::compareRelease(mention.version, range.min) >= 0 &&
+            DataVersionTable::compareRelease(mention.version, range.max) <= 0) {
+            plausible.append(mention);
+        }
+    }
+    const QList<Mention> pool = plausible.isEmpty() ? mentions : plausible;
+
+    // 按「来源权重 × 出现次数」计分，而不是简单取最低值：
+    // README 里常有大量无关数字（地图版本、人数、坐标），取最低会严重误判
+    QStringList distinct;
+    QHash<QString, int> scores;
+    for (const auto& mention : pool) {
+        // 权重比较必须和 push() 用同一个解码方式，否则「压缩包文件名」这一源的 3 倍权重会失效
+        const int weight = mention.source == sourceText(SOURCE_ARCHIVE_NAME) ? 3 : 1;
+        scores[mention.version] = scores.value(mention.version) + weight;
+        if (!distinct.contains(mention.version))
+            distinct.append(mention.version);
+    }
+
+    QStringList ranked = distinct;
+    std::sort(ranked.begin(), ranked.end(), [&scores](const QString& a, const QString& b) {
+        const int delta = scores.value(b) - scores.value(a);
+        if (delta != 0)
+            return delta < 0;
+        return DataVersionTable::compareRelease(a, b) < 0;
+    });
+    const QString chosen = ranked.first();
+
+    if (distinct.size() > 1) {
+        QStringList detail;
+        for (const auto& value : distinct)
+            detail.append(QStringLiteral("%1×%2").arg(value).arg(scores.value(value)));
+        guess.warnings.append(
+            QStringLiteral("外部旁证给出多个版本（%1），已选择权重最高的 %2").arg(detail.join(QStringLiteral(" / ")), chosen));
+    }
+
+    for (const auto& mention : mentions) {
+        const bool trusted = mention.version == chosen;
+        guess.evidence.append({ mention.source, trusted ? WEIGHT_TEXT_HINT : 0,
+                                QStringLiteral("文本中出现 %1%2").arg(mention.version, trusted ? QStringLiteral("（采信）") : QString()) });
+    }
+
+    int score = WEIGHT_TEXT_HINT + addStructuralEvidence(input.level, input.layout, guess.evidence);
+    if (input.level.isModded || input.hasBundledMods)
+        score += WEIGHT_FML;
+
+    guess.mcVersion = chosen;
+    guess.confidence = scoreToConfidence(std::min(score, 99));
+    guess.score = score;
+    guess.recommendedLoader = loaderOf(input.level, input.hasBundledMods);
+    guess.warnings = warnings + guess.warnings;
+    guess.warnings.append(QStringLiteral("版本来自文本旁证而非存档内嵌版本号，请务必确认后再启动"));
+    guess.javaMajor = DataVersionTable::javaMajorFor(chosen);
+    return guess;
+}
+
+/// L3：只有容器格式与时代特征时的兜底；判不出就保持 unknown，绝不猜
+VersionGuess detectFromStructure(const MapDetectInput& input, const QStringList& warnings)
+{
+    VersionGuess guess;
+    const int structuralScore = addStructuralEvidence(input.level, input.layout, guess.evidence);
+    const QString loader = loaderOf(input.level, input.hasBundledMods);
 
     // 26.x 的新布局没有版本字段时必须拒绝猜测：1.8.9 打开会按旧格式回写，属不可逆降级
     if (isModernLayout(input.layout)) {
@@ -529,17 +537,17 @@ VersionGuess MapVersionDetector::detect(const MapDetectInput& input)
         return guess;
     }
 
-    const bool isAnvil = level.storageVersion && *level.storageVersion == ANVIL_VERSION;
-    const bool isMcRegion = level.storageVersion && *level.storageVersion == MCREGION_VERSION;
+    const bool isAnvil = input.level.storageVersion && *input.level.storageVersion == ANVIL_VERSION;
+    const bool isMcRegion = input.level.storageVersion && *input.level.storageVersion == MCREGION_VERSION;
 
     if (isAnvil) {
-        const QString guessVersion = level.hasBorderSize ? QStringLiteral("1.8.9") : QStringLiteral("1.7.10");
+        const QString guessVersion = input.level.hasBorderSize ? QStringLiteral("1.8.9") : QStringLiteral("1.7.10");
         guess.mcVersion = guessVersion;
         guess.confidence = scoreToConfidence(std::min(structuralScore, 99));
         guess.score = structuralScore;
         guess.recommendedLoader = loader;
         guess.warnings = warnings;
-        guess.warnings.append(level.hasBorderSize
+        guess.warnings.append(input.level.hasBorderSize
                                   ? QStringLiteral("存档无内嵌版本号（1.8.9 及以前不写该字段），依据 Anvil 容器 + 世界边界字段"
                                                    "推断为 1.8.x。该区间（1.2.1 ~ 1.8.9）存档格式高度相似，必须人工确认。")
                                   : QStringLiteral("存档无内嵌版本号且无世界边界字段，推断为 1.7.10 或更早。"
@@ -561,6 +569,22 @@ VersionGuess MapVersionDetector::detect(const MapDetectInput& input)
     }
     guess.javaMajor = -1;
     return guess;
+}
+
+}  // namespace
+
+VersionGuess MapVersionDetector::detect(const MapDetectInput& input)
+{
+    QStringList warnings;
+    QList<Candidate> candidates;
+    const auto mentions = externalMentions(input);
+
+    collectExplicitCandidates(input.level, candidates, warnings);
+    if (!candidates.isEmpty())
+        return resolveExplicitCandidates(input, candidates, mentions, warnings);
+    if (!mentions.isEmpty())
+        return detectFromMentions(input, mentions, warnings);
+    return detectFromStructure(input, warnings);
 }
 
 VersionGuess MapVersionDetector::unknownVersion(const QString& reason)

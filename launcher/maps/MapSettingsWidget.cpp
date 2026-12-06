@@ -318,7 +318,7 @@ void MapSettingsWidget::applySelectedJava()
     refreshJavaChoices();
 }
 
-void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
+void MapSettingsWidget::buildHallsGroup(QWidget* parent, QVBoxLayout* layout)
 {
     // ── 主界面：分厅 ──
     auto* hallsBox = new QGroupBox(tr("主界面"), parent);
@@ -331,7 +331,10 @@ void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
     hallsLayout->addWidget(m_separateHalls);
     hallsLayout->addWidget(ui::makeMuted(tr("切换：工具栏右侧的分段控件，或「视图」菜单。"), hallsBox));
     layout->addWidget(hallsBox);
+}
 
+void MapSettingsWidget::buildLibraryGroup(QWidget* parent, QVBoxLayout* layout)
+{
     // ── 地图库目录 ──
     auto* libraryBox = new QGroupBox(tr("地图库"), parent);
     auto* libraryLayout = new QVBoxLayout(libraryBox);
@@ -363,7 +366,10 @@ void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
      * 就在这里不再留一段说明文字 —— 悬空的一段话夹在两个分组之间，既不像设置项，
      * 也没有地方可点（2026-11-29 维护者截图指出）。指路文案放进上面「地图库」的 tooltip。
      */
+}
 
+void MapSettingsWidget::buildHallGroup(QWidget* parent, QVBoxLayout* layout)
+{
     // ── 大厅 ──
     auto* hallBox = new QGroupBox(tr("地图大厅"), parent);
     auto* hallLayout = new QVBoxLayout(hallBox);
@@ -473,7 +479,10 @@ void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
         m_probeResult->setStyleSheet(ok ? QStringLiteral("color: %1;").arg(ui::confidenceColor(Confidence::High).name())
                                         : QStringLiteral("color: %1;").arg(ui::noticeColorName()));
     });
+}
 
+void MapSettingsWidget::buildConsoleTabsGroup(QWidget* parent, QVBoxLayout* layout)
+{
     // ── 控制台页签 ──
     // 一个地图一个实例，世界/服务器/备注/其他日志这四页在启动器里基本用不上，默认收起。
     auto* tabsBox = new QGroupBox(tr("控制台页签"), parent);
@@ -489,7 +498,10 @@ void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
     tabsLayout->addWidget(m_showOtherLogs, 1, 1);
     tabsLayout->addWidget(ui::makeMuted(tr("重开实例窗口后生效。"), tabsBox), 2, 0, 1, 2);
     layout->addWidget(tabsBox);
+}
 
+void MapSettingsWidget::buildDiagnosticsGroup(QWidget* parent, QVBoxLayout* layout)
+{
     /**
      * ── 诊断 ──
      *
@@ -589,7 +601,15 @@ void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
                                 .arg(*written)
                                 .arg(QString::number(QFileInfo(outPath).size() / 1024.0, 'f', 1), outPath));
     });
+}
 
+void MapSettingsWidget::buildGlobalGroups(QWidget* parent, QVBoxLayout* layout)
+{
+    buildHallsGroup(parent, layout);
+    buildLibraryGroup(parent, layout);
+    buildHallGroup(parent, layout);
+    buildConsoleTabsGroup(parent, layout);
+    buildDiagnosticsGroup(parent, layout);
 }
 
 void MapSettingsWidget::loadSettings()

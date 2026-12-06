@@ -255,26 +255,26 @@ QList<MapTextHint> MapScanResult::readmeHints() const
     return out;
 }
 
-Result<MapScanResult> MapArchiveScanner::scan(const QString& archivePath, const Options& options)
-{
-    QFileInfo archiveInfo(archivePath);
-    if (!archiveInfo.exists() || !archiveInfo.isFile())
-        return std::unexpected{ QStringLiteral("压缩包不存在：%1").arg(archivePath) };
+namespace {
 
-    MapScanResult result;
-    result.archivePath = archiveInfo.absoluteFilePath();
-    result.archiveBytes = archiveInfo.size();
-
-    const QString archiveBase = archiveInfo.fileName();
-    const QString archiveStem = archiveInfo.completeBaseName();
-
-    // ── 单趟遍历：只记名字与大小，顺手读 level.dat 与浅层文本 ──────────
+struct ScanContext {
+    QString archiveBase;
+    QString archiveStem;
+    MapArchiveScanner::Options options;
     QList<Entry> entries;
-    QHash<QString, QByteArray> fileBytes;    // 小写路径 -> 已读入的字节
-    QStringList readmeCandidates;            // 小写路径
+    QHash<QString, QByteArray> fileBytes;  // 小写路径 -> 已读入的字节
+    QStringList readmeCandidates;          // 小写路径
+    QStringList roots;
+    QStringList junkPaths;
+    bool hasBundledMods = false;
+    MapScanResult result;
+};
 
-    MMCZip::ArchiveReader reader(result.archivePath);
-    const auto parsed = reader.parse([&](MMCZip::ArchiveReader::File* file) -> Result<bool> {
+/// 第一段：单趟遍历，只记名字与大小，顺手读 level.dat 与浅层文本
+Result<> collectEntries(ScanContext& ctx)
+{
+    MMCZip::ArchiveReader reader(ctx.result.archivePath);
+    const auto parsed = reader.parse([&ctx](MMCZip::ArchiveReader::File* file) -> Result<bool> {
         Entry entry;
         entry.path = file->filename();
         // 有些打包工具会给每条加 "./" 或 "/" / "\" 前缀（zip -r . / 7-Zip 的某些设置）。
@@ -295,14 +295,14 @@ Result<MapScanResult> MapArchiveScanner::scan(const QString& archivePath, const 
         if (!entry.isDir && lower == QLatin1String("level.dat")) {
             auto data = file->readAll();
             if (data)
-                fileBytes.insert(lowerPath, *data);
-            entries.append(entry);
+                ctx.fileBytes.insert(lowerPath, *data);
+            ctx.entries.append(entry);
             return false;
         }
 
         // 说明文件候选：浅层（<=2 段）+ 文本扩展名或无扩展名的小文件
-        if (!entry.isDir && entry.size > 0 && entry.size <= options.readmeMaxBytes && pathDepth(entry.path) <= 2 &&
-            readmeCandidates.size() < options.maxReadmeFiles) {
+        if (!entry.isDir && entry.size > 0 && entry.size <= ctx.options.readmeMaxBytes && pathDepth(entry.path) <= 2 &&
+            ctx.readmeCandidates.size() < ctx.options.maxReadmeFiles) {
             static const QRegularExpression textExt(QStringLiteral("\\.(txt|md|html?|nfo|docx?)$"));
             const bool hasExtension = QRegularExpression(QStringLiteral("\\.[a-z0-9]{1,6}$"),
                                                          QRegularExpression::CaseInsensitiveOption)
@@ -310,81 +310,79 @@ Result<MapScanResult> MapArchiveScanner::scan(const QString& archivePath, const 
                                           .hasMatch();
             if ((hasExtension && textExt.match(lower).hasMatch()) || (!hasExtension && entry.size > 64)) {
                 auto data = file->readAll();
-                if (data && data->size() <= options.readmeMaxBytes) {
+                if (data && data->size() <= ctx.options.readmeMaxBytes) {
                     // 先暂存，分类阶段再决定是否保留
-                    readmeCandidates.append(lowerPath);
-                    fileBytes.insert(lowerPath, *data);
+                    ctx.readmeCandidates.append(lowerPath);
+                    ctx.fileBytes.insert(lowerPath, *data);
                 }
             }
         }
 
-        entries.append(entry);
+        ctx.entries.append(entry);
         return false;
     });
 
     if (!parsed)
-        return std::unexpected{ QStringLiteral("无法打开压缩包 %1：%2").arg(archiveBase, parsed.error()) };
+        return std::unexpected{ QStringLiteral("无法打开压缩包 %1：%2").arg(ctx.archiveBase, parsed.error()) };
+    return {};
+}
 
-    // ── 定位世界候选 ──────────────────────────────────────────────
-    QStringList roots;
-    for (const auto& entry : entries) {
+/// 第二段：定位世界根，记下嵌套提示、可忽略目录与是否随包带模组
+void findWorldRoots(ScanContext& ctx)
+{
+    for (const auto& entry : ctx.entries) {
         if (entry.isDir)
             continue;
         if (baseName(entry.path).compare(QLatin1String("level.dat"), Qt::CaseInsensitive) != 0)
             continue;
         const QString root = dirName(entry.path);
-        if (!roots.contains(root))
-            roots.append(root);
-    }
-
-    if (roots.isEmpty()) {
-        return std::unexpected{ QStringLiteral("压缩包内没有找到 level.dat，这不是一个 Minecraft 存档包（共扫描 %1 个条目）")
-                                    .arg(entries.size()) };
+        if (!ctx.roots.contains(root))
+            ctx.roots.append(root);
     }
 
     // 嵌套世界（作者常把备份一起打包）
-    for (const auto& a : roots) {
-        for (const auto& b : roots) {
+    for (const auto& a : ctx.roots) {
+        for (const auto& b : ctx.roots) {
             if (a == b || a.isEmpty() || b.isEmpty())
                 continue;
             if (b.startsWith(a + QLatin1Char('/'))) {
-                result.warnings.append(
-                    QStringLiteral("存档目录嵌套：%1 位于 %2 内部，可能含备份，请留意选择。").arg(b, a));
+                ctx.result.warnings.append(QStringLiteral("存档目录嵌套：%1 位于 %2 内部，可能含备份，请留意选择。").arg(b, a));
             }
         }
     }
 
-    QStringList junkPaths;
-    for (const auto& entry : entries) {
+    for (const auto& entry : ctx.entries) {
         if (entry.isDir && isJunkPath(entry.path))
-            junkPaths.append(entry.path);
+            ctx.junkPaths.append(entry.path);
     }
-    if (!junkPaths.isEmpty())
-        result.ignoredPaths = junkPaths;
+    if (!ctx.junkPaths.isEmpty())
+        ctx.result.ignoredPaths = ctx.junkPaths;
 
-    bool hasBundledMods = false;
-    for (const auto& entry : entries) {
+    for (const auto& entry : ctx.entries) {
         if (!entry.isDir && isModJar(entry.path)) {
-            hasBundledMods = true;
+            ctx.hasBundledMods = true;
             break;
         }
     }
+}
 
-    // ── 每个世界：结构 + level.dat + 版本判定 ─────────────────────
-    for (const auto& root : roots) {
+/// 第三段：每个世界算体积、结构、level.dat 与版本判定
+void buildWorldCandidates(ScanContext& ctx)
+{
+    for (const auto& root : ctx.roots) {
         const QString levelDatPath = root.isEmpty() ? QStringLiteral("level.dat") : root + QStringLiteral("/level.dat");
 
         MapWorldCandidate world;
         world.rootPath = root;
         world.levelDatPath = levelDatPath;
-        world.folderLabel = root.isEmpty() ? archiveStem : baseName(root);
+        world.folderLabel = root.isEmpty() ? ctx.archiveStem : baseName(root);
 
-        for (const auto& entry : entries) {
+        for (const auto& entry : ctx.entries) {
             if (entry.isDir || !isUnder(entry.path, root))
                 continue;
             // 属于更深层世界的文件不计入本世界
             bool ownedByDeeper = false;
-            for (const auto& other : roots) {
+            for (const auto& other : ctx.roots) {
                 if (other != root && other.size() > root.size() && isUnder(entry.path, other)) {
                     ownedByDeeper = true;
                     break;
@@ -397,26 +395,26 @@ Result<MapScanResult> MapArchiveScanner::scan(const QString& archivePath, const 
         }
 
         const QString iconPath = root.isEmpty() ? QStringLiteral("icon.png") : root + QStringLiteral("/icon.png");
-        for (const auto& entry : entries) {
+        for (const auto& entry : ctx.entries) {
             if (!entry.isDir && entry.path.compare(iconPath, Qt::CaseInsensitive) == 0) {
                 world.iconPath = entry.path;
                 break;
             }
         }
 
-        world.layout = readStructure(entries, root);
+        world.layout = readStructure(ctx.entries, root);
 
-        const auto bytes = fileBytes.value(levelDatPath.toLower());
+        const auto bytes = ctx.fileBytes.value(levelDatPath.toLower());
         if (bytes.isEmpty()) {
             const QString reason = QStringLiteral("level.dat 读取失败");
-            result.warnings.append(QStringLiteral("世界 %1 的 %2").arg(root.isEmpty() ? QStringLiteral("<压缩包根>") : root, reason));
+            ctx.result.warnings.append(QStringLiteral("世界 %1 的 %2").arg(root.isEmpty() ? QStringLiteral("<压缩包根>") : root, reason));
             world.version = MapVersionDetector::unknownVersion(reason);
         } else {
             QString error;
             const auto facts = LevelDatReader::fromBytes(bytes, &error);
             if (!facts) {
                 const QString reason = QStringLiteral("level.dat 解析失败：%1").arg(error);
-                result.warnings.append(
+                ctx.result.warnings.append(
                     QStringLiteral("世界 %1 的 %2").arg(root.isEmpty() ? QStringLiteral("<压缩包根>") : root, reason));
                 world.version = MapVersionDetector::unknownVersion(reason);
             } else {
@@ -424,22 +422,25 @@ Result<MapScanResult> MapArchiveScanner::scan(const QString& archivePath, const 
                 MapDetectInput input;
                 input.level = *facts;
                 input.layout = world.layout;
-                input.archiveName = archiveBase;
+                input.archiveName = ctx.archiveBase;
                 input.worldFolderLabel = world.folderLabel;
-                input.hasBundledMods = hasBundledMods;
+                input.hasBundledMods = ctx.hasBundledMods;
                 world.version = MapVersionDetector::detect(input);
             }
         }
 
-        result.worlds.append(world);
+        ctx.result.worlds.append(world);
     }
+}
 
-    // ── 附属资源嗅探 ──────────────────────────────────────────────
+/// 第四段：附属资源（存档内材质包 / 材质包 zip / 随包模组 / 说明文件）
+void collectResources(ScanContext& ctx)
+{
     QSet<QString> worldRoots;
-    for (const auto& root : roots)
+    for (const auto& root : ctx.roots)
         worldRoots.insert(root);
 
-    for (const auto& entry : entries) {
+    for (const auto& entry : ctx.entries) {
         if (entry.isDir || isJunkPath(entry.path))
             continue;
 
@@ -447,8 +448,8 @@ Result<MapScanResult> MapArchiveScanner::scan(const QString& archivePath, const 
         const QString name = baseName(lower);
 
         if (name == QLatin1String("resources.zip")) {
-            result.resources.append({ ScannedResource::Kind::WorldResourcesZip, entry.path, entry.size,
-                                      QStringLiteral("存档内置材质包（resources.zip）") });
+            ctx.result.resources.append(
+                { ScannedResource::Kind::WorldResourcesZip, entry.path, entry.size, QStringLiteral("存档内置材质包（resources.zip）") });
             continue;
         }
 
@@ -468,19 +469,18 @@ Result<MapScanResult> MapArchiveScanner::scan(const QString& archivePath, const 
                     reason = QStringLiteral("位于压缩包根目录");
             }
             if (!reason.isEmpty()) {
-                result.resources.append({ ScannedResource::Kind::ResourcePack, entry.path, entry.size, reason });
+                ctx.result.resources.append({ ScannedResource::Kind::ResourcePack, entry.path, entry.size, reason });
                 continue;
             }
         }
 
         if (lower.endsWith(QLatin1String(".jar")) && isModJar(entry.path)) {
-            result.resources.append(
-                { ScannedResource::Kind::BundledMod, entry.path, entry.size, QStringLiteral("位于 mods 目录") });
+            ctx.result.resources.append({ ScannedResource::Kind::BundledMod, entry.path, entry.size, QStringLiteral("位于 mods 目录") });
             continue;
         }
 
-        if (readmeCandidates.contains(entry.path.toLower())) {
-            const auto data = fileBytes.value(entry.path.toLower());
+        if (ctx.readmeCandidates.contains(entry.path.toLower())) {
+            const auto data = ctx.fileBytes.value(entry.path.toLower());
             if (!text::looksLikeText(data))
                 continue;
             ScannedResource resource;
@@ -489,58 +489,101 @@ Result<MapScanResult> MapArchiveScanner::scan(const QString& archivePath, const 
             resource.size = entry.size;
             resource.reason = QStringLiteral("浅层说明文件");
             resource.readmeText = text::decodeText(data);
-            result.resources.append(resource);
+            ctx.result.resources.append(resource);
         }
     }
+}
 
-    // ── 深度校验材质包（根目录普通命名的 zip 只能靠 pack.mcmeta 认）──
-    if (options.deepResourceCheck) {
-        int checked = 0;
-        for (int i = 0; i < result.resources.size() && checked < options.maxDeepChecks; ++i) {
-            auto& resource = result.resources[i];
-            if (resource.kind != ScannedResource::Kind::ResourcePack || resource.size > options.maxDeepCheckSize)
-                continue;
-            ++checked;
-            if (verifyResourcePack(result.archivePath, resource.entryPath) == false) {
-                result.resources.removeAt(i);
-                --i;
-            }
+/// 第五段：深度校验材质包（根目录普通命名的 zip 只能靠 pack.mcmeta 认）
+void deepCheckResourcePacks(ScanContext& ctx)
+{
+    if (!ctx.options.deepResourceCheck)
+        return;
+
+    int checked = 0;
+    for (int i = 0; i < ctx.result.resources.size() && checked < ctx.options.maxDeepChecks; ++i) {
+        auto& resource = ctx.result.resources[i];
+        if (resource.kind != ScannedResource::Kind::ResourcePack || resource.size > ctx.options.maxDeepCheckSize)
+            continue;
+        ++checked;
+        if (verifyResourcePack(ctx.result.archivePath, resource.entryPath) == false) {
+            ctx.result.resources.removeAt(i);
+            --i;
         }
     }
+}
 
-    // ── L1 未命中的世界用旁证重跑一次 ────────────────────────────
-    const auto hints = result.readmeHints();
-    if (!hints.isEmpty()) {
-        for (auto& world : result.worlds) {
-            if (world.version.isKnown() || !world.level.valid)
-                continue;
-            MapDetectInput input;
-            input.level = world.level;
-            input.layout = world.layout;
-            input.textHints = hints;
-            input.archiveName = archiveBase;
-            input.worldFolderLabel = world.folderLabel;
-            input.hasBundledMods = hasBundledMods;
-            world.version = MapVersionDetector::detect(input);
-        }
+/// 第六段：L1 未命中的世界用 README 等旁证重跑一次
+void rerunUnknownWorldsWithHints(ScanContext& ctx)
+{
+    const auto hints = ctx.result.readmeHints();
+    if (hints.isEmpty())
+        return;
+
+    for (auto& world : ctx.result.worlds) {
+        if (world.version.isKnown() || !world.level.valid)
+            continue;
+        MapDetectInput input;
+        input.level = world.level;
+        input.layout = world.layout;
+        input.textHints = hints;
+        input.archiveName = ctx.archiveBase;
+        input.worldFolderLabel = world.folderLabel;
+        input.hasBundledMods = ctx.hasBundledMods;
+        world.version = MapVersionDetector::detect(input);
     }
+}
 
-    // ── 模组环境提示（只识别，不处理依赖安装）────────────────────
-    for (const auto& world : result.worlds) {
+/// 第七段：模组环境提示（只识别，不处理依赖安装）
+void appendModdedWarnings(ScanContext& ctx)
+{
+    for (const auto& world : ctx.result.worlds) {
         if (!world.level.isModded)
             continue;
         const QString brandText =
             world.level.serverBrands.isEmpty() ? QStringLiteral("模组加载器") : world.level.serverBrands.join(QLatin1Char('/'));
-        result.warnings.append(QStringLiteral("该存档由 %1 环境保存过，但未记录具体模组清单。若地图使用了模组内容，"
-                                              "需要用相同的模组环境启动，否则可能丢失方块与实体。")
-                                   .arg(brandText));
+        ctx.result.warnings.append(QStringLiteral("该存档由 %1 环境保存过，但未记录具体模组清单。若地图使用了模组内容，"
+                                                  "需要用相同的模组环境启动，否则可能丢失方块与实体。")
+                                       .arg(brandText));
         break;
     }
+}
 
-    std::sort(result.worlds.begin(), result.worlds.end(),
+}  // namespace
+
+Result<MapScanResult> MapArchiveScanner::scan(const QString& archivePath, const Options& options)
+{
+    QFileInfo archiveInfo(archivePath);
+    if (!archiveInfo.exists() || !archiveInfo.isFile())
+        return std::unexpected{ QStringLiteral("压缩包不存在：%1").arg(archivePath) };
+
+    ScanContext ctx;
+    ctx.archiveBase = archiveInfo.fileName();
+    ctx.archiveStem = archiveInfo.completeBaseName();
+    ctx.options = options;
+    ctx.result.archivePath = archiveInfo.absoluteFilePath();
+    ctx.result.archiveBytes = archiveInfo.size();
+
+    if (const auto collected = collectEntries(ctx); !collected)
+        return std::unexpected{ collected.error() };
+
+    findWorldRoots(ctx);
+    if (ctx.roots.isEmpty()) {
+        return std::unexpected{
+            QStringLiteral("压缩包内没有找到 level.dat，这不是一个 Minecraft 存档包（共扫描 %1 个条目）").arg(ctx.entries.size())
+        };
+    }
+
+    buildWorldCandidates(ctx);
+    collectResources(ctx);
+    deepCheckResourcePacks(ctx);
+    rerunUnknownWorldsWithHints(ctx);
+    appendModdedWarnings(ctx);
+
+    std::sort(ctx.result.worlds.begin(), ctx.result.worlds.end(),
               [](const MapWorldCandidate& a, const MapWorldCandidate& b) { return a.sizeBytes > b.sizeBytes; });
 
-    return result;
+    return ctx.result;
 }
 
 }  // namespace maps
