@@ -1,0 +1,274 @@
+name: Release
+
+# 正式 / 早期版本发布工作流：
+# - 推送 `v*` tag（如 v0.1.0、v0.1.0-alpha.1）自动触发，默认创建 Draft Release 待人工复核后点击发布；
+# - 也支持在 Actions 页面通过 workflow_dispatch 手动演练或补发指定 tag。
+# - 与日常 CI（ci-windows.yml）不同，本工作流开启 LTO、执行便携包合规与完整度校验，并自动提取
+#   CHANGELOG.md 对应版本段落拼装完整的 Release Notes。
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '目标 tag 名称（例如 v0.1.0；留空时使用当前 ref 名称）'
+        required: false
+        default: ''
+        type: string
+      prerelease:
+        description: '标记为 Pre-release（0.1 早期版本或含 alpha/beta/rc 建议勾选）'
+        required: false
+        default: true
+        type: boolean
+      draft:
+        description: '创建为 Draft Release（推荐：人工核对附件与说明后再点 Publish）'
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  QT_VERSION: '6.8.3'
+  QT_ARCH: 'win64_msvc2022_64'
+
+jobs:
+  preflight-checks:
+    name: Preflight checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 校验文档、索引、符号表与词表
+        run: |
+          python tools/docs_check.py
+          python tools/changelog_index.py --check
+          python tools/validate_agents.py
+          python tools/i18n_extract.py --check
+
+  build-and-release-win64:
+    name: Build & Draft Release (Windows x64)
+    needs: preflight-checks
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - name: 确定发布 tag 与预发布标记
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.tag }}".Trim()
+          if (-not $tag) {
+            if ("${{ github.ref }}".StartsWith("refs/tags/")) {
+              $tag = "${{ github.ref_name }}"
+            } else {
+              throw "workflow_dispatch 在非 tag 分支运行时必须填写 tag 输入（例如 v0.1.0）"
+            }
+          }
+          $ver = $tag -replace '^v', ''
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $isPre = "${{ inputs.prerelease }}".ToLowerInvariant()
+            $isDraft = "${{ inputs.draft }}".ToLowerInvariant()
+          } else {
+            # v0.x 早期版本或带 -alpha/-beta/-rc 后缀默认标为 prerelease；默认 Draft 待人工点发布
+            $isPre = if ($ver -match '^0\.' -or $ver -match '-(alpha|beta|rc)') { 'true' } else { 'false' }
+            $isDraft = 'true'
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "prerelease=$isPre" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "draft=$isDraft" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && steps.meta.outputs.tag || github.ref }}
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: 进入 MSVC 环境
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: 安装 Qt ${{ env.QT_VERSION }}（msvc2022_64 + qtnetworkauth）
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: ${{ env.QT_ARCH }}
+          modules: 'qtnetworkauth'
+          cache: true
+
+      - name: 安装 JDK 8
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+
+      - name: vcpkg 二进制缓存
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}\vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-
+
+      - name: Configure（开启 LTO，生成正式发布配置）
+        shell: pwsh
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-binary-cache
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          cmake --preset win-ci `
+            -DENABLE_LTO=ON `
+            -DLauncher_BUILD_PLATFORM="Windows-MSVC-Release" `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows `
+            -DJava_JAVAC_EXECUTABLE="$env:JAVA_HOME/bin/javac.exe" `
+            -DJava_JAR_EXECUTABLE="$env:JAVA_HOME/bin/jar.exe" `
+            -DJava_JAVA_EXECUTABLE="$env:JAVA_HOME/bin/java.exe"
+
+      - name: Build（Release + LTO）
+        shell: pwsh
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-binary-cache
+        run: cmake --build --preset win-ci --config Release
+
+      - name: Test（ctest 完整基线校验）
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:GITHUB_WORKSPACE\build\vcpkg_installed\x64-windows\bin;$env:PATH"
+          python tools/ctest_summary.py --build-dir build --config Release --check
+
+      - name: 打包 Windows 便携版与 SHA-256
+        shell: pwsh
+        run: |
+          ./tools/package-windows.ps1 -Config Release -BuildDir build
+
+      - name: 校验便携包内部关键文件与合规文本
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = Get-ChildItem dist\Atlas-*-win64-release.zip | Select-Object -First 1
+          if (-not $zip) { throw "未找到 dist\Atlas-*-win64-release.zip" }
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zip.FullName)
+          try {
+            $entries = $archive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' }
+          } finally {
+            $archive.Dispose()
+          }
+          $required = @(
+            'atlas.exe',
+            'portable.txt',
+            'README-Atlas.txt',
+            'LICENSE.txt',
+            'COPYING.md',
+            'THIRD-PARTY-NOTICES.md',
+            'LICENSE-branding.txt',
+            'vcruntime140.dll',
+            'msvcp140.dll',
+            'jars/JavaCheck.jar',
+            'jars/NewLaunch.jar',
+            'jars/NewLaunchLegacy.jar',
+            'translations/mmc_zh.qm',
+            'translations/index_v2.json',
+            'LICENSES/README.md',
+            'LICENSES/LGPL-3.0-only.txt'
+          )
+          $missing = $required | Where-Object { $entries -notcontains $_ }
+          if ($missing.Count -gt 0) {
+            throw "便携包缺少关键文件：$($missing -join ', ')"
+          }
+          Write-Output "Package verified: $($zip.Name) ($($entries.Count) entries)"
+
+      - name: 从 CHANGELOG.md 拼装 Release Notes
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          @'
+          import glob, os, re
+
+          ver = os.environ["RELEASE_VERSION"]
+          changelog_path = "CHANGELOG.md"
+          section = ""
+          if os.path.exists(changelog_path):
+              text = open(changelog_path, encoding="utf-8").read()
+              m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
+              if m:
+                  section = m.group(1).strip()
+
+          zip_files = sorted(glob.glob("dist/Atlas-*-win64-release.zip"))
+          zip_name = os.path.basename(zip_files[0]) if zip_files else f"Atlas-{ver}-win64-release.zip"
+          sha_line = ""
+          sha_path = f"dist/{zip_name}.sha256"
+          if os.path.exists(sha_path):
+              sha_line = open(sha_path, encoding="utf-8").read().strip()
+
+          body_parts = [
+              f"# Atlas {ver}",
+              "",
+              "> **早期公开版本**：仅提供 Windows x64 便携版，未做代码签名。请仅从本页面（官方 Releases）下载。",
+              "",
+          ]
+          if section:
+              body_parts += [section, ""]
+          body_parts += [
+              "## 下载、校验与安装",
+              "",
+              f"1. 下载 `{zip_name}` 与 `{zip_name}.sha256`；",
+              "2. 在 PowerShell 中核对 SHA-256：",
+              "```powershell",
+              f"Get-FileHash .\\{zip_name} -Algorithm SHA256",
+              "```",
+          ]
+          if sha_line:
+              body_parts += ["期望校验值：", "```text", sha_line, "```"]
+          body_parts += [
+              "3. 解压到**任意可写目录**（请勿放在 `C:\\Program Files`），双击 `atlas.exe`。",
+              "4. 若 Windows SmartScreen 提示「未知发布者」，点击「更多信息」→「仍要运行」。",
+              "",
+              "## 反馈与诊断",
+              "",
+              "- 遇到导入失败、进不去图或崩溃时，请在启动器内打开 **设置 → 地图 → 诊断 → 导出诊断包…**，将生成的 zip 附在 [Issues](https://github.com/xwk6661/AtlasLauncher/issues) 中。",
+              "- 使用问题与建议欢迎前往 [Discussions](https://github.com/xwk6661/AtlasLauncher/discussions)。",
+          ]
+          os.makedirs("dist", exist_ok=True)
+          with open("dist/release-notes.md", "w", encoding="utf-8") as f:
+              f.write("\n".join(body_parts) + "\n")
+          '@ | python -
+
+      - name: 上传 Release 产物备份
+        uses: actions/upload-artifact@v4
+        with:
+          name: Atlas-${{ steps.meta.outputs.version }}-win64-release
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+            dist/release-notes.md
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 创建 GitHub Release（默认 Draft，人工复核后发布）
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Atlas ${{ steps.meta.outputs.version }}
+          draft: ${{ steps.meta.outputs.draft == 'true' }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          body_path: dist/release-notes.md
+          files: |
+            dist/*.zip
+            dist/*.zip.sha256

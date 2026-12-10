@@ -2,7 +2,7 @@
 
 > **覆盖**：本仓库全部文档（21 份 Markdown + 合规文本 + GitHub 模板）的索引、状态与阅读顺序。
 > **状态**：现行 —— 文档增删或改状态时**必须同步本页**（检查点见 [00 §1.9](00-工程约定.md)）。
-> **最后核对**：2026-12-05（首发：`v0.1.0` 打 tag + Draft Release 待人发布，见 [06 §191](06-变更记录.md)；08 的 I 项已通过）。
+> **最后核对**：2026-12-10（重构对外 README / CHANGELOG / 随包说明，拆出独立发布工作流 `release.yml` 并补全 `.github/` 模板）。
 
 **Atlas** 是一个以地图为中心的 Minecraft 启动器（0.1.0，C++23 / Qt 6.8，基于 Prism Launcher）：
 把 AIO 版（`Minecraft-AIO`，独立仓库）的「点地图进图」搬到原生 Qt 上 ——
@@ -51,7 +51,7 @@
 | [04-进度与待办](04-进度与待办.md) | **现在到哪了**：里程碑与验收、已完成速查、P0–P2 待办、数据档案。**唯一状态与数字源** | 想知道"还差什么" |
 | [05-验证记录](05-验证记录.md) | **验到哪一档**：L0–L3 定义、功能 × 档位 × 证据矩阵、未验证清单 | 想写"已完成"之前 |
 | [06-索引](06-索引.md) | 06 全部章节的 §号 / 日期 / **行范围**（脚本生成，节数见索引页首行） | 查历史之前，先用它定位 |
-| [06-变更记录](06-变更记录.md) | **改过什么、为什么**（§1–§182 档案，编号被代码引用，只追加） | 只按 §号定点读 |
+| [06-变更记录](06-变更记录.md) | **改过什么、为什么**（按 §号追加的历史档案，末节编号见 `06-索引.md`，编号被代码引用，只追加） | 只按 §号定点读 |
 | [07-发布清单](07-发布清单.md) | **发布就绪与否**：阻断项、首发动作、与上游的隔离清单 | 想发版 |
 | [08-真机复看清单](08-真机复看清单.md) | 回归要点的九项（A–I，含步骤、通过标准、失败长相） | 换包 / 交接 |
 | [agent-matrix](agent-matrix.md) | 60 张符号表逐张对真实 client jar 的复核结果（**脚本生成，勿手改**） | 怀疑某版本停在主菜单 |
@@ -81,11 +81,11 @@
 
 | 位置 | 内容 | 注意 |
 | --- | --- | --- |
-| [06-变更记录](06-变更记录.md) | §1–§183 历史档案（七千余行） | **只按 §号读**，写法见 [§4](#4-省上下文大文档怎么读) |
+| [06-变更记录](06-变更记录.md) | 全量历史档案（七千余行，按 `06-索引.md` 查末节编号） | **只按 §号读**，写法见 [§4](#4-省上下文大文档怎么读) |
 | [archive/审查-2026-11-22.md](archive/审查-2026-11-22.md) | 一次完整审查的过程留档（495 行） | 结论已并入 06，**不是现状** |
 | [archive/审查清单-2026-11-17.md](archive/审查清单-2026-11-17.md) | 19 项静态审查与处理结果 | 当时的代码规模，**不是现状** |
 | [`program_info/archive/`](../../program_info/archive/README.md) | 四版图标的原稿、对照图、回滚步骤 | 换图标前先看 |
-| [`.github/`](../../.github) | issue 模板 [`bug_report.yml`](../../.github/ISSUE_TEMPLATE/bug_report.yml)（强校验版本/复现/日志）与 [`PULL_REQUEST_TEMPLATE.md`](../../.github/PULL_REQUEST_TEMPLATE.md)（影响面 + L0–L3 勾选 + 文档同步） | 提 issue / PR 时自动出现 |
+| [`.github/`](../../.github) | issue 模板（[`bug_report.yml`](../../.github/ISSUE_TEMPLATE/bug_report.yml) / [`feature_request.yml`](../../.github/ISSUE_TEMPLATE/feature_request.yml)）、[`PULL_REQUEST_TEMPLATE.md`](../../.github/PULL_REQUEST_TEMPLATE.md)、[`ci-windows.yml`](../../.github/workflows/ci-windows.yml)、[`release.yml`](../../.github/workflows/release.yml) 与 [`dependabot.yml`](../../.github/dependabot.yml) | 提 issue / PR、日常 CI 与打 tag 发版时自动触发 |
 
 ---
 
