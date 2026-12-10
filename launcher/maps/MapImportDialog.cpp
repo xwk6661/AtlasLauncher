@@ -175,7 +175,7 @@ MapImportDialog::MapImportDialog(const MapScanResult& scan, QWidget* parent) : Q
     identityForm->addRow(tr("语言"), m_languageCombo);
     identityForm->addRow(tr("来源"), m_sourceCombo);
 
-    auto* hallHint = new QLabel(tr("候选来自本地大厅缓存；没匹配到不代表站上没有 —— 导入后还能在实例「地图」页关联。"),
+    auto* hallHint = new QLabel(tr("候选来自本地大厅缓存，导入后也可在实例「地图」页随时关联。"),
                                 identityBox);
     hallHint->setWordWrap(true);
     hallHint->setFont(ui::metaFont(hallHint->font()));
