@@ -1382,14 +1382,8 @@ bool Application::createSetupWizard()
         const bool darkMode = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
         // set default theme after going into theme wizard
         if (!validIcons) {
-            QString defaultIconTheme;
-            if (QApplication::style()->name() == "breeze") {
-                defaultIconTheme = darkMode ? "breeze_dark" : "breeze_light";
-            } else {
-                defaultIconTheme = darkMode ? "flat_white" : "flat";
-            }
-
-            settings()->set("IconTheme", defaultIconTheme);
+            // Atlas 默认图标风格统一为 Simple (Colored)
+            settings()->set("IconTheme", QStringLiteral("pe_colored"));
         }
         if (!validWidgets) {
 #if defined(Q_OS_LINUX)

@@ -193,9 +193,7 @@ MapResourcePage::MapResourcePage(QWidget* parent) : QWidget(parent)
     auto* boxLayout = new QVBoxLayout(box);
     boxLayout->setSpacing(ui::kSpaceS);
 
-    auto* intro = new QLabel(tr("Minecraft 的三份公共资源默认放在数据目录里。指到别的盘、或本机已有的 "
-                                ".minecraft 目录，就能复用资源、不占系统盘。"),
-                             box);
+    auto* intro = new QLabel(tr("可指定到其他盘或已有 .minecraft 目录，跨实例复用公共资源以节省系统盘空间。"), box);
     intro->setWordWrap(true);
     intro->setToolTip(tr("assets：音效、语言、材质索引\n"
                          "libraries：Java 类库，以及每个版本的 client jar\n"

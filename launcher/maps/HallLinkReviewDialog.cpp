@@ -64,9 +64,7 @@ HallLinkReviewDialog::HallLinkReviewDialog(MapLibrary* library, QWidget* parent)
 
     m_hint = new QLabel(this);
     m_hint->setWordWrap(true);
-    m_hint->setText(tr("这些条目是自动匹配的（索引里记作未确认），程序只给建议、不替你确认。\n"
-                       "勾选 = 认可当前关联；想换成别的条目，在右侧下拉里改。「改归属」会把这张图并到新条目所在的那一组，"
-                       "只确认则分组不变。"));
+    m_hint->setText(tr("以下为自动匹配的待确认条目：勾选表示确认，右侧下拉可改绑；勾选「改归属」会同步调整分组。"));
     layout->addWidget(m_hint);
 
     m_snapshot = HallCache::load();

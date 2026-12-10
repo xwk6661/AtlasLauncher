@@ -243,8 +243,9 @@ InstanceHallEmptyState::InstanceHallEmptyState(Hall hall, QWidget* parent) : QWi
     m_hint->setWordWrap(true);
     m_hint->setAlignment(Qt::AlignCenter);
     m_hint->setForegroundRole(QPalette::PlaceholderText);
-    m_hint->setMaximumWidth(460);
-    layout->addWidget(m_hint, 0, Qt::AlignHCenter);
+    // 禁止给 wordWrap QLabel 传 Qt::AlignHCenter：QVBoxLayout 会跳过 heightForWidth 协商导致多行上下裁切
+    m_hint->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+    layout->addWidget(m_hint);
 
     layout->addSpacing(18);
 
@@ -271,20 +272,18 @@ void InstanceHallEmptyState::retranslate()
 {
     if (!m_separated) {
         m_title->setText(tr("还没有实例"));
-        m_hint->setText(tr("把压缩包拖进来，或点右上角的「添加实例」。"));
+        m_hint->setText(tr("拖入压缩包，或点击下方按钮添加实例。"));
         m_button->setText(tr("添加实例…"));
         return;
     }
 
     if (m_hall == Hall::Maps) {
         m_title->setText(tr("地图厅还是空的"));
-        m_hint->setText(tr("把地图压缩包（zip / rar / 7z）拖进来，或点「添加实例 → 导入地图…」。\n"
-                           "导入后会按存档推断版本，并建一个只属于这张图的实例。"));
+        m_hint->setText(tr("拖入地图压缩包（zip / rar / 7z），或点击下方按钮导入。"));
         m_button->setText(tr("导入地图…"));
     } else {
         m_title->setText(tr("整合厅还是空的"));
-        m_hint->setText(tr("把整合包拖进来，或点「添加实例」从 Modrinth / CurseForge / 本地导入。\n"
-                           "这类实例不会出现在地图厅里。"));
+        m_hint->setText(tr("拖入整合包，或点击下方按钮新建与导入实例。"));
         m_button->setText(tr("新建实例…"));
     }
 }

@@ -438,6 +438,7 @@ void MapHallPage::buildListAndFailurePanel(QSplitter* splitter)
     m_failTitle = new QLabel(m_failBox);
     m_failTitle->setFont(ui::pageTitleFont(m_failTitle->font()));
     m_failTitle->setWordWrap(true);
+    m_failTitle->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
     failLayout->addWidget(m_failTitle);
 
     /// 一行性质 + 当前通道（次要色小字）。正文不再复述通道，免得同一句话出现三次
@@ -451,6 +452,7 @@ void MapHallPage::buildListAndFailurePanel(QSplitter* splitter)
 
     m_failTips = new QLabel(m_failBox);
     m_failTips->setWordWrap(true);
+    m_failTips->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
     m_failTips->setTextFormat(Qt::RichText);
     m_failTips->setMaximumWidth(640);
     m_failTips->setTextInteractionFlags(Qt::TextSelectableByMouse);

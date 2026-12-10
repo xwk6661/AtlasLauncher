@@ -485,6 +485,7 @@ QWidget* MapInstancePage::buildAboutPage()
     m_aboutLayout->addWidget(ui::makeCard(m_aboutPage, QString(), &descBody));
     m_aboutState = new QLabel(m_aboutPage);
     m_aboutState->setWordWrap(true);
+    m_aboutState->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
     m_aboutState->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_aboutState->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     descBody->addWidget(m_aboutState);
