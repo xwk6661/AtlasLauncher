@@ -1,17 +1,17 @@
 name: CI
 
-# 两道门禁（整改 T5）：
-#   docs-and-hygiene      文档链接 / § 引用 / 调试残留 / 本机隐私路径 / 词表 / 符号表结构 —— 1 分钟内出结果
-#   build-and-test-win64  在干净的 windows-latest 上真的编一遍、跑一遍 39 个套件 —— 顺带验通 BUILDING.md
+# 日常 CI 门禁（PR 与 main 分支）：
+#   docs-and-hygiene      文档链接 / § 引用 / 调试残留 / 本机隐私路径 / 词表 / 符号表结构 —— < 1 分钟
+#   build-and-test-win64  在干净的 windows-latest 上构建、跑完整 ctest 基线并生成预览便携包
 #
-# 为什么不在这里开 LTO 与 -Werror：MSVC 镜像每月都可能换版本，一个新增警告就会把
-# 非业务改动染红；LTO 又会让链接时间翻倍。`win-ci` 预设里这两个都关掉，
-# 发版前在本机用 `win-local-release` 打开 LTO 出包。
+# 说明：
+# - 日常 CI 走 `win-ci` 预设（关闭 LTO 与 -Werror），避免 MSVC 镜像升级导致误红并缩短反馈时间；
+# - 正式 / 早期版本发版由独立工作流 `.github/workflows/release.yml` 负责（开启 LTO、校验包内合规文件、
+#   自动提取 CHANGELOG.md 并创建 Draft Release）。
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -55,11 +55,8 @@ jobs:
     name: Build & test (Windows)
     runs-on: windows-latest
     timeout-minutes: 90
-    # 打 tag 时要建 Draft Release（softprops/action-gh-release）：默认 GITHUB_TOKEN 对
-    # releases 是只读，缺这一段会在最后一步 403「Resource not accessible by integration」，
-    # 前面构建 / 测试 / 打包全绿也整条 Job 判红（12-05 首发踩到）。
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -109,7 +106,7 @@ jobs:
           VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-binary-cache
         run: cmake --build --preset win-ci --config Release
 
-      - name: Test（ctest，逐套件）
+      - name: Test（ctest，逐套件对基线）
         shell: pwsh
         run: |
           $env:PATH = "$env:QT_ROOT_DIR\bin;$env:GITHUB_WORKSPACE\build\vcpkg_installed\x64-windows\bin;$env:PATH"
@@ -117,39 +114,19 @@ jobs:
           python tools/ctest_summary.py --build-dir build --config Release --check
         continue-on-error: false
 
-      - name: 打包便携版（仅 main / tag）
+      - name: 打包便携版（仅 main 分支或手动触发）
         if: github.event_name != 'pull_request'
         shell: pwsh
         run: |
           ./tools/package-windows.ps1 -Config Release -BuildDir build
 
-      - name: 上传便携包与 SHA-256
+      - name: 上传 CI 预览便携包与 SHA-256
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: Atlas-win64-release
+          name: Atlas-win64-ci-preview
           path: |
             dist/*.zip
             dist/*.zip.sha256
           if-no-files-found: error
           retention-days: 14
-
-      - name: 打 tag 时建 Draft Release（人工复核后再发布）
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          draft: true
-          files: |
-            dist/*.zip
-            dist/*.zip.sha256
-          body: |
-            ## 校验与安装
-
-            1. 下载 `Atlas-*-win64-release.zip` 与同名的 `.zip.sha256`；
-            2. 校验（PowerShell）：`Get-FileHash .\Atlas-*-win64-release.zip -Algorithm SHA256`
-               与 `.sha256` 文件里的值逐字符对比；
-            3. 解压到**任意可写目录**（含中文与空格的路径也支持），双击 `atlas.exe`。
-
-            > 便携包**未做代码签名**，首次运行可能出现 SmartScreen 提示
-            > （「更多信息」→「仍要运行」）。请只从本页（官方 Releases）下载，
-            > 并用上面的 SHA-256 核对完整性。

@@ -2,7 +2,7 @@
 
 > **覆盖**：一台干净 Windows 机器上"克隆 → 配置 → 构建 → 跑测试 → 出便携包"的最短路径。
 > **状态**：现行 —— 排错、打包细节、数据目录、Agent 重编都在 [02](docs/atlas/02-构建与运行.md)。
-> **最后核对**：2026-12-01（测试数字改为指向 04，不再自带）。
+> **最后核对**：2026-12-10（补 `ctest_summary.py --check` 与 CI 对齐）。
 
 面向**第一次克隆这个仓库的人**：只用仓库内的文件，在一台干净的 Windows 开发机上编出
 `atlas.exe` 与 `LauncherTests.exe`。
@@ -56,6 +56,9 @@ cmake --build --preset win-local
 # 全套（约 20–30 秒）。Qt 的 bin 必须在 PATH 里，否则整套 0xc0000135
 $env:PATH = "<Qt>/bin;$PWD/build/win-local/vcpkg_installed/x64-windows/bin;" + $env:PATH
 ctest --test-dir build/win-local -C Debug
+
+# 或用与 CI 相同的基线校验脚本：
+python tools/ctest_summary.py --build-dir build/win-local --config Debug --check
 
 # 单套件
 cd build\win-local\Debug

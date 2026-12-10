@@ -1,6 +1,14 @@
+<!--
+  覆盖：产品定位、核心能力、快速上手、版本支持与已知限制、下载校验、构建入口与许可声明（面向外部用户；开发文档入口在 docs/atlas/README.md）。
+  **状态**：现行
+  最后核对：2026-12-10（以 0.1.0 早期公开版本为基准；动态统计与测试基线统一以 docs/atlas/04-进度与待办.md 为准）。
+-->
+
 <p align="center">
   <img alt="Atlas" src="program_info/org.atlas.Atlas_256.png" width="128" height="128">
 </p>
+
+<h1 align="center">Atlas Launcher</h1>
 
 <p align="center">
   <b>以地图为中心的 Minecraft 启动器</b><br />
@@ -8,147 +16,159 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-GPL--3.0--only-blue"></a>
+  <a href="https://github.com/xwk6661/AtlasLauncher/releases"><img alt="Release" src="https://img.shields.io/github/v/release/xwk6661/AtlasLauncher?include_prereleases&label=Release&color=orange"></a>
+  <a href="https://github.com/xwk6661/AtlasLauncher/actions/workflows/ci-windows.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/xwk6661/AtlasLauncher/ci-windows.yml?branch=main&label=CI"></a>
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20x64-lightgrey">
   <img alt="Qt" src="https://img.shields.io/badge/Qt-6.8-41cd52">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.1.0-orange">
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-GPL--3.0--only-blue"></a>
 </p>
 
----
+> **0.1 早期公开版本提示**：Atlas 当前处于 **0.1.x 早期阶段**，仅提供 **Windows x64 便携版**（未做代码签名，首次运行可能触发 SmartScreen 提示）。核心链路（地图导入 → 版本判定 → 一键直连 → 退出即关）已可用于日常游玩，欢迎试用并通过 [Issues](https://github.com/xwk6661/AtlasLauncher/issues) 反馈问题。
 
-> 覆盖：产品介绍、能力、已知限制、下载与许可（面向访客；开发文档入口在 [`docs/atlas/README.md`](docs/atlas/README.md)）。
-> 状态：现行 · 最后核对：2026-12-05。会变的数字不在本页，只以 [`04 §1`](docs/atlas/04-进度与待办.md) 为准。
+## 为什么做 Atlas
 
-## 这是什么
+普通启动器的流程是「先选版本 → 启动游戏 → 等主菜单 → 进单人游戏挑存档」。游玩 CTM / RPG / 解谜地图时，这会带来两个典型痛点：
 
-普通启动器是「先选版本 → 等主菜单 → 挑存档」。Atlas 把顺序反过来：**导入一张地图，它替你建好一个隔离的实例，之后点卡片就直接进图。**
+1. **版本错配会不可逆毁档**：用高版本客户端打开旧版地图存档，游戏会自动单向升级存档结构，命令方块、红石时序和怪物 AI 往往直接失效。
+2. **一图一实例容易撑爆硬盘**：为避免串档手动建几十个实例，又会重复占用大量资源与配置精力。
 
-它建立在 [Prism Launcher](https://github.com/PrismLauncher/PrismLauncher)（GPL-3.0，其上游是 PolyMC / MultiMC）的代码之上，但不是它的发行版 —— 见文末[许可与致谢](#许可与致谢)。
+Atlas 把顺序反过来：**拖入一张地图压缩包，启动器自动推断它的原生版本、建好物理隔离的实例；之后点一下卡片，直接落在地图出生点。**
 
-## 它解决什么问题
-
-CTM / RPG 地图的痛点是「版本对不上就毁档」：用高版本客户端打开旧存档，Mojang 的 DataFixerUpper 会单向升级存档，**不可逆**。而一张图一个实例又会让硬盘迅速爆掉。
-
-Atlas 的三条硬约束，决定了它的全部设计：
-
-| 约束 | 做法 |
+| 核心约束 | 实现方式 |
 | --- | --- |
-| **不坏档** | 版本从 `level.dat` 推断，三级判定给出置信度与证据；判不出来就**拒绝导入**，不猜 |
-| **机制还原** | 地图跑在自己的原生版本上（命令方块时序、红石顺序、怪物 AI 都不能翻译） |
-| **空间可控** | 每实例只多一份 `--gameDir`，`assets` / `libraries` / `java` 三份资源全局共享 |
+| **绝不盲猜毁档** | 直接嗅探压缩包内 `level.dat`（`Data.Version.Name` / `DataVersion`）并结合文本旁证做三级版本判定；无法确定版本时**拒绝导入**，跨主次版本强制人工确认 |
+| **原生机制还原** | 每张地图运行在其原生 Minecraft 版本与对应加载器上，不做跨版本转换 |
+| **存储空间可控** | 每个实例仅独立维护自己的 `--gameDir`，`assets` / `libraries` / `java` 全局共享且支持一键迁移至其他磁盘 |
 
-## 主要能力
+## 核心功能
 
-- **一张地图 = 一个实例**：导入 zip / rar / 7z 后自动建实例、只解这一个存档、材质包就地装上，实例之间物理隔离。
-- **版本由存档推断**：`Data.Version.Name` / `DataVersion` → 文本旁证 → 结构兜底，冲突按固定顺序裁决，跨主次版本强制人工确认。
-- **点开就进图**：1.20+ 走官方 `--quickPlaySingleplayer`，并用 `introskip` 跳过「实验性设置」确认页；1.19.4 及以下走随包的 Java Agent（60 张符号表，覆盖 1.6.1–1.19.4）。
-- **地图厅 / 整合厅**：地图实例与整合包实例分开展示（判据是实例根目录的 `map.json`），
-  工具栏右侧一键切换、各自记住上次选中、折叠状态与排序各记一份；分组也按厅过滤 —— 每个厅只列出
-  本厅有实例的组，所以不存在"把卡片拖进另一个厅的组"这回事。
-- **退出即关**：确认区块落盘后才结束游戏进程 —— 不是"窗口没了就算退出"。
-- **Java 按版本自动选**：1.16.5 及更早 → 8、1.17 → 16、1.18–1.20.4 → 17、1.20.5+ → 21。只在版本对得上的运行时里挑，玩家手选过的实例绝不改写。
-- **下载会自己找路**：断点续传、空闲与龟速两道看门狗、镜像 ↔ 官方互备、8 个连接池 + 大文件分片；素材清单按 `assetIndex.sha1` 复用，上游没重发就不重下。
-- **地图库与大厅**：CTM Maps 整库本地化（2287 张，离线可搜可看），按**系列 → 地图**两层展示，右键可重命名 / 归类 / 关联站上条目 / 删除；大厅里能直接看出"这张图我本地有没有"。站上关联只有一套写入口：实例页与本地库页改哪边，另一边跟着变；图在站上下架时会在「待确认关联」里标红。
-- **模组预设**：按实例的 MC 版本与加载器现查 Modrinth / CurseForge，自动补依赖，解析不到就标红不下载。
-- **导入时可选九项游戏设置**（语言 / 键位 / 全屏 / 云 / 自动跳远 / 视角 / 视野 / 晃动 / 亮度），按版本能力逐项落地。
-- **一键导出诊断包**：设置 → 地图 →「导出诊断包…」把启动器日志、各地图实例的 `map.json`、当前实例的
-  `agent.log` 和一份环境报告打成 zip（不含账号与游戏内容），出问题时省掉三轮问答。
-- **资源库可整体搬到别的盘**，改完立即生效，旧文件按 sha1 认领、不重下。
+### 地图导入与直连游玩
+- **一张地图 = 一个独立实例**：支持直接拖入 `zip` / `rar` / `7z` 地图包，免解压单趟嗅探，只解出目标存档并自动装好随包材质包与模组，实例之间完全隔离。
+- **点开即进图**：
+  - **1.20+**：调用官方 `--quickPlaySingleplayer`，并配合随包 `introskip` 跳过「实验性设置」二次确认页；
+  - **1.6.1 – 1.19.4**：通过随包 Java Agent（内置 60 张版本符号表）直接从标题页切入目标存档。
+- **退出即关，不丢进度**：监听存档落盘信号，确认区块保存完成后再结束游戏进程。
+- **导入预设九项游戏设置**：导入时可一次性勾选语言、键位、全屏、云、自动跳跃、视角、视野、画面晃动、亮度，并按目标 MC 版本能力自动落地到 `options.txt`。
+- **Java 按版本自动匹配**：`≤1.16.5 → Java 8`、`1.17 → Java 16`、`1.18–1.20.4 → Java 17`、`≥1.20.5 → Java 21`；仅在玩家未手动指定 Java 的实例上自动选择，绝不覆盖手动配置。
 
-## 现在能用到什么程度
+### 地图管理与日常体验
+- **地图厅 / 整合厅分离**：地图实例与普通整合包实例自动分厅展示，工具栏一键切换，各自独立记忆选中项、分组折叠状态与排序方式。
+- **归档实例清空间**：通关或暂不游玩的地图/整合包可右键「归档实例…」，清理存档、日志或可重下的官方模组以释放磁盘，同时保留评分、笔记、游玩时长与关联信息；日后点击「重新安装」即可装回。
+- **本地地图库与 CTM 地图大厅**：
+  - 本地库按「系列 → 地图」两层组织，支持重命名、分类归组、关联大厅条目与安全删除；
+  - 地图大厅离线内置 CTM Maps 整库索引，支持搜索、筛选、查看简介与评论，并直观标注本地是否已入库（下载地图交由系统浏览器完成，启动器不内置第三方网盘下载）。
+- **模组预设与下载容错**：支持按实例版本和加载器现查 Modrinth / CurseForge 并自动补全依赖；下载栈内置断点续传、慢速/空闲看门狗、多线程分片、官方源与 BMCLAPI 镜像互备。
+- **一键导出诊断包**：遇到问题时，在「设置 → 地图 → 诊断」点击「导出诊断包…」，即可自动打包脱敏环境报告、启动日志、实例元数据与 Agent 日志（**不包含账号与游戏内容**）。
 
-版本 **0.1.0**，tag `v0.1.0` 已打，便携包已出；Release 上线后即可下载。当前状态：
+## 快速上手
 
-- 构建通过，**37 个测试套件 + 两个界面冒烟全部通过**（个别用例按本机符号链接权限跳过；基线与耗时只写在
-  [`04 §1`](docs/atlas/04-进度与待办.md)）；
-- 真机跑通过：1.21.1（Fabric）/ 1.21.9 走 quickPlay，1.8.9 / 1.9.4 / 1.12 Forge / 1.16.5 / 1.19.3 走 Agent；
-- 其他版本与部分界面细节仍在验证中。
+1. **下载并解压**：从本仓库 [Releases](https://github.com/xwk6661/AtlasLauncher/releases) 下载 `Atlas-<版本>-win64-release.zip`，解压到**任意可写目录**（例如 `D:\Games\Atlas`，请勿放在 `C:\Program Files`）。
+2. **首次启动**：双击 `atlas.exe`（便携版已内置中文界面）。若 Windows SmartScreen 弹出「未知发布者」，点击「更多信息」→「仍要运行」。
+3. **登录正版账号**：点击右上角头像 →「添加账号」，使用拥有正版 *Minecraft: Java Edition* 的微软账号登录。
+4. **导入第一张地图**：点击「添加实例 → 导入」或直接将地图压缩包（`.zip` / `.rar` / `.7z`）拖入窗口，确认识别出的版本与游戏选项后完成导入。
+5. **直接进图**：选中地图卡片点击「启动」。首次启动该 MC 版本需下载核心与素材文件，完成后将直接进入世界。
 
-> 每个数字、每项功能验到哪一档（编译 / 单测 / 真实产物 / 真机），只以
-> [`docs/atlas/04-进度与待办.md`](docs/atlas/04-进度与待办.md) 与
-> [`docs/atlas/05-验证记录.md`](docs/atlas/05-验证记录.md) 为准。README 不重复维护状态。
+<details>
+<summary>查看便携版目录结构（备份与迁移）</summary>
+
+所有数据均保存在 `atlas.exe` 同级目录（由 `portable.txt` 触发便携模式）：
+
+```text
+Atlas/
+├─ atlas.exe            启动器主程序
+├─ portable.txt         便携模式标记文件
+├─ accounts.json        账号信息（切勿公开分享）
+├─ instances/           各实例独立目录（存档、模组、笔记与设置）
+├─ maps/                本地地图库与大厅缓存
+├─ assets/ libraries/ java/   全局共享资源（可在「设置 → 资源」一键迁至其他盘）
+└─ logs/                启动器运行日志
+```
+
+备份或换机时，直接复制整个目录即可。
+
+</details>
+
+## 版本支持与已知限制
+
+### 直连轨道支持矩阵
+
+| Minecraft 版本 | 自动进图方式 | 说明 |
+| --- | --- | --- |
+| **1.20+** | 官方 `--quickPlaySingleplayer` + `introskip` | 已实机验证 1.21.1（Fabric）/ 1.21.9，自动跳过实验性设置确认页 |
+| **1.6.1 – 1.19.4**（不含 1.17 / 1.18） | 随包 Java Agent（60 张符号表） | 已实机验证 1.8.9 / 1.9.4 / 1.12 Forge / 1.16.5 / 1.19.3 |
+| **1.17 / 1.18** | 停在主菜单（需手动选档） | 这两个版本缺少 `WorldOpenFlows` 入口类，暂不支持自动进图 |
+
+> 完整的功能验证档位（编译 / 单测 / 真实产物 / 真机实测）与当前测试基线，统一维护在 [`docs/atlas/04-进度与待办.md`](docs/atlas/04-进度与待办.md) 与 [`docs/atlas/05-验证记录.md`](docs/atlas/05-验证记录.md)。
 
 ### 已知限制
 
 | 限制 | 说明 |
 | --- | --- |
-| 仅 Windows x64 | 目前没有 Linux / macOS 构建 |
-| 1.17 / 1.18 不能自动进图 | 这两个版本没有 `WorldOpenFlows`，只能停在主菜单 |
-| 26.x 新布局且无版本号 → 拒绝导入 | 判成低版本等于不可逆降级，宁可拒绝 |
-| RAR5 分卷 / 加密头 | **不支持**（2026-12-01 决定不做）：地图与整合包都按单包发布，碰到分卷请先转成单个 zip |
-| 大厅依赖第三方站点 | CTM Maps 不可达时降级为纯本地库 |
-| 未做代码签名 | SmartScreen 会提示"未知发布者" |
-| 需要正版账号 | 不包含、不分发任何 Minecraft 游戏文件 |
+| **仅支持 Windows x64** | 暂未提供 Linux / macOS 构建与安装包 |
+| **未做代码签名** | 首次运行会触发 Windows SmartScreen 提示，请务必核对官方 Releases 的 SHA-256 |
+| **1.17 / 1.18 不支持自动进图** | 启动后停在主菜单，其余管理功能正常 |
+| **26.x 新布局且无版本号** | 存档内缺失版本字段时会拒绝导入，避免误判低版本造成不可逆降级 |
+| **不支持 RAR5 分卷与加密头** | 地图包默认按单包分发，遇到分卷或加密头请先转为单个 `.zip` |
+| **大厅依赖第三方站点** | CTM Maps 不可达时自动降级为纯本地地图库 |
+| **需要正版账号** | 本项目不包含、不分发任何 Minecraft 游戏文件 |
+| **实例笔记需手动点击保存** | 编辑实例笔记后请先点「保存笔记」再切换实例（已知交互待改进项） |
 
-## 下载
+## 下载与校验
 
-首发版本为 **0.1.0**（Release 上线后即可下载）。**只从本仓库的 [Releases](https://github.com/xwk6661/AtlasLauncher/releases) 下载**：
+请**仅从本仓库的 [Releases](https://github.com/xwk6661/AtlasLauncher/releases) 页面**下载官方便携包，切勿使用来源不明的第三方转载包：
 
+- `Atlas-<版本>-win64-release.zip`：解压即用，内置 VC++ 运行库、中文翻译、说明文档 `README-Atlas.txt` 与全部许可文本。
+- `Atlas-<版本>-win64-release.zip.sha256`：完整性校验文件。
+
+下载后建议在 PowerShell 中核对 SHA-256：
+
+```powershell
+Get-FileHash .\Atlas-0.1.0-win64-release.zip -Algorithm SHA256
+Get-Content .\Atlas-0.1.0-win64-release.zip.sha256
 ```
-Atlas-<版本>-win64-release.zip    解压即用，无需安装
-```
 
-第三方转载的包请勿使用。包内自带 `README-Atlas.txt`（首次使用、数据在哪、已知限制、出问题看哪个日志）与全部许可证文件。
+## 常见问题与排障
+
+- **点击启动后停在主菜单，没有自动进图？**
+  先确认地图版本不是 `1.17` / `1.18`，然后检查 `logs\Atlas-0.log` 中的 `Map launch plan:` 日志行，或直接导出诊断包提交 Issue。
+- **游戏内视角乱转或输入异常？**
+  请先关闭或断开 ToDesk、向日葵等远程控制软件（其虚拟输入设备会影响旧版 Minecraft 视角）。
+- **如何快速反馈问题？**
+  在启动器内打开「设置 → 地图 → 诊断 → **导出诊断包…**」，将生成的 `.zip` 附在 [Bug Issue](https://github.com/xwk6661/AtlasLauncher/issues/new/choose) 中即可。
 
 ## 从源码构建
 
-需要 Windows x64 + VS2022 **17.8+**（C++23，代码用了 `std::expected`）+ Qt 6.8 + CMake 3.28+。
-完整步骤见 [`BUILDING.md`](BUILDING.md)。
+需要 Windows 10/11 x64 + Visual Studio 2022 **17.8+**（需支持 C++23 `std::expected`）+ Qt **6.8.x**（`msvc2022_64` + `qtnetworkauth`）+ CMake **3.28+** + Ninja + JDK 8。完整依赖与排错见 [`BUILDING.md`](BUILDING.md)。
 
 ```powershell
 git clone --recursive https://github.com/xwk6661/AtlasLauncher.git
 cd AtlasLauncher
-Copy-Item CMakeUserPresets.json.example CMakeUserPresets.json   # 改里面的 Qt / vcpkg / JDK 路径
+Copy-Item CMakeUserPresets.json.example CMakeUserPresets.json   # 按本机修改 Qt / vcpkg / JDK 路径
 cmake --preset win-local
 cmake --build --preset win-local
 ```
 
-## 文档
+## 文档与参与
 
-**完整索引在 [`docs/atlas/README.md`](docs/atlas/README.md)**（含阅读路径与术语），这里只列入口：
-
-| 文档 | 内容 |
+| 入口 | 用途 |
 | --- | --- |
-| [`BUILDING.md`](BUILDING.md) | 三步构建、跑测试、出便携包（细节全部指向 `docs/atlas/02`） |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | 怎么提 issue / PR、验证档位要求、代码与提交约定 |
-| [`docs/atlas/00-工程约定.md`](docs/atlas/00-工程约定.md) | 文档规则、数字口径、命令行与环境变量、路径事实 |
-| [`docs/atlas/`](docs/atlas/README.md) | 设计（01）、构建与运行（02）、决策与坑（03）、进度（04）、验证（05）、变更（06）、发布（07）、真机复看（08） |
-| [`CHANGELOG.md`](CHANGELOG.md) | 面向用户的版本变更摘要 |
-
-## 参与
-
-- **问题反馈**：[Issues](https://github.com/xwk6661/AtlasLauncher/issues)（请附日志，模板会提示看哪几个文件）
-- **使用问题 / 想法**：[Discussions](https://github.com/xwk6661/AtlasLauncher/discussions)
-- **安全漏洞**：见 [`SECURITY.md`](SECURITY.md)，不要开公开 issue
+| [`BUILDING.md`](BUILDING.md) | 干净 Windows 环境三步构建、运行测试与打包 |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | 提 Issue / PR 流程、验证档位、CI 门禁与代码约定 |
+| [`CHANGELOG.md`](CHANGELOG.md) | 面向用户的版本变更记录 |
+| [`SECURITY.md`](SECURITY.md) | 安全漏洞私密披露通道（请勿公开提交） |
+| [`docs/atlas/README.md`](docs/atlas/README.md) | 完整工程文档索引（设计、决策、进度、验证、发布清单） |
+| [Issues](https://github.com/xwk6661/AtlasLauncher/issues) / [Discussions](https://github.com/xwk6661/AtlasLauncher/discussions) | Bug 反馈与使用交流 |
 
 ## 许可与致谢
 
-**Atlas 以 [GPL-3.0-only](LICENSE) 发布。**
+**Atlas 以 [GPL-3.0-only](LICENSE) 开源发布。**
 
-代码来自 Prism Launcher、PolyMC 与 MultiMC，版权归各自贡献者所有，完整声明见 [`COPYING.md`](COPYING.md)。
-第三方组件、数据来源与素材许可逐项列在 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)；
-**完整许可文本在 [`LICENSES/`](LICENSES/README.md)**（Qt 的 LGPL-3.0、图标主题的 Apache-2.0 / OFL-1.1、
-各依赖的 copyright 都在里面，随安装包一起分发）。
+本项目代码基于 [Prism Launcher](https://github.com/PrismLauncher/PrismLauncher)（上游为 PolyMC / MultiMC，GPL-3.0），原贡献者版权声明见 [`COPYING.md`](COPYING.md)。第三方依赖、数据来源与素材许可清单见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)，完整许可文本收录在 [`LICENSES/`](LICENSES/README.md) 并随便携包一同分发。
 
-> **Atlas 是非官方项目**，与 Mojang、Microsoft、Prism Launcher、PolyMC、MultiMC 及 ATLauncher
-> 均无隶属关系，也未获其背书。项目不包含任何 Minecraft 游戏文件。
+> **免责声明**：Atlas 是独立、非官方的开源项目，与 Mojang、Microsoft、Prism Launcher、PolyMC、MultiMC 及 ATLauncher 均无隶属关系，也未获其背书。本项目不包含任何 Minecraft 游戏文件。
 >
-> Atlas is an independent project. It is **not** affiliated with, endorsed by, or sponsored by
-> Prism Launcher, PolyMC, MultiMC, Mojang or Microsoft. Prism Launcher code is used under GPL-3.0;
-> the original authors are credited in [`COPYING.md`](COPYING.md) and the in-app credits.
+> Atlas is an independent, unofficial project. It is **not** affiliated with, endorsed by, or sponsored by Prism Launcher, PolyMC, MultiMC, Mojang, or Microsoft. Prism Launcher code is used under GPL-3.0; original authors are credited in [`COPYING.md`](COPYING.md) and the in-app credits.
 
-应用图标自 2026-11-25 起不再沿用上游素材；**2026-11-27 定稿为现在这一套**（六边形三分色瓦片 + 八芒星）。
-原稿是 `program_info/org.atlas.Atlas.png`（1024 RGBA 位图，仓库里没有矢量版），二进制由
-`program_info/genicons.py` 生成。用过的四版与所有候选原稿都在
-[`program_info/archive/`](program_info/archive/README.md)（含对照图与回滚步骤）。
-品牌素材按 **CC BY-SA 4.0** 授权。
-
-界面图标主题沿用 Prism 的四套，**许可各不相同**：Breeze（KDE，LGPL-3.0+）、
-Material（Google，Apache-2.0 / OFL-1.1）、Legacy（MultiMC，Apache-2.0）、Simple（pexner，随 Prism 以 GPL-3.0 分发）；
-逐项说明见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md#品牌与图标)，全文在
-[`LICENSES/packages/icon-themes.txt`](LICENSES/packages/icon-themes.txt)。
-
-数据与服务只按公开的只读接口访问，未与任何站点建立正式合作，版权归各站与各作者：
-[CTM Maps](https://ctmmaps.com/)（大厅地图资料与评论）、[Modrinth](https://modrinth.com/) 与
-[CurseForge](https://www.curseforge.com/)（模组）、[optifine.net](https://optifine.net/)（OptiFine）、
-[BMCLAPI](https://bmclapi2.bangbang93.com/)（可选下载镜像）、Mojang 的版本清单与素材。
+- **品牌与图标**：应用图标（`program_info/org.atlas.Atlas.png`）按 **CC BY-SA 4.0** 授权（设计演进与历史归档见 [`program_info/archive/`](program_info/archive/README.md)）。
+- **界面图标主题**：沿用 Breeze（LGPL-3.0+）、Material（Apache-2.0 / OFL-1.1）、Legacy（Apache-2.0）、Simple（GPL-3.0），详情见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md#品牌与图标) 与 [`LICENSES/packages/icon-themes.txt`](LICENSES/packages/icon-themes.txt)。
+- **外部数据与服务**：仅通过公开只读接口访问，版权归各站点与作者所有，未建立正式合作关系：[CTM Maps](https://ctmmaps.com/)、[Modrinth](https://modrinth.com/)、[CurseForge](https://www.curseforge.com/)、[optifine.net](https://optifine.net/)、[BMCLAPI](https://bmclapi2.bangbang93.com/) 及 Mojang 官方清单服务。

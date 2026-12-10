@@ -1,0 +1,40 @@
+name: 功能建议 / 兼容适配
+description: 提出新功能想法、体验改进或特定地图/版本适配需求
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎提出改进建议！提交前请先了解项目的明确边界（见 `CONTRIBUTING.md`）：
+
+        - 不在启动器内直接下载第三方网盘地图（一律由系统浏览器打开）；
+        - 不加入遥测、自动上报或自动修改玩家 `notes.json` 的流程；
+        - 不做「高版本核心通吃旧存档」（防止不可逆破坏地图机制）。
+
+        如果只是使用疑问或开放讨论，建议发到 [Discussions](https://github.com/xwk6661/AtlasLauncher/discussions)。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题或场景？
+      description: 描述你在使用 Atlas 游玩地图时遇到的具体痛点
+      placeholder: "例如：编辑地图笔记后切换实例容易忘记点保存，希望能有提示。"
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你期望的做法
+      description: 简洁说明你希望的交互或行为
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充信息（可选）
+      description: 相关地图名、Minecraft 版本、截图或参考资料
+    validations:
+      required: false
