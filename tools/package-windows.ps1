@@ -178,8 +178,15 @@ if ($Config -eq 'Release') {
         if (Test-Path $redistRoot) {
             $crtDir = Get-ChildItem $redistRoot -Directory -ErrorAction SilentlyContinue |
                 Sort-Object Name -Descending |
-                ForEach-Object { Join-Path $_.FullName 'x64\Microsoft.VC143.CRT' } |
-                Where-Object { Test-Path $_ } |
+                ForEach-Object {
+                    $x64 = Join-Path $_.FullName 'x64'
+                    if (Test-Path $x64) {
+                        Get-ChildItem $x64 -Directory -Filter 'Microsoft.VC*.CRT' -ErrorAction SilentlyContinue |
+                            Sort-Object Name -Descending |
+                            Select-Object -ExpandProperty FullName
+                    }
+                } |
+                Where-Object { $_ -and (Test-Path $_) } |
                 Select-Object -First 1
         }
     }
@@ -194,8 +201,15 @@ if ($Config -eq 'Release') {
                 Where-Object { Test-Path $_ } |
                 ForEach-Object { Get-ChildItem $_ -Directory -ErrorAction SilentlyContinue } |
                 Sort-Object Name -Descending |
-                ForEach-Object { Join-Path $_.FullName 'x64\Microsoft.VC143.CRT' } |
-                Where-Object { Test-Path $_ } |
+                ForEach-Object {
+                    $x64 = Join-Path $_.FullName 'x64'
+                    if (Test-Path $x64) {
+                        Get-ChildItem $x64 -Directory -Filter 'Microsoft.VC*.CRT' -ErrorAction SilentlyContinue |
+                            Sort-Object Name -Descending |
+                            Select-Object -ExpandProperty FullName
+                    }
+                } |
+                Where-Object { $_ -and (Test-Path $_) } |
                 Select-Object -First 1
             if ($crtDir) { break }
         }

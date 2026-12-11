@@ -94,6 +94,7 @@ class BrowserFetch : public QObject {
     /// Edge 自更新 / 被策略挡住时会"启动即退出 0、stdout 空"，换 Chrome 往往能过
     QStringList m_candidates;
     int m_candidateIndex = 0;
+    QString m_profileDir;
 };
 
 }  // namespace maps

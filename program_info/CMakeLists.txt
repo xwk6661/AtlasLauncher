@@ -9,7 +9,7 @@ if(UNIX)
 endif()
 
 set(Launcher_CommonName "Atlas")
-set(Launcher_DisplayName "Atlas")
+set(Launcher_DisplayName "Atlas Launcher")
 set(Launcher_AppID "org.atlas.Atlas")
 set(Launcher_Domain "org.atlas")
 set(Launcher_Git "" CACHE STRING "Project URL shown in the About dialog (empty = derive from the clone's origin remote)")

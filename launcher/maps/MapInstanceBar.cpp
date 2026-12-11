@@ -485,7 +485,8 @@ bool MapInstanceBar::updateInstance(MinecraftInstance* instance)
     const QString root = instance->instanceRoot();
     const bool isMapInstance = QFile::exists(FS::PathCombine(root, MapMeta::fileName()));
     const bool archived = archive::isArchived(root);
-    const QStringList worlds = scanWorldFolders(root);
+    // 地图实例的主世界直接来自 map.json，点击卡片时不必重复遍历 saves/ 目录
+    const QStringList worlds = isMapInstance ? QStringList() : scanWorldFolders(root);
 
     // 既不是导入出来的地图、又一个存档都没有 —— 不打扰原生操作栏。
     // 已归档的**整合包**也走这里：它没有 map.json、内容又被清空，卡片上没有可用信息，

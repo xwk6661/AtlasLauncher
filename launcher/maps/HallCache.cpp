@@ -185,11 +185,17 @@ bool HallCache::save(const HallSnapshot& snapshot, QString* error)
         return false;
     }
 
-    // 刚写进去的就是最新内容：缓存跟着换成这一份，省掉下一次 43 ms 的重新解析
+    // 刚写进去的就是最新内容：快照与 slug 索引同步刷新，省掉下一次 UI 线程解析与重建
+    // 锁顺序与 clear() 一致：先 g_indexMutex，再 g_snapshotMutex
+    const QDateTime savedStamp = QFileInfo(target).lastModified();
+    QHash<QString, QJsonObject> builtIndex = snapshot.isValid() ? buildIndex(snapshot) : QHash<QString, QJsonObject>{};
     {
-        QMutexLocker lock(&g_snapshotMutex);
+        QMutexLocker indexLock(&g_indexMutex);
+        QMutexLocker snapLock(&g_snapshotMutex);
+        g_index = std::move(builtIndex);
+        g_indexStamp = savedStamp;
         g_snapshot = snapshot;
-        g_snapshotStamp = QFileInfo(target).lastModified();
+        g_snapshotStamp = savedStamp;
         g_snapshotCached = snapshot.isValid();
     }
     return true;

@@ -27,11 +27,29 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
 
-SEVEN_ZIP = r"C:\Program Files\7-Zip\7z.exe"
+
+def _find_seven_zip() -> str:
+    env = os.environ.get("ATLAS_7Z")
+    if env and os.path.exists(env):
+        return env
+    found = shutil.which("7z") or shutil.which("7za")
+    if found:
+        return found
+    for env_key in ("ProgramFiles", "ProgramFiles(x86)"):
+        base = os.environ.get(env_key)
+        if base:
+            candidate = os.path.join(base, "7-Zip", "7z.exe")
+            if os.path.exists(candidate):
+                return candidate
+    return "7z"
+
+
+SEVEN_ZIP = _find_seven_zip()
 
 MAP_SUFFIXES = {".zip", ".rar", ".7z", ".tar", ".gz", ".mcworld"}
 

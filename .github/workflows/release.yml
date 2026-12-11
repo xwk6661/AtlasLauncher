@@ -1,7 +1,7 @@
 name: Release
 
 # 正式 / 早期版本发布工作流：
-# - 推送 `v*` tag（如 v0.1.0、v0.1.0-alpha.1）自动触发，默认创建 Draft Release 待人工复核后点击发布；
+# - 推送 `v*` tag（如 v1.0.0、v1.0.0-rc.1）自动触发，默认创建 Draft Release 待人工复核后点击发布；
 # - 也支持在 Actions 页面通过 workflow_dispatch 手动演练或补发指定 tag。
 # - 与日常 CI（ci-windows.yml）不同，本工作流开启 LTO、执行便携包合规与完整度校验，并自动提取
 #   CHANGELOG.md 对应版本段落拼装完整的 Release Notes。
@@ -13,14 +13,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '目标 tag 名称（例如 v0.1.0；留空时使用当前 ref 名称）'
+        description: '目标 tag 名称（例如 v1.0.0；留空时使用当前 ref 名称）'
         required: false
         default: ''
         type: string
       prerelease:
         description: '标记为 Pre-release（0.1 早期版本或含 alpha/beta/rc 建议勾选）'
         required: false
-        default: true
+        default: false
         type: boolean
       draft:
         description: '创建为 Draft Release（推荐：人工核对附件与说明后再点 Publish）'
@@ -76,7 +76,7 @@ jobs:
             if ("${{ github.ref }}".StartsWith("refs/tags/")) {
               $tag = "${{ github.ref_name }}"
             } else {
-              throw "workflow_dispatch 在非 tag 分支运行时必须填写 tag 输入（例如 v0.1.0）"
+              throw "workflow_dispatch 在非 tag 分支运行时必须填写 tag 输入（例如 v1.0.0）"
             }
           }
           $ver = $tag -replace '^v', ''
@@ -197,6 +197,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ steps.meta.outputs.version }}
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
         run: |
           @'
           import glob, os, re
@@ -217,10 +218,12 @@ jobs:
           if os.path.exists(sha_path):
               sha_line = open(sha_path, encoding="utf-8").read().strip()
 
+          is_pre = os.environ.get("RELEASE_PRERELEASE", "false").lower() == "true"
+          badge = "预发布版本" if is_pre else "正式版本"
           body_parts = [
-              f"# Atlas {ver}",
+              f"# Atlas Launcher {ver}",
               "",
-              "> **早期公开版本**：仅提供 Windows x64 便携版，未做代码签名。请仅从本页面（官方 Releases）下载。",
+              f"> **{badge}**：仅提供 Windows x64 便携版，未做代码签名。请仅从本页面（官方 Releases）下载。",
               "",
           ]
           if section:
@@ -265,7 +268,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: Atlas ${{ steps.meta.outputs.version }}
+          name: Atlas Launcher ${{ steps.meta.outputs.version }}
           draft: ${{ steps.meta.outputs.draft == 'true' }}
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           body_path: dist/release-notes.md

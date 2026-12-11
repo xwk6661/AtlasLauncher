@@ -1,7 +1,7 @@
 <!--
   覆盖：产品定位、核心能力、快速上手、版本支持与已知限制、下载校验、构建入口与许可声明（面向外部用户；开发文档入口在 docs/atlas/README.md）。
   **状态**：现行
-  最后核对：2026-12-10（以 0.1.0 早期公开版本为基准；动态统计与测试基线统一以 docs/atlas/04-进度与待办.md 为准）。
+  最后核对：2026-12-11（以 1.0.0 正式发布版本为基准；动态统计与测试基线统一以 docs/atlas/04-进度与待办.md 为准）。
 -->
 
 <p align="center">
@@ -23,7 +23,7 @@
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-GPL--3.0--only-blue"></a>
 </p>
 
-> **0.1 早期公开版本提示**：Atlas 当前处于 **0.1.x 早期阶段**，仅提供 **Windows x64 便携版**（未做代码签名，首次运行可能触发 SmartScreen 提示）。核心链路（地图导入 → 版本判定 → 一键直连 → 退出即关）已可用于日常游玩，欢迎试用并通过 [Issues](https://github.com/xwk6661/AtlasLauncher/issues) 反馈问题。
+> **平台与签名说明**：Atlas Launcher 当前提供 **Windows x64 便携版**（未做代码签名，首次运行可能触发 Windows SmartScreen 提示，请从官方 Releases 下载并核对 SHA-256）。欢迎通过 [Issues](https://github.com/xwk6661/AtlasLauncher/issues) 反馈问题。
 
 ## 为什么做 Atlas
 
@@ -111,7 +111,6 @@ Atlas/
 | **不支持 RAR5 分卷与加密头** | 地图包默认按单包分发，遇到分卷或加密头请先转为单个 `.zip` |
 | **大厅依赖第三方站点** | CTM Maps 不可达时自动降级为纯本地地图库 |
 | **需要正版账号** | 本项目不包含、不分发任何 Minecraft 游戏文件 |
-| **实例笔记需手动点击保存** | 编辑实例笔记后请先点「保存笔记」再切换实例（已知交互待改进项） |
 
 ## 下载与校验
 
@@ -123,8 +122,8 @@ Atlas/
 下载后建议在 PowerShell 中核对 SHA-256：
 
 ```powershell
-Get-FileHash .\Atlas-0.1.0-win64-release.zip -Algorithm SHA256
-Get-Content .\Atlas-0.1.0-win64-release.zip.sha256
+Get-FileHash .\Atlas-1.0.0-win64-release.zip -Algorithm SHA256
+Get-Content .\Atlas-1.0.0-win64-release.zip.sha256
 ```
 
 ## 常见问题与排障
