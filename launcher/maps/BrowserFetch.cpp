@@ -17,6 +17,8 @@
  */
 #include "BrowserFetch.h"
 
+#include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -26,6 +28,7 @@
 #include <QProcess>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QThreadPool>
 #include <QUrl>
 
 #include <atomic>
@@ -34,10 +37,13 @@
 namespace maps {
 namespace {
 
-/// 常见的 Chromium 系浏览器安装位置（Windows 优先；其它平台只在 PATH 里找）
+/// 常见的 Chromium 系浏览器安装位置（优先支持 ATLAS_BROWSER 覆盖，其次系统目录与 PATH）
 QStringList candidateBrowsers()
 {
     QStringList paths;
+    const QString envBrowser = qEnvironmentVariable("ATLAS_BROWSER").trimmed();
+    if (!envBrowser.isEmpty())
+        paths << envBrowser;
 #ifdef Q_OS_WIN
     const QStringList roots = { qEnvironmentVariable("ProgramFiles(x86)"), qEnvironmentVariable("ProgramFiles"),
                                 qEnvironmentVariable("LOCALAPPDATA") };
@@ -46,16 +52,60 @@ QStringList candidateBrowsers()
             continue;
         paths << root + QStringLiteral("/Microsoft/Edge/Application/msedge.exe");
         paths << root + QStringLiteral("/Google/Chrome/Application/chrome.exe");
+        paths << root + QStringLiteral("/BraveSoftware/Brave-Browser/Application/brave.exe");
+    }
+    for (const auto& name : { "msedge", "chrome", "chromium", "brave" }) {
+        const QString found = QStandardPaths::findExecutable(QString::fromLatin1(name));
+        if (!found.isEmpty() && !paths.contains(found))
+            paths << found;
     }
     // Edge WebView2 运行时也带一个 Chromium，但没有 --dump-dom 的 headless 入口，跳过
 #elif defined(Q_OS_MACOS)
     paths << QStringLiteral("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge");
     paths << QStringLiteral("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+    paths << QStringLiteral("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser");
 #else
-    for (const auto& name : { "microsoft-edge", "google-chrome", "chromium", "chromium-browser" })
+    for (const auto& name : { "microsoft-edge", "google-chrome", "chromium", "chromium-browser", "brave-browser" })
         paths << QStandardPaths::findExecutable(QString::fromLatin1(name));
 #endif
     return paths;
+}
+
+/// 删除临时 profile 目录：Windows 上 Chromium 子进程释放锁可能有短暂延迟，失败时延迟补删一次
+void removeProfileDirWithRetry(const QString& dir)
+{
+    if (dir.isEmpty())
+        return;
+    if (QDir(dir).removeRecursively())
+        return;
+    if (auto* app = QCoreApplication::instance()) {
+        QTimer::singleShot(1500, app, [dir] { QDir(dir).removeRecursively(); });
+    }
+}
+
+/// 每进程最多一次：后台清扫上次崩溃或锁文件遗留的临时浏览器 profile 目录
+void purgeStaleProfilesOnce()
+{
+    static std::atomic_flag started = ATOMIC_FLAG_INIT;
+    if (started.test_and_set())
+        return;
+
+    const QString ownPrefix1 = QStringLiteral("atlas-hall-browser-%1-").arg(QCoreApplication::applicationPid());
+    const QString ownPrefix2 = QStringLiteral("atlas-cover-browser-%1-").arg(QCoreApplication::applicationPid());
+    QThreadPool::globalInstance()->start([ownPrefix1, ownPrefix2] {
+        const QDir tempDir(QDir::tempPath());
+        const QDateTime cutoff = QDateTime::currentDateTimeUtc().addSecs(-600);
+        const auto entries = tempDir.entryInfoList(
+            { QStringLiteral("atlas-hall-browser-*"), QStringLiteral("atlas-cover-browser-*") },
+            QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const auto& entry : entries) {
+            const QString name = entry.fileName();
+            if (name.startsWith(ownPrefix1) || name.startsWith(ownPrefix2))
+                continue;
+            if (entry.lastModified().toUTC() < cutoff)
+                QDir(entry.absoluteFilePath()).removeRecursively();
+        }
+    });
 }
 
 /// `&amp;` 这类实体在 dump 出来的 DOM 里是转义过的
@@ -121,29 +171,34 @@ void BrowserFetch::cleanup()
     if (m_killTimer != nullptr)
         m_killTimer->stop();
 
-    if (m_proc == nullptr)
-        return;
+    const QString profileToClean = std::move(m_profileDir);
+    m_profileDir.clear();
 
-    /**
-     * **不等**进程退出。
-     *
-     * 原来这里是 `kill(); waitForFinished(3000);`，而 `get()` 每次开新请求前都会先
-     * cleanup()：只要上一次是超时被杀、或浏览器正在自更新，界面就会白屏最多 3 秒
-     * （审查 P0-5）。现在把"回收"交给 `finished`，自己立刻返回。
-     */
-    QProcess* dying = m_proc;
-    m_proc = nullptr;
-    dying->disconnect(this);
+    if (m_proc != nullptr) {
+        /**
+         * **不等**进程退出。
+         *
+         * 原来这里是 `kill(); waitForFinished(3000);`，而 `get()` 每次开新请求前都会先
+         * cleanup()：只要上一次是超时被杀、或浏览器正在自更新，界面就会白屏最多 3 秒
+         * （审查 P0-5）。现在把"回收"交给 `finished`，自己立刻返回。
+         */
+        QProcess* dying = m_proc;
+        m_proc = nullptr;
+        dying->disconnect(this);
 
-    if (dying->state() != QProcess::NotRunning) {
-        QObject::connect(dying, &QProcess::finished, dying, &QObject::deleteLater);
-        dying->kill();
-        // 兜底：kill 之后正常情况下一定有 finished；卡在不可中断状态时 5 秒后自己删。
-        // 以 dying 作为 context，进程对象先被删时这张表会自动取消，不会二次 delete。
-        QTimer::singleShot(5000, dying, &QObject::deleteLater);
-    } else {
-        dying->deleteLater();
+        if (dying->state() != QProcess::NotRunning) {
+            QObject::connect(dying, &QProcess::finished, dying, &QObject::deleteLater);
+            dying->kill();
+            // 兜底：kill 之后正常情况下一定有 finished；卡在不可中断状态时 5 秒后自己删。
+            // 以 dying 作为 context，进程对象先被删时这张表会自动取消，不会二次 delete。
+            QTimer::singleShot(5000, dying, &QObject::deleteLater);
+        } else {
+            dying->deleteLater();
+        }
     }
+
+    if (!profileToClean.isEmpty())
+        removeProfileDirWithRetry(profileToClean);
 }
 
 void BrowserFetch::abort()
@@ -153,6 +208,7 @@ void BrowserFetch::abort()
 
 void BrowserFetch::get(const QUrl& url, int attempts)
 {
+    purgeStaleProfilesOnce();
     cleanup();
     m_url = url;
     m_attempts = std::max(1, attempts);
@@ -187,6 +243,7 @@ void BrowserFetch::attemptOnce(int remaining)
                                                         .arg(QCoreApplication::applicationPid())
                                                         .arg(++counter);
     QDir().mkpath(profileDir);
+    m_profileDir = profileDir;
 
     /**
      * 页面里用 XHR 取，而不是让浏览器直接打开 API 地址。
@@ -287,7 +344,7 @@ go();
         const QByteArray out = m_proc->readAllStandardOutput();
         const QString err = QString::fromLocal8Bit(m_proc->readAllStandardError());
         cleanup();
-        QDir(profileDir).removeRecursively();
+        removeProfileDirWithRetry(profileDir);
 
         const auto payload = extractPre(out);
         const auto document = QJsonDocument::fromJson(payload);

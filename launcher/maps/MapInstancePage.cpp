@@ -218,7 +218,9 @@ MapInstancePage::MapInstancePage(MinecraftInstance* instance, QWidget* parent) :
         saveNotes();
     });
     connect(m_aliasEdit, &QLineEdit::textChanged, this, [this](const QString& text) {
-        m_aliasSave->setEnabled(text.trimmed() != m_notes.alias);
+        const bool dirty = text.trimmed() != m_notes.alias;
+        m_aliasSave->setEnabled(dirty);
+        m_aliasState->setText(dirty ? tr("未保存") : (m_notes.alias.isEmpty() ? tr("未设置") : tr("已保存")));
     });
     m_stars->onChanged = [this](int value) {
         m_notes.rating = value;
@@ -238,7 +240,16 @@ MapInstancePage::MapInstancePage(MinecraftInstance* instance, QWidget* parent) :
             m_noteEdit->setPlainText(text);
         }
         m_noteCount->setText(tr("%1 / %2").arg(text.size()).arg(MapNotes::MAX_NOTE));
-        m_noteSave->setEnabled(text != m_notes.note);
+        const bool dirty = text != m_notes.note;
+        m_noteSave->setEnabled(dirty);
+        if (dirty) {
+            m_noteState->setText(tr("未保存"));
+        } else {
+            m_noteState->setText(m_notes.updatedAt.isValid()
+                                     ? tr("上次编辑 · %1")
+                                           .arg(m_notes.updatedAt.toLocalTime().toString(QStringLiteral("MM-dd HH:mm")))
+                                     : tr("尚未保存"));
+        }
         if (m_notePreviewToggle->isChecked())
             m_notePreview->setMarkdown(text);
     });
@@ -391,6 +402,19 @@ bool MapInstancePage::apply()
     // 页签搬到这边之后，保存责任也跟着过来 —— 否则改完关窗口不会落盘。
     if (m_launchSettings != nullptr)
         m_launchSettings->saveSettings();
+
+    // 若玩家在「我的」页编辑了别名或笔记但尚未手动点击保存，切出或关闭窗口时一并落盘，避免静默丢稿
+    if (m_instance != nullptr) {
+        const bool aliasDirty = m_aliasEdit != nullptr && m_aliasEdit->text().trimmed() != m_notes.alias;
+        const bool noteDirty = m_noteEdit != nullptr && m_noteEdit->toPlainText() != m_notes.note;
+        if (aliasDirty || noteDirty) {
+            if (aliasDirty)
+                m_notes.alias = m_aliasEdit->text().trimmed();
+            if (noteDirty)
+                m_notes.note = m_noteEdit->toPlainText();
+            saveNotes();
+        }
+    }
     return true;
 }
 
@@ -809,9 +833,19 @@ void MapInstancePage::reload()
     if (m_instance == nullptr)
         return;
 
+    const bool aliasDirty = m_aliasSave != nullptr && m_aliasSave->isEnabled();
+    const bool noteDirty = m_noteSave != nullptr && m_noteSave->isEnabled();
+    const QString draftAlias = aliasDirty && m_aliasEdit != nullptr ? m_aliasEdit->text() : QString();
+    const QString draftNote = noteDirty && m_noteEdit != nullptr ? m_noteEdit->toPlainText() : QString();
+
     m_meta = MapMeta::load(m_instance->instanceRoot());
     m_notes = MapNotes::load(m_instance->instanceRoot());
     applyNotesToUi();
+
+    if (aliasDirty && m_aliasEdit != nullptr)
+        m_aliasEdit->setText(draftAlias);
+    if (noteDirty && m_noteEdit != nullptr)
+        m_noteEdit->setPlainText(draftNote);
 
     m_title->setText(m_meta.title.isEmpty() ? m_instance->name() : m_meta.title);
 

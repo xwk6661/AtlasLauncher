@@ -1060,5 +1060,6 @@
   "（这张图没有简介）": "(This map has no description)",
   "，MC %1 一致": ", MC %1 matches",
   "，MC 同属 %1": ", both on MC %1",
-  "，但站上是 MC %1": ", but the site lists MC %1"
+  "，但站上是 MC %1": ", but the site lists MC %1",
+  "未保存": "Unsaved"
 }

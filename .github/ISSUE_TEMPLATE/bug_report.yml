@@ -18,8 +18,8 @@ body:
     id: version
     attributes:
       label: Atlas 版本
-      description: 关于页 → 版本（形如 0.1.0），有 Commit 行的话一起贴上
-      placeholder: "0.1.0 / Commit ab36b32"
+      description: 关于页 → 版本（形如 1.0.0），有 Commit 行的话一起贴上
+      placeholder: "1.0.0 / Commit ..."
     validations:
       required: true
 

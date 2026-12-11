@@ -54,22 +54,27 @@ ICNS_SLOTS = [
     (b"ic10", 1024),
 ]
 
-BROWSER_CANDIDATES = [
-    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-    "/usr/bin/chromium",
-    "/usr/bin/google-chrome",
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-]
-
-
 def find_browser() -> str:
-    env = os.environ.get("ATLAS_CHROMIUM")
+    import shutil
+
+    env = os.environ.get("ATLAS_CHROMIUM") or os.environ.get("ATLAS_BROWSER")
     if env and Path(env).exists():
         return env
-    for candidate in BROWSER_CANDIDATES:
+    candidates: list[str] = []
+    for env_key in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+        base = os.environ.get(env_key)
+        if base:
+            candidates.append(str(Path(base) / "Microsoft/Edge/Application/msedge.exe"))
+            candidates.append(str(Path(base) / "Google/Chrome/Application/chrome.exe"))
+    candidates.extend([
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    ])
+    for name in ("msedge", "chrome", "chromium", "google-chrome", "chromium-browser"):
+        found = shutil.which(name)
+        if found:
+            candidates.append(found)
+    for candidate in candidates:
         if Path(candidate).exists():
             return candidate
     sys.exit("error: no Chromium-based browser found; set ATLAS_CHROMIUM=<exe>")

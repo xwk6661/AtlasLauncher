@@ -110,7 +110,8 @@ bool revealWithShell(const QString& path)
     const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     const bool needUninit = SUCCEEDED(init);
 
-    const PIDLIST_ABSOLUTE idl = ILCreateFromPathW(reinterpret_cast<PCWSTR>(path.utf16()));
+    const QString nativePath = QDir::toNativeSeparators(path);
+    const PIDLIST_ABSOLUTE idl = ILCreateFromPathW(reinterpret_cast<PCWSTR>(nativePath.utf16()));
     bool ok = false;
     if (idl != nullptr) {
         ok = SUCCEEDED(SHOpenFolderAndSelectItems(idl, 0, nullptr, 0));
