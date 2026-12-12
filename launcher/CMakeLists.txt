@@ -839,6 +839,8 @@ set(MAPS_SOURCES
     maps/HallMapPickerDialog.cpp
     maps/MapLibraryWidgets.h
     maps/MapLibraryWidgets.cpp
+    maps/MapLibraryDialogs.h
+    maps/MapLibraryDialogs.cpp
     maps/MapLibraryPanel.h
     maps/MapLibraryPanel.cpp
     maps/HallLinkReviewDialog.h
@@ -863,6 +865,8 @@ set(MAPS_SOURCES
     maps/ModPresets.cpp
     maps/ModPresetDialog.h
     maps/ModPresetDialog.cpp
+    maps/ModPresetEditorDialog.h
+    maps/ModPresetEditorDialog.cpp
     maps/ModSearchDialog.h
     maps/ModSearchDialog.cpp
     maps/StarRatingWidget.h
