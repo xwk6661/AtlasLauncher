@@ -833,6 +833,12 @@ set(MAPS_SOURCES
     maps/SeriesNames.cpp
     maps/MapPackAttach.h
     maps/MapPackAttach.cpp
+    maps/HallFailurePanel.h
+    maps/HallFailurePanel.cpp
+    maps/HallMapPickerDialog.h
+    maps/HallMapPickerDialog.cpp
+    maps/MapLibraryWidgets.h
+    maps/MapLibraryWidgets.cpp
     maps/MapLibraryPanel.h
     maps/MapLibraryPanel.cpp
     maps/HallLinkReviewDialog.h

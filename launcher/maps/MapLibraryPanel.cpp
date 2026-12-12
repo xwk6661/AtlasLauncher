@@ -17,6 +17,8 @@
  */
 #include "MapLibraryPanel.h"
 #include "MapLinkService.h"
+#include "MapLibraryWidgets.h"
+#include "HallMapPickerDialog.h"
 
 #include "MapTheme.h"
 #include "MapStyle.h"
@@ -78,354 +80,7 @@
 
 namespace maps {
 
-namespace {
-
-constexpr const char* kMimeType = "application/x-atlas-map-library-item";
-
-/// 组标题行在 `Qt::UserRole + 1` 里存分组键（`Qt::UserRole` 留给真实条目的文件名）
-constexpr int kGroupKeyRole = Qt::UserRole + 1;
-/// 系列行：`Qt::UserRole + 3` 存系列名
-constexpr int kSeriesRole = Qt::UserRole + 3;
-
-/// 站上的系列名 → 组标题（`Mapwreck` → `Mapwreck Series`；本身已带 Series 的不重复加）
-QString seriesDisplayName(const QString& series)
-{
-    if (series.endsWith(QLatin1String("series"), Qt::CaseInsensitive))
-        return series;
-    return series + QStringLiteral(" Series");
-}
-
-/// 系列缩写 + 期号：`Mapwreck` + 7 → `MW7`；`Untold Stories` + 0 → `US1`（缺号记作 1）
-QString seriesAbbrev(const QString& series, int number)
-{
-    return maps::series::abbrevFor(series, number);
-}
-
-struct SeriesInfo {
-    QString name;
-    int number = 0;
-};
-
-/**
- * slug → 系列（站上的 `series` / `series_num`）。
- *
- * 全部来自大厅缓存：库里只存 slug，系列属于"站上的说法"，不往本地索引里抄。
- * 按缓存文件的 mtime 做进程内缓存 —— 这个表每建一次列表都要，别每次啃 3.6 MB JSON。
- */
-const QHash<QString, SeriesInfo>& hallSeriesIndex()
-{
-    static QHash<QString, SeriesInfo> cached;
-    static qint64 cachedStamp = -1;
-
-    const QFileInfo file(HallCache::path());
-    const qint64 stamp = file.exists() ? file.lastModified().toMSecsSinceEpoch() : 0;
-    if (stamp == cachedStamp)
-        return cached;
-
-    cachedStamp = stamp;
-    cached.clear();
-    if (stamp == 0)
-        return cached;
-
-    const auto snapshot = HallCache::load();
-    if (!snapshot.isValid())
-        return cached;
-
-    for (const auto& value : snapshot.listRows) {
-        const auto row = value.toObject();
-        const QString slug = row.value(QStringLiteral("slug")).toString();
-        const QString series = row.value(QStringLiteral("series")).toString().trimmed();
-        if (slug.isEmpty() || series.isEmpty())
-            continue;
-        SeriesInfo info;
-        info.name = series;
-        info.number = row.value(QStringLiteral("series_num")).toInt();
-        cached.insert(slug, info);
-    }
-    return cached;
-}
-
-/// 一组里的图属于哪个系列（空 = 没有系列）
-QString seriesNameFor(const QList<LibraryItem>& list, const QHash<QString, SeriesInfo>& index)
-{
-    for (const auto& item : list) {
-        if (item.hallSlug.isEmpty())
-            continue;
-        const auto it = index.constFind(item.hallSlug);
-        if (it != index.constEnd() && !it->name.isEmpty())
-            return it->name;
-    }
-    return {};
-}
-
-/// 这一组里有没有中文版本（汉化或官中）—— 语言列只回答"中文还是英文"，不列具体来源
-bool groupHasChinese(const QList<LibraryItem>& list)
-{
-    for (const auto& item : list) {
-        if (item.variant.language == variant::Language::SimplifiedChinese ||
-            item.variant.language == variant::Language::TraditionalChinese)
-            return true;
-    }
-    return false;
-}
-
-/**
- * 行首图标位：**宽 12、高 = 行高**。
- *
- * 宽决定文字起点（系列行箭头、地图行折号、普通行占位都是这个宽度）；
- * 高必须等于行高，组内相邻两行的竖线才接得上 —— 12×12 的小图标会在行间留 9px 空隙，
- * 一组图看起来仍是几个断开的叶子。
- */
-constexpr int kMarkerWidth = 12;
-constexpr int kMarkerHeight = 30;
-/// 组内版本行的高度：**约半行**。子行只写"哪个语言版本"，不需要正常行的高度
-constexpr int kChildRowHeight = 16;
-constexpr int kDefaultRowHeight = kMarkerHeight;
-/// 左侧分类栏宽度：等宽字体下「MiniGame (  2)」正好放得下，再宽就白占表格的位置
-constexpr int kCategoryBarWidth = 92;
-
-/// 竖线在图标里的横坐标；折点取图标（= 行）的垂直中线，与文字基线对齐
-constexpr qreal kMarkerStemX = 5.0;
-constexpr qreal kMarkerArmEndX = 10.0;
-constexpr qreal kMarkerMidY = kMarkerHeight / 2.0;
-
-/**
- * 「└」折号：一组里的**最后一张**图。
- *
- * 竖线从本行顶边画到折点，表示"这一支到此为止"；不画到行底，下面的行不会连上来。
- * 与折叠箭头同一个宽度、同一条竖线位置 —— 系列行的箭头、地图行的折号落在同一列，
- * 文字起点才会逐像素对齐；不用「└ 」字符是因为宽度随字体变，对齐会歪。
- */
-QPixmap elbowPixmap(const QColor& color)
-{
-    QPixmap pixmap(kMarkerWidth, kMarkerHeight);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing);
-    QPen pen(color, 1.2);
-    pen.setCapStyle(Qt::RoundCap);
-    pen.setJoinStyle(Qt::RoundJoin);
-    painter.setPen(pen);
-    painter.drawLine(QPointF(kMarkerStemX, 0.5), QPointF(kMarkerStemX, kMarkerMidY));
-    painter.drawLine(QPointF(kMarkerStemX, kMarkerMidY), QPointF(kMarkerArmEndX, kMarkerMidY));
-    return pixmap;
-}
-
-QIcon elbowIcon(const QColor& color)
-{
-    return QIcon(elbowPixmap(color));
-}
-
-/**
- * 「├」折号：同一个系列里**不是最后一张**的图。
- *
- * 与 `elbowPixmap` 只差竖线：这里一直画到本行底边，下一行的竖线接上来，一组图才连成
- * 一棵树；最后一张仍用「└」，表示这一支到此为止。
- */
-QPixmap teePixmap(const QColor& color)
-{
-    QPixmap pixmap(kMarkerWidth, kMarkerHeight);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing);
-    QPen pen(color, 1.2);
-    pen.setCapStyle(Qt::RoundCap);
-    pen.setJoinStyle(Qt::RoundJoin);
-    painter.setPen(pen);
-    painter.drawLine(QPointF(kMarkerStemX, 0.0), QPointF(kMarkerStemX, kMarkerHeight));
-    painter.drawLine(QPointF(kMarkerStemX, kMarkerMidY), QPointF(kMarkerArmEndX, kMarkerMidY));
-    return pixmap;
-}
-
-/**
- * 折叠箭头。
- *
- * 自己画而不是用 `▾` / `▸` 字符：字符宽度随字体变，一旦标题用箭头、普通行用空格补齐，
- * 两种行的文字起点就差一两个像素；用固定 12px 的图标给**每一行**留出同一个位置才不会歪。
- * 画布与折号同高，三角形垂直居中 —— 三种图标必须同尺寸，否则 Qt 会缩放其中一种。
- */
-QPixmap arrowPixmap(bool expanded, const QColor& color)
-{
-    QPixmap pixmap(kMarkerWidth, kMarkerHeight);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(color);
-
-    const qreal top = kMarkerMidY - 5.0;  // 12px 高的三角形在行内居中
-    QPolygonF triangle;
-    if (expanded) {
-        triangle << QPointF(2.5, top + 2.0) << QPointF(9.5, top + 2.0) << QPointF(6.0, top + 7.0);
-    } else {
-        triangle << QPointF(4.0, top + 1.0) << QPointF(9.0, top + 4.5) << QPointF(4.0, top + 8.0);
-    }
-    painter.drawPolygon(triangle);
-    return pixmap;
-}
-
-QIcon arrowIcon(bool expanded, const QColor& color)
-{
-    return QIcon(arrowPixmap(expanded, color));
-}
-
-/// 普通行占位：透明但**占同样的宽度**，于是所有行的文字起点一致
-QPixmap blankPixmap()
-{
-    static const QPixmap pixmap = [] {
-        QPixmap backing(kMarkerWidth, kMarkerHeight);
-        backing.fill(Qt::transparent);
-        return backing;
-    }();
-    return pixmap;
-}
-
-QIcon blankIcon()
-{
-    return QIcon(blankPixmap());
-}
-
-QString humanBytes(qint64 bytes)
-{
-    if (bytes < 1024)
-        return QStringLiteral("%1 B").arg(bytes);
-    if (bytes < 1024 * 1024)
-        return QStringLiteral("%1 KB").arg(bytes / 1024.0, 0, 'f', 0);
-    if (bytes < 1024LL * 1024 * 1024)
-        return QStringLiteral("%1 MB").arg(bytes / 1024.0 / 1024.0, 0, 'f', 1);
-    return QStringLiteral("%1 GB").arg(bytes / 1024.0 / 1024.0 / 1024.0, 0, 'f', 2);
-}
-
-/// 等宽字体下的「显示格数」：汉字占两格、ASCII 占一格。
-/// `leftJustified` 按**字符数**补空格，中英混排反而对不齐（「全部」2 个字符占 4 格），所以自己算。
-int displayCells(const QString& text)
-{
-    int cells = 0;
-    for (const QChar c : text) {
-        const ushort u = c.unicode();
-        const bool wide = (u >= 0x1100 && u <= 0x115F) || (u >= 0x2E80 && u <= 0xA4CF) || (u >= 0xAC00 && u <= 0xD7A3) ||
-                          (u >= 0xF900 && u <= 0xFAFF) || (u >= 0xFE30 && u <= 0xFE4F) || (u >= 0xFF00 && u <= 0xFF60) ||
-                          (u >= 0xFFE0 && u <= 0xFFE6);
-        cells += wide ? 2 : 1;
-    }
-    return cells;
-}
-
-QString padToCells(QString text, int cells)
-{
-    const int need = cells - displayCells(text);
-    if (need > 0)
-        text += QString(need, QLatin1Char(' '));
-    return text;
-}
-
-/**
- * 分类栏的等宽字体。
- *
- * 系统 `FixedFont` 在 Windows 上常常落到 Courier New —— 字形带衬线、8pt 下笔画发虚，
- * 一列中文夹英文尤其糊。这里按"正字面等宽"优先挑，并且**用整数号**：
- * DirectWrite 下分数号（8.5pt）要缩放采样，正是"看着糊"的来源。
- */
-QFont categoryFont(const QFont& base)
-{
-    static const QStringList preferred{
-        QStringLiteral("Cascadia Mono"),  QStringLiteral("Consolas"),        QStringLiteral("JetBrains Mono"),
-        QStringLiteral("DejaVu Sans Mono"), QStringLiteral("Liberation Mono"),
-    };
-
-    QFont font = base;
-    const auto families = QFontDatabase::families();
-    bool found = false;
-    for (const auto& name : preferred) {
-        if (families.contains(name, Qt::CaseInsensitive)) {
-            font.setFamily(name);
-            found = true;
-            break;
-        }
-    }
-    if (!found)
-        font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-
-    font.setPointSize(qMax(8, int(qRound(base.pointSizeF()))));
-    font.setHintingPreference(QFont::PreferFullHinting);
-    font.setStyleStrategy(QFont::PreferAntialias);
-    return font;
-}
-
-/// 只读表格：拖出去时带的是**文件名**，不是显示文本
-class LibraryTable : public QTableWidget {
-   public:
-    using QTableWidget::QTableWidget;
-
-   protected:
-    void startDrag(Qt::DropActions) override
-    {
-        auto* item = currentItem();
-        if (item == nullptr)
-            return;
-        const QString file = item->data(Qt::UserRole).toString();
-        if (file.isEmpty())
-            return;
-
-        auto* mime = new QMimeData;
-        mime->setData(QString::fromLatin1(kMimeType), file.toUtf8());
-        mime->setText(file);
-
-        auto* drag = new QDrag(this);
-        drag->setMimeData(mime);
-        drag->exec(Qt::MoveAction);
-    }
-};
-
-/// 分类列表：接住从右边拖过来的行，回调交给面板
-class CategoryList : public QListWidget {
-   public:
-    using QListWidget::QListWidget;
-
-    std::function<void(const QString&, const QString&)> onDropFile;
-
-   protected:
-    void dragEnterEvent(QDragEnterEvent* event) override
-    {
-        if (accepts(event->mimeData()))
-            event->acceptProposedAction();
-        else
-            event->ignore();
-    }
-
-    void dragMoveEvent(QDragMoveEvent* event) override
-    {
-        if (accepts(event->mimeData()) && itemAt(event->position().toPoint()) != nullptr)
-            event->acceptProposedAction();
-        else
-            event->ignore();
-    }
-
-    void dropEvent(QDropEvent* event) override
-    {
-        const QString file = QString::fromUtf8(event->mimeData()->data(QString::fromLatin1(kMimeType)));
-        auto* target = itemAt(event->position().toPoint());
-        if (file.isEmpty() || target == nullptr || !onDropFile) {
-            event->ignore();
-            return;
-        }
-        const QString catId = target->data(Qt::UserRole).toString();
-        if (catId.isEmpty()) {                     // 「全部」不是分类，不接受投放
-            event->ignore();
-            return;
-        }
-        onDropFile(file, catId);
-        event->acceptProposedAction();
-    }
-
-   private:
-    static bool accepts(const QMimeData* mime)
-    {
-        return mime != nullptr && mime->hasFormat(QString::fromLatin1(kMimeType));
-    }
-};
-
-}  // namespace
+using namespace maps::library_ui;
 
 MapLibraryPanel::MapLibraryPanel(QWidget* parent) : QWidget(parent)
 {
@@ -852,6 +507,9 @@ void MapLibraryPanel::rebuildTable()
 {
     const auto items = m_showAll ? m_library.items() : m_library.items(m_filterCategoryId);
 
+    m_table->setUpdatesEnabled(false);
+    const QSignalBlocker tableBlocker(m_table);
+
     QString previousFile;
     if (auto* current = m_table->currentItem())
         previousFile = current->data(Qt::UserRole).toString();
@@ -1173,6 +831,7 @@ void MapLibraryPanel::rebuildTable()
                               .arg(installed)
                               .arg(QDir::toNativeSeparators(MapLibrary::libraryDir())));
 
+    m_table->setUpdatesEnabled(true);
     m_importButton->setEnabled(false);
 }
 
@@ -1885,15 +1544,6 @@ void MapLibraryPanel::pickHallMap(const QStringList& files)
     if (files.isEmpty())
         return;
 
-    const auto snapshot = HallCache::load();
-    if (!snapshot.isValid()) {
-        QMessageBox::information(this, tr("还没有大厅数据"),
-                                 tr("先打开「添加实例 → CTM 地图」，点一次「更新数据」。\n"
-                                    "关联要对着站上的真实条目挑，本地得先有那份清单。"));
-        return;
-    }
-
-    // 本地这张图叫什么、判出来什么版本 —— 用来自动挑候选（与导入对话框同一套匹配器）
     LibraryItem primary;
     for (const auto& item : m_library.items()) {
         if (item.file == files.first()) {
@@ -1908,125 +1558,22 @@ void MapLibraryPanel::pickHallMap(const QStringList& files)
     query.fileName = primary.file;
     query.mcVersion = primary.mcVersion;
     const auto suggestions = HallMatcher::suggest(query, 5);
-    const QString currentSlug = primary.hallSlug;
 
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("关联到 CTM 地图站条目"));
-    dialog.resize(620, 520);
-    auto* layout = new QVBoxLayout(&dialog);
-
-    auto* hint = new QLabel(files.size() > 1 ? tr("整组 %1 个语言版本会一起锚到同一条目上。").arg(files.size())
-                                             : tr("「%1」对应站上的哪一张？").arg(primary.displayName()),
-                            &dialog);
-    hint->setWordWrap(true);
-    layout->addWidget(hint);
-
-    auto* filter = new QLineEdit(&dialog);
-    filter->setPlaceholderText(tr("按名字或 slug 过滤（缓存里有 %1 张）").arg(snapshot.listRows.size()));
-    auto* list = new QListWidget(&dialog);
-    layout->addWidget(filter);
-    layout->addWidget(list, 1);
-
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    layout->addWidget(buttons);
-
-    /**
-     * 列表 = 「推荐」+「全部条目」。
-     *
-     * 只给全部条目的话，玩家得在 2000+ 行里自己认名字（站上的名字常带 ` - by 作者`，
-     * 而本地包名可能是中文）；只给推荐又会在匹配器失手时无路可走。两段都留着，
-     * 推荐在上、并写清"为什么像"。
-     */
-    const auto rebuild = [list, suggestions](const QJsonArray& rows, const QString& text) {
-        list->clear();
-        QSet<QString> seen;
-        const auto matches = [&text](const QString& name, const QString& slug) {
-            return text.isEmpty() || name.contains(text, Qt::CaseInsensitive) || slug.contains(text, Qt::CaseInsensitive);
-        };
-
-        int recommended = 0;
-        for (const auto& candidate : suggestions) {
-            if (!matches(candidate.name, candidate.slug))
-                continue;
-            auto* item = new QListWidgetItem(
-                QStringLiteral("★ %1  ·  %2  ·  MC %3").arg(candidate.name, candidate.reason, candidate.version));
-            item->setData(Qt::UserRole, candidate.slug);
-            item->setToolTip(tr("站上名称：%1\nMC 版本：%2\nslug：%3\n为什么像：%4（%5）")
-                                 .arg(candidate.name, candidate.version, candidate.slug, candidate.reason)
-                                 .arg(candidate.score, 0, 'f', 2));
-            list->addItem(item);
-            seen.insert(candidate.slug);
-            ++recommended;
-        }
-        if (recommended > 0) {
-            auto* separator = new QListWidgetItem(tr("── 全部条目 ──"));
-            separator->setFlags(Qt::NoItemFlags);
-            list->addItem(separator);
-        }
-
-        int shown = 0;
-        for (const auto& value : rows) {
-            const auto row = value.toObject();
-            const QString name = row.value(QStringLiteral("name")).toString();
-            const QString slug = row.value(QStringLiteral("slug")).toString();
-            if (name.isEmpty() || slug.isEmpty() || seen.contains(slug))
-                continue;
-            if (!matches(name, slug))
-                continue;
-
-            auto* item = new QListWidgetItem(QStringLiteral("%1  ·  %2  ·  MC %3")
-                                                 .arg(name, slug, row.value(QStringLiteral("version")).toString()));
-            item->setData(Qt::UserRole, slug);
-            list->addItem(item);
-            if (++shown >= 200)  // 过滤为空时也别把 2287 行全塞进列表
-                break;
-        }
-    };
-
-    // 初值就是把关键词填进过滤框的效果：先让人看到"像的"，但不清空全部
-    rebuild(snapshot.listRows, QString());
-
-    connect(filter, &QLineEdit::textChanged, &dialog,
-            [rebuild, rows = snapshot.listRows](const QString& text) { rebuild(rows, text); });
-    connect(list, &QListWidget::itemDoubleClicked, &dialog, &QDialog::accept);
-
-    auto* okButton = buttons->button(QDialogButtonBox::Ok);
-    okButton->setEnabled(false);
-    connect(list, &QListWidget::currentItemChanged, &dialog, [okButton](QListWidgetItem* current, QListWidgetItem*) {
-        okButton->setEnabled(current != nullptr && (current->flags() & Qt::ItemIsEnabled));
-    });
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-
-    // 已关联的预选那一条。没关联时**只在推荐足够确定时**预选：
-    // 第一名分数够高、且明显领先第二名 —— 和导入对话框同一条规则，避免手快点错就写进索引。
-    for (int i = 0; i < list->count(); ++i) {
-        if (!currentSlug.isEmpty() && list->item(i)->data(Qt::UserRole).toString() == currentSlug) {
-            list->setCurrentRow(i);
-            break;
-        }
-    }
-    if (list->currentItem() == nullptr && !suggestions.isEmpty() && suggestions.first().score >= 0.9 &&
-        (suggestions.size() == 1 || suggestions.first().score - suggestions.at(1).score >= 0.1) &&
-        list->count() > 0) {
-        list->setCurrentRow(0);
-    }
-
-    if (dialog.exec() != QDialog::Accepted)
+    const QString hintText = files.size() > 1 ? tr("整组 %1 个语言版本会一起锚到同一条目上。").arg(files.size())
+                                              : tr("「%1」对应站上的哪一张？").arg(primary.displayName());
+    bool hadCache = false;
+    const QString slug = HallMapPickerDialog::pickFromCache(this, hintText, suggestions, primary.hallSlug, &hadCache);
+    if (!hadCache) {
+        QMessageBox::information(this, tr("还没有大厅数据"),
+                                 tr("先打开「添加实例 → CTM 地图」，点一次「更新数据」。\n"
+                                    "关联要对着站上的真实条目挑，本地得先有那份清单。"));
         return;
-    auto* current = list->currentItem();
-    if (current == nullptr)
-        return;
-
-    // 组标题上选的关联对整个组生效：同一张图的几个语言版本必须锚在同一个 slug 上，
-    // 否则分组又会散开。界面上点过就算人工确认（verified），自动匹配永远不写 true。
-    // 走 MapLinkService：库侧写完之后，用这些包的实例的 hall-link.json 一起改过来。
-    const QString slug = current->data(Qt::UserRole).toString();
+    }
     if (slug.isEmpty())
         return;
+
     const auto result = MapLinkService::instance()->linkLibraryFiles(files, slug);
     if (!result.ok)
         QMessageBox::warning(this, tr("关联失败"), result.error);
 }
-
 }  // namespace maps

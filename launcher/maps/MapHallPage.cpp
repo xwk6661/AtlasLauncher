@@ -55,6 +55,7 @@
 
 #include "Application.h"
 #include "HallAPI.h"
+#include "HallFailurePanel.h"
 #include "MapCoverLoader.h"
 #include "BaseInstance.h"
 #include "InstanceList.h"
@@ -191,14 +192,8 @@ MapHallPage::MapHallPage(NewInstanceDialog* dialog, QWidget* parent) : QWidget(p
     });
     connect(m_syncButton, &QPushButton::clicked, this, &MapHallPage::syncLibrary);
     connect(m_api, &HallAPI::probeDone, this, [this](bool ok, int elapsedMs, const QString& detail) {
-        m_probeResult->setVisible(true);
-        m_probeResult->setEnabled(true);
-        m_probeResult->setText(QStringLiteral("%1 %2 ms · %3")
-                                   .arg(ok ? QStringLiteral("✓") : QStringLiteral("✗"))
-                                   .arg(elapsedMs)
-                                   .arg(detail));
-        m_probeResult->setStyleSheet(ok ? QStringLiteral("color: %1;").arg(ui::confidenceColor(Confidence::High).name())
-                                        : QStringLiteral("color: %1;").arg(ui::noticeColorName()));
+        if (m_failPanel != nullptr)
+            m_failPanel->setProbeResult(ok, elapsedMs, detail);
     });
 
     /**
@@ -424,111 +419,27 @@ void MapHallPage::buildListAndFailurePanel(QSplitter* splitter)
     failOuter->setContentsMargins(ui::kPageMargin, ui::kPageMargin, ui::kPageMargin, ui::kPageMargin);
     failOuter->setSpacing(0);
 
-    /// 卡片只包内容、不拉满整栏：失败页看着像一个"提示"，而不是把整块区域涂满
     auto* failCard = new QFrame(m_failBox);
     failCard->setObjectName(QStringLiteral("mapCard"));
     failCard->setStyleSheet(ui::cardStyle());
     failOuter->addWidget(failCard);
     failOuter->addStretch(1);
 
-    auto* failLayout = new QVBoxLayout(failCard);
-    failLayout->setContentsMargins(ui::kSpaceL, ui::kSpaceL, ui::kSpaceL, ui::kSpaceL);
-    failLayout->setSpacing(ui::kSpaceM);
+    auto* failCardLayout = new QVBoxLayout(failCard);
+    failCardLayout->setContentsMargins(0, 0, 0, 0);
+    m_failPanel = new HallFailurePanel(failCard);
+    failCardLayout->addWidget(m_failPanel);
 
-    m_failTitle = new QLabel(m_failBox);
-    m_failTitle->setFont(ui::pageTitleFont(m_failTitle->font()));
-    m_failTitle->setWordWrap(true);
-    m_failTitle->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
-    failLayout->addWidget(m_failTitle);
-
-    /// 一行性质 + 当前通道（次要色小字）。正文不再复述通道，免得同一句话出现三次
-    m_failMeta = ui::makeMuted(QString(), m_failBox);
-    m_failMeta->setMaximumWidth(640);
-    failLayout->addWidget(m_failMeta);
-
-    auto* failRule = ui::makeSeparator(m_failBox);
-    failRule->setMaximumWidth(640);
-    failLayout->addWidget(failRule);
-
-    m_failTips = new QLabel(m_failBox);
-    m_failTips->setWordWrap(true);
-    m_failTips->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
-    m_failTips->setTextFormat(Qt::RichText);
-    m_failTips->setMaximumWidth(640);
-    m_failTips->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    failLayout->addWidget(m_failTips);
-
-    auto* failActions = new QHBoxLayout();
-    failActions->setSpacing(ui::kSpaceS);
-
-    auto* retryButton = ui::makePrimaryButton(tr("重试"), m_failBox);
-    retryButton->setDefault(true);
-    auto* probeButton = new QPushButton(tr("出网诊断"), m_failBox);
-    auto* siteButton = new QPushButton(tr("打开原站"), m_failBox);
-    ui::applySecondaryButton(probeButton);
-    ui::applySecondaryButton(siteButton);
-
-    /**
-     * 低频动作收进「更多」：一行里五个同级按钮，主路径（重试）会被淹没。
-     * 反代模板只在"出口不对"这类失败里给 —— 网络解析错误给这个只会误导。
-     */
-    auto* moreButton = new QToolButton(m_failBox);
-    moreButton->setText(tr("更多"));
-    moreButton->setPopupMode(QToolButton::InstantPopup);
-    auto* moreMenu = new QMenu(moreButton);
-    auto* netAction = moreMenu->addAction(tr("网络设置…"));
-    netAction->setToolTip(tr("大厅通道与代理都在「设置 → 地图」里"));
-    m_relayAction = moreMenu->addAction(tr("反代模板…"));
-    m_relayAction->setVisible(false);
-    moreButton->setMenu(moreMenu);
-    moreButton->setMinimumHeight(28);
-
-    failActions->addWidget(retryButton);
-    failActions->addWidget(probeButton);
-    failActions->addWidget(siteButton);
-    failActions->addWidget(moreButton);
-    failActions->addStretch(1);
-    failLayout->addLayout(failActions);
-
-    m_probeResult = ui::makeMuted(QString(), m_failBox);
-    m_probeResult->setMaximumWidth(640);
-    m_probeResult->setVisible(false);
-    failLayout->addWidget(m_probeResult);
-
-    m_failDetailToggle = new QToolButton(m_failBox);
-    m_failDetailToggle->setText(tr("技术细节"));
-    m_failDetailToggle->setCheckable(true);
-    m_failDetailToggle->setAutoRaise(true);
-    m_failDetailToggle->setArrowType(Qt::RightArrow);
-    m_failDetailToggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    failLayout->addWidget(m_failDetailToggle);
-
-    m_failDetail = new QLabel(m_failBox);
-    m_failDetail->setWordWrap(true);
-    m_failDetail->setMaximumWidth(640);
-    m_failDetail->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_failDetail->setFont(ui::metaFont(m_failDetail->font()));
-    m_failDetail->setStyleSheet(QStringLiteral("color: %1;").arg(ui::mutedTextColor().name()));
-    m_failDetail->setVisible(false);
-    failLayout->addWidget(m_failDetail);
-
-    connect(m_failDetailToggle, &QToolButton::toggled, this, [this](bool on) {
-        m_failDetail->setVisible(on);
-        m_failDetailToggle->setArrowType(on ? Qt::DownArrow : Qt::RightArrow);
-    });
-    connect(retryButton, &QPushButton::clicked, this, [this] {
-        // 重试前先让出口重新探活：用户可能刚把代理打开
+    connect(m_failPanel, &HallFailurePanel::retryRequested, this, [this] {
         HallAPI::invalidateProxyCache();
         startSearch();
     });
-    connect(probeButton, &QPushButton::clicked, this, &MapHallPage::runProbe);
-    connect(m_relayAction, &QAction::triggered, this, &MapHallPage::showRelayHelp);
-    connect(netAction, &QAction::triggered, this, [this] {
-        // 大厅通道 / 代理现在在「设置 → 地图」里；打开设置页后由它自己落盘并让出口重新探活
+    connect(m_failPanel, &HallFailurePanel::probeRequested, this, &MapHallPage::runProbe);
+    connect(m_failPanel, &HallFailurePanel::networkSettingsRequested, this, [this] {
         APPLICATION->ShowGlobalSettings(this, QStringLiteral("map-settings"));
         HallAPI::invalidateProxyCache();
     });
-    connect(siteButton, &QPushButton::clicked, this,
+    connect(m_failPanel, &HallFailurePanel::openSiteRequested, this,
             [] { QDesktopServices::openUrl(QUrl(QStringLiteral("https://www.ctmmaps.com"))); });
 
     m_leftStack->addWidget(m_failBox);
@@ -860,28 +771,34 @@ void MapHallPage::onSearchDone(const QList<HallItem>& items)
     const bool append = m_loadingMore;
     m_loadingMore = false;
 
-    if (!append) {
-        m_items.clear();
-        m_list->clear();
+    m_list->setUpdatesEnabled(false);
+    {
+        const QSignalBlocker listBlocker(m_list);
+        if (!append) {
+            m_items.clear();
+            m_list->clear();
+        }
+
+        // 分页之间服务端排序不保证稳定，同一张图可能回来两次
+        QSet<QString> seen;
+        seen.reserve(m_items.size() + items.size());
+        for (const auto& existing : m_items)
+            seen.insert(existing.slug);
+
+        for (const auto& item : items) {
+            if (seen.contains(item.slug))
+                continue;
+            seen.insert(item.slug);
+            m_items.append(item);
+
+            // 行本身不建控件：尺寸交给 delegate（见 HallItemDelegate），2287 行也只有可见的十几行在画
+            auto* row = new QListWidgetItem(m_list);
+            row->setSizeHint(QSize(0, HallItemDelegate::rowHeight()));
+            if (!m_covers.contains(item.coverUrl))
+                requestCover(item.coverUrl);
+        }
     }
-
-    // 分页之间服务端排序不保证稳定，同一张图可能回来两次
-    QSet<QString> seen;
-    for (const auto& existing : m_items)
-        seen.insert(existing.slug);
-
-    for (const auto& item : items) {
-        if (seen.contains(item.slug))
-            continue;
-        seen.insert(item.slug);
-        m_items.append(item);
-
-        // 行本身不建控件：尺寸交给 delegate（见 HallItemDelegate），2287 行也只有可见的十几行在画
-        auto* row = new QListWidgetItem(m_list);
-        row->setSizeHint(QSize(0, HallItemDelegate::rowHeight()));
-        if (!m_covers.contains(item.coverUrl))
-            requestCover(item.coverUrl);
-    }
+    m_list->setUpdatesEnabled(true);
     // 新行与封面都在 m_items / m_covers 里，delegate 直接读；这里只要重画
     m_list->viewport()->update();
 
@@ -926,9 +843,15 @@ void MapHallPage::showRow(int index)
     m_description->setText(tr("正在读取简介与评论…"));
     clearReviews();
     refreshMineTab();
-    m_cover->setPixmap(m_covers.contains(item.coverUrl)
-                           ? cropTo(m_covers.value(item.coverUrl), DETAIL_COVER_W, DETAIL_COVER_H)
-                           : makePlaceholderCover(item.title, DETAIL_COVER_W, DETAIL_COVER_H));
+    if (m_covers.contains(item.coverUrl)) {
+        if (m_detailCoverUrl != item.coverUrl || m_detailCoverPixmap.isNull()) {
+            m_detailCoverUrl = item.coverUrl;
+            m_detailCoverPixmap = cropTo(m_covers.value(item.coverUrl), DETAIL_COVER_W, DETAIL_COVER_H);
+        }
+        m_cover->setPixmap(m_detailCoverPixmap);
+    } else {
+        m_cover->setPixmap(makePlaceholderCover(item.title, DETAIL_COVER_W, DETAIL_COVER_H));
+    }
     requestCover(item.coverUrl);
 
     // 「从本地库导入」跟着选行走：库里没有这张图时按钮灰掉，并说清下一步该干什么
@@ -1167,205 +1090,15 @@ void MapHallPage::hideOfflineBanner()
 
 void MapHallPage::showFailure(HallError kind, const QString& reason, const QString& detail)
 {
-    /**
-     * 每种失败只回答三个问题：**发生了什么**（标题 + 一行性质）、**为什么**（收进「技术细节」）、
-     * **现在能做什么**（最多三条，动词开头）。同一段话不在状态栏再抄一遍。
-     */
-    QString title = tr("连不上 CTMMaps");
-    QString meta;
-    QString why;
-    QStringList steps;
-
-    switch (kind) {
-        case HallError::Tls:
-            title = tr("连接被重置");
-            meta = tr("TCP 通了，TLS 握手被打断 —— 这条线路对数据域名有阻断。");
-            why = tr("浏览器走 QUIC/ECH，握手内容里看不出目标域名；启动器的 Qt 只有 TCP，"
-                     "SNI 是明文，于是「网页能打开、程序不行」。");
-            steps = { tr("点「重试」——链路有时探一次才通"),
-                      tr("换一条网络（例如手机热点）确认是不是本机线路"),
-                      tr("在「更多 → 网络设置」里填一个能到数据主机的代理") };
-            break;
-        case HallError::Blocked:
-            title = tr("连接被掐断");
-            meta = tr("域名解析正常、TCP 也连上了，但一个完整的 HTTP 请求都没发出去。");
-            why = tr("这条线路阻断的是数据域名的 TLS 握手（SNI），www.ctmmaps.com 本身能开，"
-                     "所以是「网页能看、列表刷不出来」。浏览器走 HTTP/3（QUIC + ECH）能绕过去；"
-                     "Qt 没有 HTTP/3，只能改走浏览器通道或代理。");
-            steps = { tr("点「重试」——会自动改用本机浏览器重发，不需要代理"),
-                      tr("仍不行就「打开原站」挑图，下载完用「选择已下载的文件…」导入（完全离线）"),
-                      tr("有代理时在「更多 → 网络设置」里把通道改成「只用网络」，比浏览器通道快") };
-            break;
-        case HallError::Timeout:
-            title = tr("没有响应");
-            meta = tr("请求发出去了，限定时间内没有任何回音 —— 多半是线路拥塞或代理失联。");
-            why = tr("Qt 的传输超时到了就会中断请求；同一秒重试往往就通。");
-            steps = { tr("重试一次（瞬时拥塞很常见）"),
-                      tr("确认「网络设置」里的代理还活着"),
-                      tr("换一条网络再试") };
-            break;
-        case HallError::Dns:
-            title = tr("域名解析失败");
-            meta = tr("解析不出数据地址里的主机名。");
-            why = tr("这一步还没到 TLS，纯 DNS 问题：系统 DNS 出错、或者自建反代域名已失效。");
-            steps = { tr("检查系统 DNS（可临时换成 223.5.5.5 / 1.1.1.1）"),
-                      tr("用的是自建反代地址时，确认它还能解析"),
-                      tr("改完 DNS 点「重试」") };
-            break;
-        case HallError::Http:
-            title = tr("CTMMaps 拒绝了这次请求");
-            meta = tr("网络是通的，是对方返回了错误状态码。");
-            why = tr("常见原因：anon key 轮换了，或站点临时限制了读取频率。");
-            steps = { tr("过一会儿再点「重试」"),
-                      tr("展开「技术细节」看状态码，反馈时一起带上"),
-                      tr("换了代理出口的话，换回直连试试") };
-            break;
-        case HallError::AuthChanged:
-            title = tr("CTMMaps 拒绝了访问密钥");
-            meta = tr("网络是通的，站点返回 401/403 —— 公开 anon key 可能已轮换，或读取权限被收紧。");
-            why = tr("大厅用的是站点前端的公开 anon key（受 RLS 约束）。站方轮换 key 后，"
-                     "随包的那份就会失效；这种情况重试多少次都一样，换 key 才能恢复。");
-            steps = { tr("在「更多 → 网络设置…」里填新的数据地址 / 访问密钥，或更新 hall-provider.override.json"),
-                      tr("点「重试」验证新密钥"),
-                      tr("暂时先用「打开原站」+「选择已下载的文件…」导入（完全离线）") };
-            break;
-        case HallError::BlockedByWaf:
-            title = tr("被站点防火墙拦下");
-            meta = tr("站点前面的 Cloudflare 对这次请求发起了质询（HTTP 403），不是断网，也不是 key 失效。");
-            why = tr("质询页要求执行一段脚本或点一次验证，Qt 网络栈不会执行它；"
-                     "浏览器通道通常能过一次，但也可能被更严格的规则挡住。");
-            steps = { tr("点「重试」——自动模式会改走本机浏览器再试一次"),
-                      tr("换一条网络或代理出口"),
-                      tr("打开原站挑图，下载后用「选择已下载的文件…」导入") };
-            break;
-        case HallError::SchemaChanged:
-            title = tr("CTMMaps 的数据格式变了");
-            meta = tr("返回的是合法 JSON，但关键字段（slug / name）不见了 —— 站方改版了接口。");
-            why = tr("程序按旧结构解析会拿到一堆空标题；这一版先停下，不把坏数据写进本地缓存。");
-            steps = { tr("点「重试」看是否只是某一次异常返回"),
-                      tr("把「技术细节」里的原文反馈给维护者"),
-                      tr("先用「打开原站」+「选择已下载的文件…」导入") };
-            break;
-        case HallError::Parse:
-            title = tr("CTMMaps 返回的数据看不懂");
-            meta = tr("网络是通的，但返回的内容不是预期的 JSON —— 站方可能改了接口。");
-            why = tr("接口字段变了，程序按旧结构解析会拿不到列表。");
-            steps = { tr("过一会儿再点「重试」"),
-                      tr("把「技术细节」里的原文记下来反馈") };
-            break;
-        default:
-            title = tr("连不上 CTMMaps");
-            meta = tr("没有取到数据。");
-            steps = { tr("重试一次"), tr("用「出网诊断」看卡在哪一步") };
-            break;
-    }
-
-    m_failTitle->setText(title);
-    m_failMeta->setText(tr("%1 · 当前通道：%2").arg(meta, m_api->transportNote()));
-
-    // 三条建议：编号用强调色，正文用次要色 —— 扫一眼就知道"先做什么"
-    QStringList lines;
-    for (int i = 0; i < steps.size(); ++i) {
-        lines.append(QStringLiteral("<p style='margin:0 0 6px 0'>%1&nbsp;%2</p>")
-                         .arg(QStringLiteral("<span style=\"color:%1\">%2</span>")
-                                  .arg(ui::accentColor().name(), QString(QChar(0x2460 + i))),
-                              steps.at(i).toHtmlEscaped()));
-    }
-    m_failTips->setText(lines.join(QString()));
-
-    QString detailText =
-        tr("数据地址：%1（来源：%2）\n失败原因：%3\n当前通道：%4")
-            .arg(m_api->endpoint(),
-                 m_api->providerSource(),
-                 detail.isEmpty() ? reason : QStringLiteral("%1（%2）").arg(reason, detail),
-                 m_api->transportNote());
-    if (!why.isEmpty())
-        detailText += QStringLiteral("\n\n") + why;
-    m_failDetail->setText(detailText);
-    m_failDetail->setVisible(m_failDetailToggle->isChecked());
-    m_probeResult->setVisible(false);
-    if (m_relayAction != nullptr) {
-        m_relayAction->setVisible(kind == HallError::Blocked || kind == HallError::Tls ||
-                                  kind == HallError::Timeout || kind == HallError::BlockedByWaf);
-    }
-
+    if (m_failPanel != nullptr)
+        m_failPanel->showFailure(kind, reason, detail, m_api->endpoint(), m_api->providerSource(), m_api->transportNote());
     setFailMode(true);
-}
-
-void MapHallPage::showRelayHelp()
-{
-    /**
-     * 为什么给"贴代码"而不是"帮你部署"：反代必须部署在**能访问 supabase 的网络**里，
-     * 而启动器所在的机器恰恰不能 —— 这一步只能由用户（或他的服务器）完成。
-     * Cloudflare Workers 免费额度足够个人使用，20 行就够转发 REST 请求。
-     */
-    const QString code = QStringLiteral(
-        "// Cloudflare Workers → 新建 Worker，粘贴这段，部署后得到 https://xxx.workers.dev\n"
-        "const UPSTREAM = 'https://qtxjbukjyuylqjgiphxs.supabase.co';\n"
-        "\n"
-        "export default {\n"
-        "  async fetch(request) {\n"
-        "    const url = new URL(request.url);\n"
-        "    const target = UPSTREAM + url.pathname + url.search;\n"
-        "    const headers = new Headers(request.headers);\n"
-        "    headers.set('Host', new URL(UPSTREAM).host);\n"
-        "    const init = { method: request.method, headers };\n"
-        "    if (request.method !== 'GET' && request.method !== 'HEAD') init.body = request.body;\n"
-        "    const response = await fetch(target, init);\n"
-        "    const out = new Response(response.body, response);\n"
-        "    out.headers.set('Access-Control-Allow-Origin', '*');\n"
-        "    return out;\n"
-        "  },\n"
-        "};\n");
-
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("反代模板（Cloudflare Workers）"));
-    dialog.resize(680, 460);
-    auto* layout = new QVBoxLayout(&dialog);
-
-    auto* steps = new QLabel(tr(
-                                 "① 打开 dash.cloudflare.com → Workers & Pages → Create → Worker；\n"
-                                 "② 把下面的代码整体粘贴进去，Deploy；\n"
-                                 "③ 复制它给的 https://<名字>.<账号>.workers.dev；\n"
-                                 "④ 回到「地图设置 → 大厅数据地址」填这个域名（不要带 /rest/v1），保存。\n"
-                                 "之后大厅、封面、评论全部走你的 Worker，不再受本机线路影响。"),
-                             &dialog);
-    steps->setWordWrap(true);
-    steps->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    layout->addWidget(steps);
-
-    auto* codeView = new QPlainTextEdit(&dialog);
-    codeView->setPlainText(code);
-    codeView->setReadOnly(true);
-    codeView->setLineWrapMode(QPlainTextEdit::NoWrap);
-    layout->addWidget(codeView, 1);
-
-    auto* buttons = new QHBoxLayout();
-    auto* copy = new QPushButton(tr("复制代码"), &dialog);
-    auto* openDash = new QPushButton(tr("打开 Cloudflare 控制台"), &dialog);
-    auto* close = new QPushButton(tr("关闭"), &dialog);
-    buttons->addWidget(copy);
-    buttons->addWidget(openDash);
-    buttons->addStretch(1);
-    buttons->addWidget(close);
-    layout->addLayout(buttons);
-
-    connect(copy, &QPushButton::clicked, &dialog, [this, code, copy] {
-        QApplication::clipboard()->setText(code);
-        copy->setText(tr("已复制 ✓"));
-    });
-    connect(openDash, &QPushButton::clicked, &dialog, [] {
-        QDesktopServices::openUrl(QUrl(QStringLiteral("https://dash.cloudflare.com/?to=/:account/workers-and-pages")));
-    });
-    connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
-    dialog.exec();
 }
 
 void MapHallPage::runProbe()
 {
-    m_probeResult->setVisible(true);
-    m_probeResult->setEnabled(false);
-    m_probeResult->setText(tr("诊断中…"));
+    if (m_failPanel != nullptr)
+        m_failPanel->setProbeRunning();
     HallAPI::invalidateProxyCache();
     m_api->probe();
 }
@@ -1394,15 +1127,26 @@ void MapHallPage::applyCover(const QString& url, const QPixmap& pixmap)
     if (pixmap.isNull())
         return;
 
-    // 只留缩略图：原图动辄几 MB（AIO 实测 158 MiB → 2.98 MiB）
+    // 只留缩略图并限制上限（最多 200 张），防止长列表滚动时内存无限增长
+    constexpr int kMaxCoverCache = 200;
+    if (!m_covers.contains(url))
+        m_coverOrder.append(url);
     m_covers.insert(url, cropTo(pixmap, 288, ROW_COVER_H * 2));
+    while (m_coverOrder.size() > kMaxCoverCache) {
+        const QString evicted = m_coverOrder.takeFirst();
+        if (evicted != url)
+            m_covers.remove(evicted);
+    }
 
     // 行是画出来的，封面在 m_covers 里；受影响的只有可见的十几行，整块重画最省事
     m_list->viewport()->update();
 
     const int current = m_list->currentRow();
-    if (current >= 0 && current < m_items.size() && m_items.at(current).coverUrl == url)
-        m_cover->setPixmap(cropTo(m_covers.value(url), DETAIL_COVER_W, DETAIL_COVER_H));
+    if (current >= 0 && current < m_items.size() && m_items.at(current).coverUrl == url) {
+        m_detailCoverUrl = url;
+        m_detailCoverPixmap = cropTo(m_covers.value(url), DETAIL_COVER_W, DETAIL_COVER_H);
+        m_cover->setPixmap(m_detailCoverPixmap);
+    }
 }
 
 QString MapHallPage::currentDownloadUrl() const

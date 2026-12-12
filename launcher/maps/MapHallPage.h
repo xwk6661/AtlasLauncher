@@ -39,6 +39,7 @@ class QResizeEvent;
 class QScrollArea;
 class QSplitter;
 class QStackedWidget;
+class QTabWidget;
 class QVBoxLayout;
 class QAction;
 class QToolButton;
@@ -46,6 +47,7 @@ class QToolButton;
 namespace maps {
 
 class HallAPI;
+class HallFailurePanel;
 
 /**
  * 「新建实例 → CTM 地图」页：把地图大厅搬进新建流程。
@@ -128,8 +130,6 @@ class MapHallPage : public QWidget, public BasePage {
     void showOfflineBanner(const QString& reason);
     void hideOfflineBanner();
     void runProbe();
-    /// 「反代模板」：把可直接粘贴到 Cloudflare Workers 的 20 行代码摊开，附一键复制
-    void showRelayHelp();
     /// 左栏在「列表 / 失败面板」之间切换；失败时同时收起右栏详情
     void setFailMode(bool on);
 
@@ -153,15 +153,7 @@ class MapHallPage : public QWidget, public BasePage {
     /// 左栏在「列表 / 失败面板」之间切换
     QStackedWidget* m_leftStack = nullptr;
     QWidget* m_failBox = nullptr;
-    QLabel* m_failTitle = nullptr;
-    /// 一行性质 + 当前通道（失败面板的副标题）
-    QLabel* m_failMeta = nullptr;
-    QLabel* m_failTips = nullptr;
-    QLabel* m_failDetail = nullptr;
-    QLabel* m_probeResult = nullptr;
-    QToolButton* m_failDetailToggle = nullptr;
-    /// 「更多」菜单里的反代模板（只在"出口不对"类失败里出现）
-    QAction* m_relayAction = nullptr;
+    HallFailurePanel* m_failPanel = nullptr;
     /// 右栏详情：失败时整块收起，不留两张空卡片
     QWidget* m_detailPanel = nullptr;
     QPushButton* m_loadMore = nullptr;
@@ -190,7 +182,7 @@ class MapHallPage : public QWidget, public BasePage {
 
     // ── 评论（详情面板底部） ──
     /// 简介 / 评论 / 我的 三个页签（各自独占一屏）
-    class QTabWidget* m_tabs = nullptr;
+    QTabWidget* m_tabs = nullptr;
     int m_reviewsTabIndex = 1;
     /// 「我的」页容器：每次刷新按卡片重建
     QWidget* m_mineBody = nullptr;
@@ -208,6 +200,9 @@ class MapHallPage : public QWidget, public BasePage {
     QList<HallItem> m_items;
     QHash<QString, HallDetail> m_details;
     QHash<QString, QPixmap> m_covers;
+    QStringList m_coverOrder;
+    QString m_detailCoverUrl;
+    QPixmap m_detailCoverPixmap;
     QSet<QString> m_coverPending;
     /// 已经确认取不到的封面 URL：别再反复请求（每次都要等超时）
     QSet<QString> m_coverFailed;
