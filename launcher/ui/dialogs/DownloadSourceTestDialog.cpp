@@ -56,6 +56,7 @@ constexpr Target TARGETS[] = {
     { QT_TRANSLATE_NOOP("DownloadSourceTestDialog", "Mojang 库"),
       "https://libraries.minecraft.net/com/mojang/brigadier/1.3.10/brigadier-1.3.10.jar" },
     { QT_TRANSLATE_NOOP("DownloadSourceTestDialog", "Fabric 元数据"), "https://meta.fabricmc.net/v2/versions/loader" },
+    { QT_TRANSLATE_NOOP("DownloadSourceTestDialog", "Modrinth 模组源"), "https://api.modrinth.com/v2/tag/loader" },
 };
 
 QString humanSize(qint64 bytes)
@@ -84,7 +85,7 @@ void DownloadSourceTestDialog::buildUi()
     auto* layout = new QVBoxLayout(this);
 
     auto* intro = new QLabel(
-        tr("下面四条分别测一个真实文件的下载。选中镜像时，地址会显示成镜像上的地址 —— "
+        tr("下面五条分别测一个真实文件或接口的下载。选中镜像时，地址会显示成镜像上的地址 —— "
            "能同时确认「换源生效」和「这个源通不通」。"),
         this);
     intro->setWordWrap(true);

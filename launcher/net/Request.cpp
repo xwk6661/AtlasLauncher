@@ -618,6 +618,11 @@ auto Request::shouldFallBackToOfficial(const QUrl& retryBase, const QUrl& offici
     return Net::DownloadSource::isMirror(retryBase) && !Net::DownloadSource::isMirror(official);
 }
 
+auto Request::shouldFallBackOnMirrorHttpError(int httpStatus) -> bool
+{
+    return httpStatus == 404 || (httpStatus >= 500 && httpStatus < 600);
+}
+
 auto Request::tryNetworkRetry(QNetworkReply::NetworkError error) -> bool
 {
     // 只重试幂等的 GET：重发 POST 可能造成重复副作用。
@@ -629,13 +634,19 @@ auto Request::tryNetworkRetry(QNetworkReply::NetworkError error) -> bool
     if (m_options.testFlag(Option::NoAutoRetry))
         return false;
 
-    const bool retryable = m_stalled || m_rangeOutOfBounds || isRetryableNetworkError(error, replyStatusCode());
-    if (!retryable)
+    const int status = replyStatusCode();
+    // 镜像返回 404（未缓存的新文件/模组）或 5xx（上游异常）时立即回落官方源，不浪费重试次数
+    const bool mirrorHttpFallback = !m_fellBackToMirror &&
+                                    shouldFallBackToOfficial(m_retryBaseUrl, m_officialUrl, m_fellBackToOfficial) &&
+                                    shouldFallBackOnMirrorHttpError(status);
+
+    const bool retryable = m_stalled || m_rangeOutOfBounds || isRetryableNetworkError(error, status);
+    if (!retryable && !mirrorHttpFallback)
         return false;
 
     const bool budgetLeft = m_networkRetryCount < MAX_NETWORK_RETRIES;
 
-    // 两个方向各只走一次，不会绕圈：镜像用满 → 官方；官方用满 → 镜像。
+    // 两个方向各只走一次，不会绕圈：镜像用满/404/5xx → 官方；官方用满 → 镜像。
     // 后者是 2026-11-05 加的：官方 piston-meta 会"不回包也不断开"，
     // 用户选了官方源时等于毫无退路（06 §37）。
     const QUrl mirrorCandidate = Net::DownloadSource::mapToMirror(m_officialUrl);
@@ -645,10 +656,15 @@ auto Request::tryNetworkRetry(QNetworkReply::NetworkError error) -> bool
     const bool canFallBackToOfficial =
         !budgetLeft && !m_fellBackToMirror && shouldFallBackToOfficial(m_retryBaseUrl, m_officialUrl, m_fellBackToOfficial);
 
-    if (!budgetLeft && !canFallBackToOfficial && !canFallBackToMirror)
+    if (!mirrorHttpFallback && !budgetLeft && !canFallBackToOfficial && !canFallBackToMirror)
         return false;
 
-    if (!budgetLeft && canFallBackToOfficial) {
+    if (mirrorHttpFallback) {
+        m_fellBackToOfficial = true;
+        m_retryBaseUrl = m_officialUrl;
+        qCWarning(m_logCat) << getUid().toString() << "Mirror returned HTTP" << status
+                            << "- falling back immediately to the official source:" << m_retryBaseUrl.toString();
+    } else if (!budgetLeft && canFallBackToOfficial) {
         m_fellBackToOfficial = true;
         m_retryBaseUrl = m_officialUrl;
         qCWarning(m_logCat) << getUid().toString() << "Mirror gave up after" << MAX_NETWORK_RETRIES
@@ -667,8 +683,8 @@ auto Request::tryNetworkRetry(QNetworkReply::NetworkError error) -> bool
     }
 
     // 能续传的 sink（写文件的）：**别动**半截数据，下一轮 init() 会带着 Range 从断点续。
-    // 不能续传的（ByteArraySink 之类）：只能清掉重来，否则会拼出重复内容。
-    if (!m_sink->supportsResume())
+    // 不能续传的（ByteArraySink 之类）或镜像 HTTP 错误切源时：清掉重来，避免污染数据。
+    if (!m_sink->supportsResume() || mirrorHttpFallback)
         m_sink->abort();
 
     // 下面要清 m_stalled（新一轮要从干净状态开始），但那句"网络停滞，正在重试"和
@@ -909,11 +925,15 @@ void Request::startChunk(int index)
     auto request = makeRangeRequest(from, chunk.end);
 
     // 每个分片换一个池内 QNAM：一个 QNAM 每主机只有 6 条连接，8 个分片挤在一个 QNAM 上
-    // 等于还是 6 条。轮转取池子里的，才能让 8 段真的是 8 条连接。
+    // 等于还是 6 条。镜像分片必须走无代理直连池，避免泄漏到全局代理导致节点断开。
     auto* network = m_network;
+    if (Net::DownloadSource::isMirror(m_retryBaseUrl) || Net::DownloadSource::isMirror(request.url())) {
+        network = Net::DownloadSource::directNetwork();
+    }
 #ifdef LAUNCHER_APPLICATION
-    if (auto* app = APPLICATION_DYN)
+    else if (auto* app = APPLICATION_DYN) {
         network = app->downloadNetwork();
+    }
 #endif
     if (network == nullptr)
         return;
@@ -1398,17 +1418,18 @@ QNetworkReply* Request::getReply(QNetworkRequest& request)
         Q_ASSERT(std::holds_alternative<std::monostate>(m_postData));
         return m_network->get(request);
     }
+    const bool isPost = (m_httpMethod == HttpMethod::Post);
     return std::visit(
-        [this, &request](const auto& data) -> QNetworkReply* {
+        [this, &request, isPost](const auto& data) -> QNetworkReply* {
             using T = std::remove_cvref_t<decltype(data)>;
             const auto verb = m_httpMethod.toString().toUtf8();
             if constexpr (std::is_same_v<T, QByteArray>) {
-                if (m_httpMethod == HttpMethod::Post && !request.hasRawHeader("Content-Type")) {
+                if (isPost && !request.hasRawHeader("Content-Type")) {
                     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
                 }
                 return m_network->sendCustomRequest(request, verb, data);
             } else if constexpr (std::is_same_v<T, ByteArrayFactory>) {
-                if (m_httpMethod == HttpMethod::Post && !request.hasRawHeader("Content-Type")) {
+                if (isPost && !request.hasRawHeader("Content-Type")) {
                     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
                 }
                 auto body = data();

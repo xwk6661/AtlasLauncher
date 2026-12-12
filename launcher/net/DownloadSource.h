@@ -25,19 +25,16 @@
 namespace Net {
 
 /**
- * 下载源：Mojang / Fabric / Forge 这些**公共文件**域的可选镜像（BMCLAPI）。
- *
- * 只做一件事 —— 把官方域名的 URL 换成镜像前缀，规则逐条照抄
- * <https://bmclapidoc.bangbang93.com/> 的映射表。**不碰** Modrinth / CurseForge /
- * GitHub / 地图站的业务 API：那些是数据接口，不是"文件下载"，镜像里也没有。
+ * 下载源：国内镜像加速（BMCLAPI 覆盖 Mojang / Fabric / Forge / NeoForge / Quilt，
+ * MCIM 覆盖 Modrinth / CurseForge 模组元数据与 CDN 文件）。
  *
  * 三条设计约束：
  * 1. **默认关**。`DownloadSource` 设置默认 `official`，值不为 `bmclapi` 时 rewrite()
  *    原样返回，官方源的路径与行为一个字都不变。
- * 2. **映射表之外不猜**。没列出来的域（例如 `piston-data` 以外的对象存储、模组站）
- *    一律原样返回，宁可慢也不要想当然地改。
- * 3. **镜像走直连**。启动器自己的代理设置对镜像节点往往是帮倒忙（实测：代理会掐掉
- *    BMCLAPI 的 302 跳转），所以镜像请求用一条不设代理的 QNetworkAccessManager。
+ * 2. **映射表之外不猜**。没列出来的域一律原样返回，宁可慢也不要想当然地改。
+ * 3. **镜像走直连连接池**。启动器自己的代理设置对国内镜像节点往往是帮倒忙（实测：代理会掐掉
+ *    BMCLAPI 的 302 跳转），所以镜像请求走不设代理的 QNetworkAccessManager 池；
+ *    镜像返回 404（如 MCIM 尚未缓存的新模组）或 5xx 时由 Request 立即回落到官方源。
  */
 class DownloadSource {
    public:
@@ -45,8 +42,10 @@ class DownloadSource {
     static constexpr const char* OFFICIAL = "official";
     static constexpr const char* BMCLAPI = "bmclapi";
 
-    /// 镜像根（不带结尾斜杠）
+    /// 原版/加载器镜像根（不带结尾斜杠）
     static constexpr const char* MIRROR_BASE = "https://bmclapi2.bangbang93.com";
+    /// 模组镜像根（MCIM，不带结尾斜杠）
+    static constexpr const char* MOD_MIRROR_BASE = "https://mod.mcimirror.top";
 
     /// 当前是否启用了镜像
     static bool mirrorEnabled();
@@ -68,7 +67,7 @@ class DownloadSource {
     /// 这个地址是否落在镜像域上（决定要不要绕开代理）
     static bool isMirror(const QUrl& url);
 
-    /// 镜像专用、不走任何代理的网络管理器（单例，所有权归 QCoreApplication）
+    /// 镜像专用、不走任何代理的网络管理器池（轮转返回，避免单 QNAM 6 连接上限，所有权归 QCoreApplication）
     static QNetworkAccessManager* directNetwork();
 };
 

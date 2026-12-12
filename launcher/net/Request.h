@@ -218,6 +218,12 @@ class Request : public Task {
      */
     static auto shouldFallBackToOfficial(const QUrl& retryBase, const QUrl& official, bool alreadyFellBack) -> bool;
 
+    /**
+     * 镜像返回 404（例如 MCIM 尚未缓存新发布的模组）或 5xx（节点/上游异常）时，
+     * 应当立即回落官方源，无需把镜像重试预算浪费在确定性失败上。
+     */
+    static auto shouldFallBackOnMirrorHttpError(int httpStatus) -> bool;
+
 #if defined(LAUNCHER_APPLICATION)
     static auto makeCached(const QUrl& url, MetaEntryPtr entry, Options options = Option::NoOptions) -> Request::Ptr;
 #endif
