@@ -20,6 +20,7 @@
 
 #include <QCoreApplication>
 #include <QNetworkProxy>
+#include <array>
 
 #include "Application.h"
 // Application.h 只前置声明了 SettingsObject，这里要调 settings()->get()
@@ -31,11 +32,16 @@ struct Rule {
     const char* host;
     /// 官方路径前缀（带前导斜杠，空串表示整站都映射）
     const char* pathPrefix;
+    /// 目标镜像域名
+    const char* targetHost;
     /// 镜像上的路径前缀。`pathPrefix` 为空时 rest 带前导斜杠，否则不带 —— 见下面注释
     const char* mirrorPrefix;
 };
 
-/// 取自 <https://bmclapidoc.bangbang93.com/> 的「使用」一节，顺序即匹配优先级。
+constexpr const char* kBmclapiHost = "bmclapi2.bangbang93.com";
+constexpr const char* kMcimHost = "mod.mcimirror.top";
+
+/// 取自 <https://bmclapidoc.bangbang93.com/> 与 <https://www.mcimirror.top/> 的映射表，顺序即匹配优先级。
 ///
 /// `pathPrefix` 与 `mirrorPrefix` 的斜杠约定（照抄比"统一处理"更不容易出错）：
 /// - 前缀为空：rest 保留原 path 的前导斜杠 → mirrorPrefix 不带结尾斜杠
@@ -43,24 +49,35 @@ struct Rule {
 /// - 前缀非空：rest 是 cut 掉前缀后的剩余部分 → mirrorPrefix 带结尾斜杠
 ///   （`files.minecraftforge.net/maven/net/...` + `/maven/` → `/maven/net/...`）
 constexpr Rule RULES[] = {
+    // ── BMCLAPI：原版资源 / 库 / 加载器 / 版本清单 ──
     // 资源对象：resources.download.minecraft.net/<xx>/<hash>
-    { "resources.download.minecraft.net", "", "/assets" },
+    { "resources.download.minecraft.net", "", kBmclapiHost, "/assets" },
     // Mojang 库
-    { "libraries.minecraft.net", "", "/maven" },
+    { "libraries.minecraft.net", "", kBmclapiHost, "/maven" },
     // Forge / NeoForge / Fabric / Quilt 的 maven 都在镜像的 /maven 下
-    { "files.minecraftforge.net", "/maven/", "/maven/" },
-    { "maven.fabricmc.net", "", "/maven" },
-    { "maven.neoforged.net", "/releases/", "/maven/" },
-    { "maven.quiltmc.org", "/repository/release/", "/maven/" },
+    { "files.minecraftforge.net", "/maven/", kBmclapiHost, "/maven/" },
+    { "maven.fabricmc.net", "", kBmclapiHost, "/maven" },
+    { "maven.neoforged.net", "/releases/", kBmclapiHost, "/maven/" },
+    { "maven.quiltmc.org", "/repository/release/", kBmclapiHost, "/maven/" },
     // 加载器的 meta（版本清单），不是文件下载，但同样是官方域且被镜像
-    { "meta.fabricmc.net", "", "/fabric-meta" },
-    { "meta.quiltmc.org", "", "/quilt-meta" },
+    { "meta.fabricmc.net", "", kBmclapiHost, "/fabric-meta" },
+    { "meta.quiltmc.org", "", kBmclapiHost, "/quilt-meta" },
     // 版本清单 / 版本 json / 运行时清单：路径原样拼到镜像根
-    { "launchermeta.mojang.com", "", "" },
-    { "launcher.mojang.com", "", "" },
-    { "piston-meta.mojang.com", "", "" },
-    { "piston-data.mojang.com", "", "" },
+    { "launchermeta.mojang.com", "", kBmclapiHost, "" },
+    { "launcher.mojang.com", "", kBmclapiHost, "" },
+    { "piston-meta.mojang.com", "", kBmclapiHost, "" },
+    { "piston-data.mojang.com", "", kBmclapiHost, "" },
+
+    // ── MCIM：国内 Modrinth / CurseForge 模组 API 与 CDN 镜像 ──
+    // 未缓存的新模组/文件会返回 404，由 Request::tryNetworkRetry 立即回落官方源，不阻塞下载。
+    { "api.modrinth.com", "", kMcimHost, "/modrinth" },
+    { "cdn.modrinth.com", "", kMcimHost, "" },
+    { "api.curseforge.com", "", kMcimHost, "/curseforge" },
+    { "edge.forgecdn.net", "", kMcimHost, "" },
+    { "mediafilez.forgecdn.net", "", kMcimHost, "" },
 };
+
+constexpr int kDirectPoolSize = 8;
 
 }  // namespace
 
@@ -111,7 +128,7 @@ QUrl DownloadSource::mapToMirror(const QUrl& url)
         const QString rest = prefix.isEmpty() ? path : path.mid(prefix.size());
         QUrl mirrored = url;
         mirrored.setScheme(QStringLiteral("https"));
-        mirrored.setHost(QString::fromLatin1("bmclapi2.bangbang93.com"));
+        mirrored.setHost(QString::fromLatin1(rule.targetHost));
         mirrored.setPath(QString::fromLatin1(rule.mirrorPrefix) + rest);
         return mirrored;
     }
@@ -122,22 +139,30 @@ QUrl DownloadSource::mapToMirror(const QUrl& url)
 bool DownloadSource::isMirror(const QUrl& url)
 {
     const QString host = url.host().toLower();
-    // 302 之后会落到各 OpenBMCLAPI 节点，域名五花八门；这里只认入口域。
+    // 302 之后会落到各 OpenBMCLAPI / MCIM 节点，域名五花八门；这里认镜像入口域。
     // 跳转由 QNetworkReply 自己跟随，走的是同一条（无代理的）连接。
     return host == QLatin1String("bmclapi2.bangbang93.com") || host == QLatin1String("bmclapi.bangbang93.com") ||
-           host.endsWith(QLatin1String(".bangbang93.com"));
+           host.endsWith(QLatin1String(".bangbang93.com")) || host == QLatin1String("mod.mcimirror.top") ||
+           host.endsWith(QLatin1String(".mcimirror.top"));
 }
 
 QNetworkAccessManager* DownloadSource::directNetwork()
 {
-    // 懒建 + 挂在 QCoreApplication 上：退出时随应用一起销毁。
-    // 明确设 NoProxy —— 镜像节点的 302 跳转最怕中间那层代理。
-    static QNetworkAccessManager* manager = [] {
-        auto* created = new QNetworkAccessManager(QCoreApplication::instance());
-        created->setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
+    // 8 个独立 QNAM 轮转（与 Application::downloadNetwork() 同规格，最多 48 条并行连接），
+    // 明确设 NoProxy —— 镜像节点的 302 跳转和国内直连最怕中间那层代理。
+    static std::array<QNetworkAccessManager*, kDirectPoolSize> pool = [] {
+        std::array<QNetworkAccessManager*, kDirectPoolSize> created{};
+        auto* owner = QCoreApplication::instance();
+        for (auto& mgr : created) {
+            mgr = new QNetworkAccessManager(owner);
+            mgr->setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
+        }
         return created;
     }();
-    return manager;
+    static int next = 0;
+    auto* mgr = pool[static_cast<size_t>(next % kDirectPoolSize)];
+    next = (next + 1) % kDirectPoolSize;
+    return mgr;
 }
 
 }  // namespace Net

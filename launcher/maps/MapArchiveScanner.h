@@ -93,7 +93,8 @@ class MapArchiveScanner {
         qint64 maxDeepCheckSize = 300LL * 1024 * 1024;
     };
 
-    static Result<MapScanResult> scan(const QString& archivePath, const Options& options = {});
+    static Result<MapScanResult> scan(const QString& archivePath, const Options& options);
+    static Result<MapScanResult> scan(const QString& archivePath) { return scan(archivePath, Options{}); }
 };
 
 }  // namespace maps

@@ -25,6 +25,7 @@
  * 都钉死，改规则时必须同步改测试。
  */
 
+#include <QNetworkProxy>
 #include <QTest>
 
 #include "net/DownloadSource.h"
@@ -78,18 +79,46 @@ class DownloadSourceTest : public QObject {
                  QString("https://bmclapi2.bangbang93.com/v1/packages/abc/1.21.1.json"));
     }
 
+    void mapsModrinthToMcim()
+    {
+        QCOMPARE(Net::DownloadSource::mapToMirror(QUrl("https://api.modrinth.com/v2/project/sodium/version")).toString(),
+                 QString("https://mod.mcimirror.top/modrinth/v2/project/sodium/version"));
+        QCOMPARE(Net::DownloadSource::mapToMirror(QUrl("https://cdn.modrinth.com/data/AANobbMI/versions/abc/sodium.jar")).toString(),
+                 QString("https://mod.mcimirror.top/data/AANobbMI/versions/abc/sodium.jar"));
+        QVERIFY(Net::DownloadSource::isMirror(QUrl("https://mod.mcimirror.top/modrinth/v2/tag/loader")));
+    }
+
+    void mapsCurseForgeToMcim()
+    {
+        QCOMPARE(Net::DownloadSource::mapToMirror(QUrl("https://api.curseforge.com/v1/mods/306612/files")).toString(),
+                 QString("https://mod.mcimirror.top/curseforge/v1/mods/306612/files"));
+        QCOMPARE(Net::DownloadSource::mapToMirror(QUrl("https://edge.forgecdn.net/files/5000/123/mod.jar")).toString(),
+                 QString("https://mod.mcimirror.top/files/5000/123/mod.jar"));
+        QCOMPARE(Net::DownloadSource::mapToMirror(QUrl("https://mediafilez.forgecdn.net/files/5000/123/mod.jar")).toString(),
+                 QString("https://mod.mcimirror.top/files/5000/123/mod.jar"));
+    }
+
     void keepsUnmappedHosts()
     {
-        // 模组平台的业务 API 不在镜像范围内，必须原样保留
         const QStringList untouched = {
-            "https://api.modrinth.com/v2/project/sodium/version",
-            "https://api.curseforge.com/v1/mods/306612/files",
+            "https://meta.prismlauncher.org/v1/net.minecraft/index.json",
             "https://ctmrepository.com/api/maps",
             "https://github.com/Atlas/whatever/releases/download/v1/x.jar",
         };
         for (const auto& url : untouched) {
             QCOMPARE(Net::DownloadSource::mapToMirror(QUrl(url)).toString(), url);
         }
+    }
+
+    void directNetworkPoolUsesNoProxy()
+    {
+        auto* first = Net::DownloadSource::directNetwork();
+        auto* second = Net::DownloadSource::directNetwork();
+        QVERIFY(first != nullptr);
+        QVERIFY(second != nullptr);
+        QVERIFY(first != second);
+        QCOMPARE(first->proxy().type(), QNetworkProxy::NoProxy);
+        QCOMPARE(second->proxy().type(), QNetworkProxy::NoProxy);
     }
 
     void keepsUnmappedPathsOnMappedHost()

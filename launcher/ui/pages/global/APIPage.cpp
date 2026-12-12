@@ -185,7 +185,7 @@ void APIPage::updateDownloadSourceState()
     // - 旧版 FML 库服务器（MC 1.5.2 及更早）也没有被镜像；
     // - Pastebin、用户代理跟下载完全无关。
     ui->downloadSourceHint->setText(
-        mirror ? tr("已启用镜像：Minecraft 资源、依赖库、版本清单与 Java 运行时都从 BMCLAPI 下载，且不走代理。"
+        mirror ? tr("已启用镜像：Minecraft 资源、依赖库、版本清单走 BMCLAPI，Modrinth / CurseForge 模组走 MCIM，均直连不走代理，镜像缺失时自动回落官方。"
                     "下面的「资源服务器」会被忽略；元数据服务器与旧版 FML 库服务器不受影响。")
                : tr("当前使用官方服务器。如果下载经常卡住或报「连接被关闭」，试试镜像。"));
 }

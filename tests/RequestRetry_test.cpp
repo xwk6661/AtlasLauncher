@@ -961,6 +961,24 @@ class RequestRetryTest : public QObject {
         QVERIFY(!Request::shouldFallBackToOfficial(official, official, false));  // 本来就在官方
         QVERIFY(!Request::shouldFallBackToOfficial(mirror, mirror, false));      // 回落目标还是镜像
         QVERIFY(!Request::shouldFallBackToOfficial(mirror, QUrl(), false));      // 没有可回落目标
+        QVERIFY(Request::shouldFallBackToOfficial(QUrl("https://mod.mcimirror.top/modrinth/v2/project/x"),
+                                                  QUrl("https://api.modrinth.com/v2/project/x"), false));
+    }
+
+    /// 镜像返回 404（MCIM 尚未缓存的新模组）或 5xx 时，应当立即触发回落官方源
+    void mirrorHttpErrorFallbackRule()
+    {
+        using Net::Request;
+        QVERIFY(Request::shouldFallBackOnMirrorHttpError(404));
+        QVERIFY(Request::shouldFallBackOnMirrorHttpError(500));
+        QVERIFY(Request::shouldFallBackOnMirrorHttpError(502));
+        QVERIFY(Request::shouldFallBackOnMirrorHttpError(503));
+        QVERIFY(Request::shouldFallBackOnMirrorHttpError(504));
+        QVERIFY(!Request::shouldFallBackOnMirrorHttpError(200));
+        QVERIFY(!Request::shouldFallBackOnMirrorHttpError(400));
+        QVERIFY(!Request::shouldFallBackOnMirrorHttpError(401));
+        QVERIFY(!Request::shouldFallBackOnMirrorHttpError(403));
+        QVERIFY(!Request::shouldFallBackOnMirrorHttpError(429));
     }
 };
 

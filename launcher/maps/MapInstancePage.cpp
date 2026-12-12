@@ -58,6 +58,8 @@
 #include "FileSystem.h"
 #include "Application.h"
 #include "HallAPI.h"
+#include "HallMapPickerDialog.h"
+#include "HallMatcher.h"
 #include "HallCache.h"
 #include "MapCoverLoader.h"
 #include "MapDetailView.h"
@@ -630,8 +632,11 @@ void MapInstancePage::ensureHallApi()
     });
     connect(m_hall, &HallAPI::reviewsDone, this,
             [this](const QList<HallReview>& rows, int total, bool totalKnown, int offset) {
-                if (m_reviewsLayout == nullptr)
+                if (m_reviewsLayout == nullptr || m_hallUuid.isEmpty())
                     return;
+                if (!rows.isEmpty() && !rows.first().mapUuid.isEmpty() && rows.first().mapUuid != m_hallUuid)
+                    return;
+                Q_UNUSED(offset);
                 m_reviewsMore->setEnabled(true);
                 m_reviewsShown += rows.size();
 
@@ -681,47 +686,19 @@ void MapInstancePage::pickHallMap()
         return;
     }
 
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("关联到 CTM 地图"));
-    dialog.resize(520, 520);
-    auto* layout = new QVBoxLayout(&dialog);
+    HallMatchQuery query;
+    query.englishName = m_meta.title;
+    query.chineseName = m_notes.alias.isEmpty() ? m_meta.title : m_notes.alias;
+    query.fileName = QFileInfo(m_meta.archive.path).fileName();
+    query.mcVersion = m_meta.version.mcVersion;
+    const auto suggestions = HallMatcher::suggest(query, 5);
 
-    auto* filter = new QLineEdit(&dialog);
-    filter->setPlaceholderText(tr("按标题筛选…"));
-    filter->setClearButtonEnabled(true);
-    layout->addWidget(filter);
-
-    auto* list = new QListWidget(&dialog);
-    layout->addWidget(list, 1);
-
-    const auto refill = [list, items](const QString& text) {
-        list->clear();
-        const QString needle = text.trimmed().toLower();
-        for (const auto& item : items) {
-            if (!needle.isEmpty() && !item.title.toLower().contains(needle))
-                continue;
-            auto* row = new QListWidgetItem(item.title, list);
-            row->setData(Qt::UserRole, item.slug);
-            row->setToolTip(QStringLiteral("%1 · %2").arg(item.slug, item.author));
-        }
-    };
-    refill({});
-
-    connect(filter, &QLineEdit::textChanged, &dialog, [refill](const QString& text) { refill(text); });
-
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    layout->addWidget(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-
-    if (dialog.exec() != QDialog::Accepted)
+    bool hadCache = false;
+    const QString slug = HallMapPickerDialog::pickFromCache(
+        this, tr("选择「%1」对应的 CTMMaps 站点条目：").arg(m_meta.title), suggestions, m_link.slug, &hadCache);
+    if (slug.isEmpty())
         return;
 
-    const auto* current = list->currentItem();
-    if (current == nullptr)
-        return;
-
-    const QString slug = current->data(Qt::UserRole).toString();
     for (const auto& item : items) {
         if (item.slug == slug) {
             linkTo(item);
@@ -729,7 +706,6 @@ void MapInstancePage::pickHallMap()
         }
     }
 }
-
 void MapInstancePage::refreshHallTabs()
 {
     if (m_aboutState == nullptr || m_instance == nullptr)
