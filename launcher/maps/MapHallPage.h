@@ -100,6 +100,8 @@ class MapHallPage : public QWidget, public BasePage {
     void showRow(int index);
     /// 「我的」页：本机哪张实例关联了这张图，它的评分/笔记/统计如何
     void refreshMineTab();
+    /// 重建 slug → 实例目录 缓存索引（避免每次选中地图全盘扫描实例）
+    void rebuildInstanceLinkIndex();
     /// 评论：一页 6 条，翻页靠 offset（浏览器通道拿不到总数时只显示已加载的条数）
     void requestReviews(int offset);
     void onReviews(const QList<HallReview>& rows, int total, bool totalKnown, int offset);
@@ -184,6 +186,12 @@ class MapHallPage : public QWidget, public BasePage {
     /// 简介 / 评论 / 我的 三个页签（各自独占一屏）
     QTabWidget* m_tabs = nullptr;
     int m_reviewsTabIndex = 1;
+    int m_mineTabIndex = 2;
+    /// 「我的」页是否待刷新：切换行时若当前未停留在「我的」页，延迟到切换页签时再重建
+    bool m_mineDirty = true;
+    /// 本机实例的 slug → 实例根目录索引（打开页面 / 关联变更时刷新）
+    QHash<QString, QString> m_instanceRootBySlug;
+    bool m_instanceLinkIndexValid = false;
     /// 「我的」页容器：每次刷新按卡片重建
     QWidget* m_mineBody = nullptr;
     QVBoxLayout* m_mineLayout = nullptr;

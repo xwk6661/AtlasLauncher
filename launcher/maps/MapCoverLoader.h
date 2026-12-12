@@ -124,6 +124,7 @@ class MapCoverLoader : public QObject {
      */
     void cancelInFlight();
     void acceptImage(const QString& url, const QByteArray& bytes, bool alreadyThumbnail);
+    void acceptDecodedImage(const QString& url, QImage image, const QByteArray& rawBytes, bool alreadyThumbnail);
     void failUrl(const QString& url, const QString& reason);
     void rememberImage(const QString& url, const QImage& image);
     QImage loadFromDisk(const QString& url) const;

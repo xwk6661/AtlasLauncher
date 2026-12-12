@@ -44,6 +44,7 @@
 #include "MapTheme.h"
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/PackProfile.h"
+#include "net/DownloadSource.h"
 
 namespace maps {
 namespace {
@@ -123,6 +124,22 @@ OptiFineDialog::OptiFineDialog(MinecraftInstance* instance, QWidget* parent) : Q
     fetchList();
 }
 
+OptiFineDialog::~OptiFineDialog()
+{
+    abortActiveReply();
+}
+
+void OptiFineDialog::abortActiveReply()
+{
+    if (m_activeReply != nullptr) {
+        QNetworkReply* old = m_activeReply;
+        m_activeReply = nullptr;
+        old->disconnect(this);
+        old->abort();
+        old->deleteLater();
+    }
+}
+
 QString OptiFineDialog::modsDir() const
 {
     return m_instance != nullptr ? m_instance->modsRoot() : QString();
@@ -184,6 +201,7 @@ void OptiFineDialog::fetchList(int attempt)
     if (m_mcVersion.isEmpty())
         return;
 
+    abortActiveReply();
     setBusy(true);
     setStatus(tr("正在获取 OptiFine %1 的版本列表…").arg(m_mcVersion));
 
@@ -191,8 +209,12 @@ void OptiFineDialog::fetchList(int attempt)
     QNetworkRequest request(url);
     request.setTransferTimeout(20000);
 
-    auto* reply = m_nam->get(request);
+    // BMCLAPI 在国内直连更稳，不走启动器代理避免误经代理失败
+    auto* reply = Net::DownloadSource::directNetwork()->get(request);
+    m_activeReply = reply;
     connect(reply, &QNetworkReply::finished, this, [this, reply, attempt] {
+        if (m_activeReply == reply)
+            m_activeReply = nullptr;
         onListReply(reply, attempt);
         reply->deleteLater();
     });
@@ -296,6 +318,7 @@ void OptiFineDialog::startInstall()
 
 void OptiFineDialog::trySource(int source, int attempt)
 {
+    abortActiveReply();
     m_payload.clear();
     m_progress->setValue(0);
 
@@ -309,12 +332,16 @@ void OptiFineDialog::trySource(int source, int attempt)
         request.setTransferTimeout(90000);
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 
-        auto* reply = m_nam->get(request);
+        // BMCLAPI 及其 302 节点走无代理直连池，避免代理节点拒绝镜像下载
+        auto* reply = Net::DownloadSource::directNetwork()->get(request);
+        m_activeReply = reply;
         connect(reply, &QNetworkReply::downloadProgress, this, [this](qint64 done, qint64 total) {
             if (total > 0)
                 m_progress->setValue(static_cast<int>(done * 100 / total));
         });
         connect(reply, &QNetworkReply::finished, this, [this, reply, source, attempt] {
+            if (m_activeReply == reply)
+                m_activeReply = nullptr;
             onDownloadReply(reply, source, attempt);
             reply->deleteLater();
         });
@@ -331,7 +358,10 @@ void OptiFineDialog::trySource(int source, int attempt)
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 
     auto* reply = m_nam->get(request);
+    m_activeReply = reply;
     connect(reply, &QNetworkReply::finished, this, [this, reply, attempt] {
+        if (m_activeReply == reply)
+            m_activeReply = nullptr;
         onAdPage(reply, attempt);
         reply->deleteLater();
     });
@@ -340,6 +370,11 @@ void OptiFineDialog::trySource(int source, int attempt)
 void OptiFineDialog::onAdPage(QNetworkReply* reply, int attempt)
 {
     if (reply->error() != QNetworkReply::NoError) {
+        if (attempt < 2) {
+            setStatus(tr("官网页面打不开（%1），重试一次…").arg(humanError(reply)));
+            QTimer::singleShot(800, this, [this, attempt] { trySource(1, attempt + 1); });
+            return;
+        }
         fail(tr("官网页面打不开：%1").arg(humanError(reply)));
         return;
     }
@@ -368,11 +403,14 @@ void OptiFineDialog::onAdPage(QNetworkReply* reply, int attempt)
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 
     auto* jarReply = m_nam->get(request);
+    m_activeReply = jarReply;
     connect(jarReply, &QNetworkReply::downloadProgress, this, [this](qint64 done, qint64 total) {
         if (total > 0)
             m_progress->setValue(static_cast<int>(done * 100 / total));
     });
     connect(jarReply, &QNetworkReply::finished, this, [this, jarReply, attempt] {
+        if (m_activeReply == jarReply)
+            m_activeReply = nullptr;
         onDownloadReply(jarReply, 1, attempt);
         jarReply->deleteLater();
     });
