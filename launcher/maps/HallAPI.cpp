@@ -518,6 +518,9 @@ void HallAPI::sendViaBrowser(const QUrl& url)
 
 QNetworkReply* HallAPI::send(const QUrl& url, bool allowProxy)
 {
+    if (allowProxy && !m_proxyResolved)
+        applyProxy();
+
     QNetworkRequest request(url);
     request.setRawHeader("apikey", m_anonKey.toUtf8());
     request.setRawHeader("Authorization", QByteArray("Bearer ") + m_anonKey.toUtf8());
@@ -1030,7 +1033,8 @@ void HallAPI::reviews(const QString& mapUuid, int limit, int offset)
         return;
     }
 
-    applyProxy();
+    if (!m_proxyResolved)
+        applyProxy();
     QNetworkRequest request(url);
     request.setRawHeader("apikey", m_anonKey.toUtf8());
     request.setRawHeader("Authorization", QByteArray("Bearer ") + m_anonKey.toUtf8());
@@ -1039,21 +1043,26 @@ void HallAPI::reviews(const QString& mapUuid, int limit, int offset)
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setTransferTimeout(REQUEST_TIMEOUT_MS);
 
-    auto* reply = m_nam->get(request);
+    QNetworkAccessManager* nam = m_nam;
+    if (!m_proxyActive) {
+        if (m_directNam == nullptr) {
+            m_directNam = new QNetworkAccessManager(this);
+            m_directNam->setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
+        }
+        nam = m_directNam;
+    }
+
+    auto* reply = nam->get(request);
     m_reply = reply;
     connect(reply, &QNetworkReply::finished, this, [this, reply, request] {
         if (reply != m_reply) {
             reply->deleteLater();
             return;
         }
-        const auto err = reply->error();
-        const bool proxyFailed = m_proxyActive &&
-                                 (err == QNetworkReply::ProxyConnectionRefusedError ||
-                                  err == QNetworkReply::ProxyConnectionClosedError ||
-                                  err == QNetworkReply::ProxyNotFoundError ||
-                                  err == QNetworkReply::ProxyTimeoutError ||
-                                  err == QNetworkReply::UnknownProxyError);
-        if (proxyFailed) {
+        const bool noResponse = reply->error() != QNetworkReply::NoError &&
+                                reply->error() != QNetworkReply::OperationCanceledError &&
+                                reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 0;
+        if (m_proxyActive && noResponse) {
             reply->deleteLater();
             m_reply = nullptr;
             m_fallbackNote = tr("代理未通，已改走直连");

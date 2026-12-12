@@ -222,7 +222,7 @@ void Request::executeTask()
     // 下载源改写：设置里选了镜像时，把官方域换成镜像前缀（映射表见 Net::DownloadSource）。
     // 做在这里而不是构造函数里，是因为重定向也会回到 executeTask —— 镜像自己返回 302 时，
     // 地址已经不在映射表里，rewrite 对它是空操作，不会二次改写。
-    if (!m_options.testFlag(Option::NoSourceRewrite))
+    if (!m_options.testFlag(Option::NoSourceRewrite) && !m_fellBackToOfficial)
         m_url = Net::DownloadSource::rewrite(m_url);
 
     // 只在第一次记下本轮起点。302 之后的节点地址不在映射表里，重试要回到起点，
@@ -248,7 +248,12 @@ void Request::executeTask()
         // 所有下载仍然挤在一个 QNAM 的 6 条连接里（06 §35）。
         m_network = app->downloadNetwork();
 #endif
-    } else if (m_network == nullptr) {
+    } else if (m_network == nullptr || m_network == Net::DownloadSource::directNetwork()) {
+        // 从镜像回落到官方非文件 API 请求时，不能滞留在无代理 directNetwork() 上：
+        // 优先还原调用方传入的 QNAM，其次使用主网络管理器。
+        if (m_callerNetwork != nullptr && m_callerNetwork != Net::DownloadSource::directNetwork()) {
+            m_network = m_callerNetwork;
+        } else {
 #ifdef LAUNCHER_APPLICATION
         // 用 dynamic_cast 而不是 APPLICATION（static_cast）：单测里 qApp 是个普通
         // QCoreApplication，静态转换出来的指针不是 Application，取 settings() 会炸。
@@ -267,6 +272,7 @@ void Request::executeTask()
         emitFailed("No network manager set for request");
         return;
 #endif
+        }
     }
     if (getState() == Task::State::AbortedByUser) {
         qCWarning(m_logCat) << getUid().toString() << "Attempt to start an aborted Request:" << m_url.toString();
@@ -1109,7 +1115,7 @@ void Request::checkChunkSpeed()
     for (int i : toReconnect) {
         if (!m_parallel)
             break;
-        if (i < 0 || i >= m_chunkReplies.size() || !m_chunkReplies[static_cast<size_t>(i)])
+        if (i < 0 || static_cast<size_t>(i) >= m_chunkReplies.size() || !m_chunkReplies[static_cast<size_t>(i)])
             continue;
         auto& reply = m_chunkReplies[static_cast<size_t>(i)];
         if (!reply->isFinished())

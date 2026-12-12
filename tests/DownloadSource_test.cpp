@@ -63,6 +63,14 @@ class DownloadSourceTest : public QObject {
                  QString("https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/1.20.1-47.2.0/forge-1.20.1-47.2.0-installer.jar"));
     }
 
+    void mapsModernForgeMaven()
+    {
+        // 现代 Forge 库依赖使用 maven.minecraftforge.net/<path> → /maven/<path>
+        const QUrl official("https://maven.minecraftforge.net/net/minecraftforge/fmlloader/1.20.1-47.2.0/fmlloader-1.20.1-47.2.0.jar");
+        QCOMPARE(Net::DownloadSource::mapToMirror(official).toString(),
+                 QString("https://bmclapi2.bangbang93.com/maven/net/minecraftforge/fmlloader/1.20.1-47.2.0/fmlloader-1.20.1-47.2.0.jar"));
+    }
+
     void mapsNeoForgeReleases()
     {
         const QUrl official("https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.77/neoforge-21.1.77-universal.jar");

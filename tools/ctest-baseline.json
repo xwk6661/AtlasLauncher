@@ -212,10 +212,10 @@
       "rc": 0
     },
     "DownloadSource": {
-      "passed": 15,
+      "passed": 16,
       "failed": 0,
       "skipped": 0,
-      "total": 15,
+      "total": 16,
       "rc": 0
     },
     "RequestRetry": {
@@ -277,9 +277,9 @@
   },
   "totals": {
     "suites": 39,
-    "passed": 494,
+    "passed": 495,
     "failed": 0,
     "skipped": 11,
-    "total": 505
+    "total": 506
   }
 }
