@@ -155,7 +155,7 @@ class HallAPI : public QObject {
     /// 发一次请求；allowProxy=false 时走"直连"那份 NAM（代理失败后的第二次尝试）
     QNetworkReply* send(const QUrl& url, bool allowProxy);
     /// 诊断的第二跳：走代理失败后换直连再来一次（照 AIO probe 的兜底）
-    void sendProbe(bool useProxy, qint64 startedAt);
+    void sendProbe(bool useProxy, qint64 startedAt, bool fromProxyFallback = false);
     /// 按当前 endpoint 的主机名重新解析出口（内网 / NO_PROXY 会强制直连）
     void applyProxy();
 
@@ -164,6 +164,7 @@ class HallAPI : public QObject {
     QNetworkAccessManager* m_directNam = nullptr;
     QString m_proxyNote;
     bool m_proxyActive = false;
+    bool m_proxyResolved = false;
     /// 这一次请求的兜底记录（成功走了直连时，状态栏要如实写出来）
     QString m_fallbackNote;
 
@@ -226,6 +227,10 @@ class HallAPI : public QObject {
     HallSnapshot m_pending;  ///< 同步过程中的累加器
     int m_syncStep = 0;
     QList<HallItem> m_items;
+    /// slug → m_items 下标（O(1) 详情组装，避免每次点击线性扫描 2000+ 条）
+    QHash<QString, int> m_itemIndexBySlug;
+    /// 与 m_items 一一对应的小写检索键（避免 filterLocal 每次按键反复拼接+toLower）
+    QStringList m_itemSearchKeys;
     QHash<QString, QJsonObject> m_detailBySlug;
     QHash<QString, QString> m_userById;
     QHash<QString, QList<QJsonObject>> m_reviewRowsByMap;

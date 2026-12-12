@@ -20,6 +20,8 @@
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEventLoop>
+#include <QTimer>
 #include <QList>
 #include <QMutex>
 #include <QMutexLocker>
@@ -77,29 +79,51 @@ QString firstAlive(const QStringList& candidates)
     if (candidates.isEmpty())
         return {};
 
+    // 并行竞速探活：全部候选同时 connectToHost，谁先连上立刻返回；
+    // 所有候选均拒绝或达到 250ms 总预算立即结束，避免前一个挂起端口耗尽预算并卡顿 UI。
+    constexpr int BUDGET_MS = 250;
+    QEventLoop loop;
     QList<QTcpSocket*> sockets;
     sockets.reserve(candidates.size());
+
+    QString found;
+    int pending = 0;
+
     for (const auto& candidate : candidates) {
-        auto* socket = new QTcpSocket();
-        sockets.append(socket);
         const QUrl parsed(candidate);
         if (!parsed.isValid() || parsed.host().isEmpty())
             continue;
-        const int port = parsed.port(parsed.scheme() == QLatin1String("https") ? 443 : 80);
+        auto* socket = new QTcpSocket();
+        sockets.append(socket);
+        ++pending;
+        QObject::connect(socket, &QTcpSocket::connected, &loop, [&found, candidate, &loop] {
+            if (found.isEmpty()) {
+                found = candidate;
+                loop.quit();
+            }
+        });
+        QObject::connect(socket, &QTcpSocket::errorOccurred, &loop, [&pending, &loop](QAbstractSocket::SocketError) {
+            if (--pending <= 0)
+                loop.quit();
+        });
+        const int defaultPort = (parsed.scheme() == QLatin1String("socks5") || parsed.scheme() == QLatin1String("socks5h"))
+                                    ? 1080
+                                    : (parsed.scheme() == QLatin1String("https") ? 443 : 80);
+        const int port = parsed.port(defaultPort);
         socket->connectToHost(parsed.host(), static_cast<quint16>(port));
     }
 
-    constexpr int BUDGET_MS = 900;
-    QElapsedTimer clock;
-    clock.start();
+    if (pending > 0 && found.isEmpty()) {
+        QTimer timer;
+        timer.setSingleShot(true);
+        QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
+        timer.start(BUDGET_MS);
+        loop.exec(QEventLoop::ExcludeUserInputEvents);
+    }
 
-    QString found;
-    for (int i = 0; i < sockets.size() && found.isEmpty(); ++i) {
-        const int remaining = BUDGET_MS - static_cast<int>(clock.elapsed());
-        if (remaining <= 0)
-            break;
-        if (sockets.at(i)->waitForConnected(remaining))
-            found = candidates.at(i);
+    for (auto* socket : sockets) {
+        socket->disconnect();
+        socket->abort();
     }
     qDeleteAll(sockets);
     return found;
@@ -138,7 +162,11 @@ QString fromWindowsSystemProxy()
 QNetworkProxy makeProxy(const QString& url)
 {
     const QUrl parsed(url);
-    QNetworkProxy proxy(QNetworkProxy::HttpProxy, parsed.host(), static_cast<quint16>(parsed.port(8080)));
+    const QString scheme = parsed.scheme().toLower();
+    const bool isSocks5 = scheme == QLatin1String("socks5") || scheme == QLatin1String("socks5h");
+    const auto type = isSocks5 ? QNetworkProxy::Socks5Proxy : QNetworkProxy::HttpProxy;
+    const int defaultPort = isSocks5 ? 1080 : 8080;
+    QNetworkProxy proxy(type, parsed.host(), static_cast<quint16>(parsed.port(defaultPort)));
     if (!parsed.userName().isEmpty())
         proxy.setUser(parsed.userName());
     if (!parsed.password().isEmpty())
@@ -237,8 +265,9 @@ HallProxyInfo resolveHallProxy(const QString& host)
         return info;
     };
 
-    auto* settings = APPLICATION->settings();
-    const QString mode = settings->get("MapHallProxyMode").toString();
+    auto* app = APPLICATION_DYN;
+    auto* settings = app != nullptr ? app->settings() : nullptr;
+    const QString mode = settings != nullptr ? settings->get("MapHallProxyMode").toString() : QStringLiteral("auto");
 
     if (mode == QLatin1String("off"))
         return remember(direct(QStringLiteral("none"), QStringLiteral("已关闭大厅代理（直连）")));

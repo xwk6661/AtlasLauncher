@@ -346,8 +346,10 @@ void MapCoverLoader::rememberImage(const QString& url, const QImage& image)
     if (image.isNull())
         return;
     m_memory.insert(url, image);
-    m_lru.removeAll(url);
-    m_lru.append(url);
+    if (m_lru.isEmpty() || m_lru.last() != url) {
+        m_lru.removeAll(url);
+        m_lru.append(url);
+    }
     while (m_lru.size() > m_memoryCap) {
         const auto oldest = m_lru.takeFirst();
         m_memory.remove(oldest);
@@ -478,6 +480,7 @@ void MapCoverLoader::tryDirect()
         connect(reply, &QNetworkReply::finished, this, [this, reply, url] {
             const auto body = reply->readAll();
             const auto error = reply->error();
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             m_directReplies.removeAll(reply);
             reply->deleteLater();
 
@@ -489,6 +492,10 @@ void MapCoverLoader::tryDirect()
                 // 直连成功 → 这条线路对这个主机是通的，后面同类请求不必再开浏览器
                 setHostMode(QUrl(url).host(), HostMode::Direct);
                 acceptImage(url, body, false);
+            } else if (status == 404 || status == 410) {
+                // 图片资源本身不存在：说明主机直连是通的，不降级整站到浏览器，也不重试
+                setHostMode(QUrl(url).host(), HostMode::Direct);
+                failUrl(url, tr("封面不存在（HTTP %1）").arg(status));
             } else {
                 setHostMode(QUrl(url).host(), HostMode::Browser);
                 if (m_transport == QLatin1String("network")) {
@@ -595,7 +602,7 @@ void MapCoverLoader::startBrowser()
     }
 
     static std::atomic<int> counter{ 0 };
-    m_browserProfile = QDir::tempPath() + QStringLiteral("/atlas-covers-%1-%2")
+    m_browserProfile = QDir::tempPath() + QStringLiteral("/atlas-cover-browser-%1-%2")
                                                   .arg(QCoreApplication::applicationPid())
                                                   .arg(++counter);
     QDir().mkpath(m_browserProfile);

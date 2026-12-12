@@ -28,6 +28,7 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QString>
+#include <QHeaderView>
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <QWidget>

@@ -105,7 +105,9 @@ HallAPI::HallAPI(QObject* parent) : QObject(parent)
     // 大厅走自己的出口：启动器全局代理常常被设成"直连"（meta/下载更快），
     // 而 *.supabase.co 反过来必须走代理 —— 两边需求相反，不能共用一个 NAM。
     m_nam = new QNetworkAccessManager(this);
-    applyProxy();
+    // 懒解析代理：构造时不探活本机端口，避免打开页面/读本地缓存时在 GUI 线程卡顿。
+    // 真正需要发 Qt 网络请求时（send / probe / reviews）再解析。
+    m_proxyNote = tr("自动检测");
 
     /**
      * 浏览器通道：不引入代理，也不自己实现 ECH —— 直接借本机的 Edge/Chrome。
@@ -169,16 +171,25 @@ void HallAPI::applySnapshot(const HallSnapshot& snapshot)
     m_userById.clear();
     m_reviewRowsByMap.clear();
     m_items.clear();
+    m_itemIndexBySlug.clear();
+    m_itemSearchKeys.clear();
     if (!m_snapshot.isValid())
         return;
 
     m_libraryIncomplete = !HallCache::detailsCoverList(m_snapshot);
 
+    m_items.reserve(m_snapshot.listRows.size());
+    m_itemIndexBySlug.reserve(m_snapshot.listRows.size());
+    m_itemSearchKeys.reserve(m_snapshot.listRows.size());
     for (const auto& value : m_snapshot.listRows) {
         const auto row = value.toObject();
         const HallItem item = HallJsonParser::itemFromRow(row);
-        if (!item.slug.isEmpty())
+        if (!item.slug.isEmpty()) {
+            m_itemIndexBySlug.insert(item.slug, m_items.size());
+            m_itemSearchKeys.append(
+                (item.title + QLatin1Char(' ') + item.series + QLatin1Char(' ') + item.author).toLower());
             m_items.append(item);
+        }
     }
     for (const auto& value : m_snapshot.detailRows) {
         const auto row = value.toObject();
@@ -201,7 +212,8 @@ QList<HallItem> HallAPI::filterLocal(const HallQuery& query) const
     QList<HallItem> matched;
     matched.reserve(m_items.size());
 
-    for (const auto& item : m_items) {
+    for (int i = 0; i < m_items.size(); ++i) {
+        const auto& item = m_items.at(i);
         if (!query.series.isEmpty() && item.series.compare(query.series, Qt::CaseInsensitive) != 0)
             continue;
         if (!query.difficulties.isEmpty() && !query.difficulties.contains(item.difficulty))
@@ -219,9 +231,7 @@ QList<HallItem> HallAPI::filterLocal(const HallQuery& query) const
 
         if (!text.isEmpty()) {
             // 服务端查的是 name / series / event，本地再补上作者，命中更多但不会更少
-            const QString haystack =
-                (item.title + QLatin1Char(' ') + item.series + QLatin1Char(' ') + item.author).toLower();
-            if (!haystack.contains(text))
+            if (!m_itemSearchKeys.at(i).contains(text))
                 continue;
         }
         matched.append(item);
@@ -258,14 +268,10 @@ QList<HallItem> HallAPI::filterLocal(const HallQuery& query) const
 HallDetail HallAPI::buildDetailFromCache(const QString& slug) const
 {
     HallDetail detail;
-    for (const auto& item : m_items) {
-        if (item.slug == slug) {
-            detail.item = item;
-            break;
-        }
-    }
-    if (detail.item.slug.isEmpty())
+    const auto it = m_itemIndexBySlug.constFind(slug);
+    if (it == m_itemIndexBySlug.constEnd())
         return detail;
+    detail.item = m_items.at(it.value());
 
     detail.item.pageUrl = QStringLiteral("https://www.ctmmaps.com/map/%1").arg(slug);
     HallJsonParser::applyDetailFields(detail, m_detailBySlug.value(slug));
@@ -366,6 +372,7 @@ void HallAPI::applyProxy()
     m_nam->setProxy(info.proxy);
     m_proxyNote = info.note;
     m_proxyActive = !info.url.isEmpty();
+    m_proxyResolved = true;
 }
 
 QString HallAPI::proxyNote() const
@@ -391,7 +398,7 @@ void HallAPI::reloadProvider()
     m_endpoint = provider.endpoint;
     m_anonKey = provider.anonKey;
     m_providerSource = provider.source;
-    applyProxy();
+    m_proxyResolved = false;
 }
 
 QString HallAPI::endpoint() const
@@ -414,11 +421,11 @@ void HallAPI::abort()
 
 void HallAPI::probe()
 {
-    const auto info = resolveHallProxy(QUrl(m_endpoint).host());
-    sendProbe(!info.url.isEmpty(), QDateTime::currentMSecsSinceEpoch());
+    applyProxy();
+    sendProbe(m_proxyActive, QDateTime::currentMSecsSinceEpoch(), false);
 }
 
-void HallAPI::sendProbe(bool useProxy, qint64 startedAt)
+void HallAPI::sendProbe(bool useProxy, qint64 startedAt, bool fromProxyFallback)
 {
     // 用真查询而不是 /rest/v1/ 根路径：能同时证明"连得上"和"anon key + RLS 还能读"
     QNetworkRequest request(HallQueryBuilder::probe(m_endpoint));
@@ -437,7 +444,7 @@ void HallAPI::sendProbe(bool useProxy, qint64 startedAt)
     }
 
     auto* reply = nam->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, useProxy, startedAt] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, useProxy, startedAt, fromProxyFallback] {
         const int elapsed = static_cast<int>(QDateTime::currentMSecsSinceEpoch() - startedAt);
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const bool ok = reply->error() == QNetworkReply::NoError;
@@ -445,7 +452,7 @@ void HallAPI::sendProbe(bool useProxy, qint64 startedAt)
         // 代理这条路不通就换直连再试：诊断要回答"到底哪条通"，不是"第一条通不通"
         if (!ok && useProxy) {
             reply->deleteLater();
-            sendProbe(false, startedAt);
+            sendProbe(false, startedAt, true);
             return;
         }
 
@@ -456,9 +463,12 @@ void HallAPI::sendProbe(bool useProxy, qint64 startedAt)
             detail = reply->errorString() + (status > 0 ? QStringLiteral("（HTTP %1）").arg(status) : QString());
 
         const auto info = resolveHallProxy(QUrl(m_endpoint).host());
-        detail += QCoreApplication::translate("maps", " · 出口：%1").arg(info.url.isEmpty() ? QCoreApplication::translate("maps", "直连") : info.url);
-        if (useProxy)
-            detail += QCoreApplication::translate("maps", "（代理不通，换直连也不行）");
+        detail += QCoreApplication::translate("maps", " · 出口：%1")
+                      .arg(info.url.isEmpty() ? QCoreApplication::translate("maps", "直连") : info.url);
+        if (fromProxyFallback) {
+            detail += ok ? QCoreApplication::translate("maps", "（代理不通，已自动回落直连）")
+                         : QCoreApplication::translate("maps", "（代理不通，换直连也不行）");
+        }
 
         reply->deleteLater();
         emit probeDone(ok, elapsed, detail);
@@ -651,10 +661,11 @@ void HallAPI::finish(QNetworkReply* reply)
     const QString errorString = reply->errorString();
     reply->deleteLater();
 
-    if ((error == HallError::Blocked || error == HallError::BlockedByWaf) && m_transport == Transport::Auto) {
-        // "连接被掐断" = 这条线路的 SNI 被拦；403 + CF 质询也可能被浏览器过一次。
-        // 换浏览器通道（它走 ECH）重发这一条。成功一次之后 m_browserPreferred 保持为真，
-        // 同一会话不再先撞一次墙。
+    if ((error == HallError::Blocked || error == HallError::BlockedByWaf || error == HallError::Tls ||
+         error == HallError::Timeout) &&
+        m_transport == Transport::Auto) {
+        // 连接被掐断 / TLS 握手失败 / 超时（国内 SNI 丢包黑洞常见表现）/ CF 质询：
+        // 自动改走本机浏览器通道（QUIC + ECH，无需代理）重发。成功一次后 m_browserPreferred 保持为真。
         sendViaBrowser(m_lastUrl);
         return;
     }
@@ -1019,6 +1030,7 @@ void HallAPI::reviews(const QString& mapUuid, int limit, int offset)
         return;
     }
 
+    applyProxy();
     QNetworkRequest request(url);
     request.setRawHeader("apikey", m_anonKey.toUtf8());
     request.setRawHeader("Authorization", QByteArray("Bearer ") + m_anonKey.toUtf8());
@@ -1029,7 +1041,33 @@ void HallAPI::reviews(const QString& mapUuid, int limit, int offset)
 
     auto* reply = m_nam->get(request);
     m_reply = reply;
-    connect(reply, &QNetworkReply::finished, this, [this, reply] { finish(reply); });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, request] {
+        if (reply != m_reply) {
+            reply->deleteLater();
+            return;
+        }
+        const auto err = reply->error();
+        const bool proxyFailed = m_proxyActive &&
+                                 (err == QNetworkReply::ProxyConnectionRefusedError ||
+                                  err == QNetworkReply::ProxyConnectionClosedError ||
+                                  err == QNetworkReply::ProxyNotFoundError ||
+                                  err == QNetworkReply::ProxyTimeoutError ||
+                                  err == QNetworkReply::UnknownProxyError);
+        if (proxyFailed) {
+            reply->deleteLater();
+            m_reply = nullptr;
+            m_fallbackNote = tr("代理未通，已改走直连");
+            if (m_directNam == nullptr) {
+                m_directNam = new QNetworkAccessManager(this);
+                m_directNam->setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
+            }
+            auto* directReply = m_directNam->get(request);
+            m_reply = directReply;
+            connect(directReply, &QNetworkReply::finished, this, [this, directReply] { finish(directReply); });
+            return;
+        }
+        finish(reply);
+    });
 }
 
 void HallAPI::userNames(const QStringList& uuids)
