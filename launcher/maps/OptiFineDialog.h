@@ -19,6 +19,7 @@
 
 #include <QDialog>
 #include <QList>
+#include <QPointer>
 #include <QString>
 
 class QComboBox;
@@ -51,6 +52,7 @@ class OptiFineDialog : public QDialog {
 
    public:
     explicit OptiFineDialog(MinecraftInstance* instance, QWidget* parent = nullptr);
+    ~OptiFineDialog() override;
 
    private:
     struct Build {
@@ -76,12 +78,14 @@ class OptiFineDialog : public QDialog {
     void fail(const QString& message);
     void setBusy(bool busy);
     void setStatus(const QString& text, bool error = false);
+    void abortActiveReply();
     QString modsDir() const;
 
     MinecraftInstance* m_instance = nullptr;
     QString m_mcVersion;
     QString m_loaderName;
     QNetworkAccessManager* m_nam = nullptr;
+    QPointer<QNetworkReply> m_activeReply;
 
     QList<Build> m_builds;
     Build m_pending;      // 正在下载的那一个

@@ -56,6 +56,7 @@ constexpr Rule RULES[] = {
     { "libraries.minecraft.net", "", kBmclapiHost, "/maven" },
     // Forge / NeoForge / Fabric / Quilt 的 maven 都在镜像的 /maven 下
     { "files.minecraftforge.net", "/maven/", kBmclapiHost, "/maven/" },
+    { "maven.minecraftforge.net", "", kBmclapiHost, "/maven" },
     { "maven.fabricmc.net", "", kBmclapiHost, "/maven" },
     { "maven.neoforged.net", "/releases/", kBmclapiHost, "/maven/" },
     { "maven.quiltmc.org", "/repository/release/", kBmclapiHost, "/maven/" },

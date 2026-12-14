@@ -329,9 +329,11 @@ QImage MapCoverLoader::cached(const QString& url)
 
     auto it = m_memory.constFind(url);
     if (it != m_memory.constEnd()) {
-        // 命中就挪到队尾（最近使用）
-        m_lru.removeAll(url);
-        m_lru.append(url);
+        // 命中就挪到队尾（最近使用）；已在队尾时跳过 O(N) 扫描
+        if (m_lru.isEmpty() || m_lru.last() != url) {
+            m_lru.removeAll(url);
+            m_lru.append(url);
+        }
         return it.value();
     }
 
@@ -491,7 +493,8 @@ void MapCoverLoader::tryDirect()
             if (!image.isNull()) {
                 // 直连成功 → 这条线路对这个主机是通的，后面同类请求不必再开浏览器
                 setHostMode(QUrl(url).host(), HostMode::Direct);
-                acceptImage(url, body, false);
+                // 复用已解码的 QImage，避免主线程重复 loadFromData
+                acceptDecodedImage(url, std::move(image), body, false);
             } else if (status == 404 || status == 410) {
                 // 图片资源本身不存在：说明主机直连是通的，不降级整站到浏览器，也不重试
                 setHostMode(QUrl(url).host(), HostMode::Direct);
@@ -747,14 +750,22 @@ void MapCoverLoader::acceptImage(const QString& url, const QByteArray& bytes, bo
         failUrl(url, tr("拿到的不是图片"));
         return;
     }
+    acceptDecodedImage(url, std::move(image), bytes, alreadyThumbnail);
+}
 
-    QByteArray stored = bytes;
-    if (!alreadyThumbnail) {
+void MapCoverLoader::acceptDecodedImage(const QString& url, QImage image, const QByteArray& rawBytes, bool alreadyThumbnail)
+{
+    QByteArray stored;
+    if (alreadyThumbnail) {
+        stored = rawBytes;
+    } else {
         if (image.width() > COVER_WIDTH)
             image = image.scaledToWidth(COVER_WIDTH, Qt::SmoothTransformation);
+        // 使用全新缓冲区并以 Truncate 写入，避免小 JPEG 覆盖大原图后残留尾部脏字节
         QBuffer buffer(&stored);
-        buffer.open(QIODevice::WriteOnly);
-        image.save(&buffer, "JPG", 85);
+        buffer.open(QIODevice::WriteOnly | QIODevice::Truncate);
+        if (!image.save(&buffer, "JPG", 85))
+            stored = rawBytes;
     }
 
     saveToDisk(url, stored);

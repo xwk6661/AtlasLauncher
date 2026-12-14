@@ -244,7 +244,11 @@ class Request : public Task {
     auto abort() -> bool override;
     auto canAbort() const -> bool override { return true; }
 
-    void setNetwork(QNetworkAccessManager* network) { m_network = network; }
+    void setNetwork(QNetworkAccessManager* network)
+    {
+        m_network = network;
+        m_callerNetwork = network;
+    }
     void addHeaderProxy(std::unique_ptr<Net::HeaderProxy> proxy) { m_headerProxies.push_back(std::move(proxy)); }
     void setSink(std::unique_ptr<Sink> sink) { m_sink = std::move(sink); }
     void setLogCat(LogCatFunc logCat) { m_logCat = logCat; }
@@ -376,6 +380,8 @@ class Request : public Task {
     qint64 m_lastProgressBytes = 0;
 
     QNetworkAccessManager* m_network = nullptr;
+    /// 调用方显式传入的 QNAM：镜像回落官方源时恢复使用，避免滞留在无代理 directNetwork()
+    QNetworkAccessManager* m_callerNetwork = nullptr;
 
     /// the network reply
     std::unique_ptr<QNetworkReply> m_reply;

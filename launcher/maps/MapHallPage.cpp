@@ -237,6 +237,8 @@ void MapHallPage::openedImpl()
     updateLibraryHint();
     // 本地地图库（压缩包那一侧）：每张图"我有没有"由它回答
     reloadLocalLibrary();
+    m_instanceLinkIndexValid = false;
+    m_mineDirty = true;
 
     // 「地图设置 → 大厅通道」改过之后，封面也跟着换通道（否则要重启才生效）
     MapCoverLoader::instance()->setTransportMode(APPLICATION->settings()->get("MapHallTransport").toString());
@@ -656,6 +658,11 @@ void MapHallPage::buildDetailPanel(QSplitter* splitter)
     m_tabs->addTab(buildReviewsTab(), tr("评论"));
     m_reviewsTabIndex = m_tabs->count() - 1;
     m_tabs->addTab(buildMineTab(), tr("我的"));
+    m_mineTabIndex = m_tabs->count() - 1;
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this](int index) {
+        if (index == m_mineTabIndex && m_mineDirty)
+            refreshMineTab();
+    });
 
     detailLayout->addWidget(m_tabs, 1);
     buildDetailActions(detail, detailLayout);
@@ -842,7 +849,9 @@ void MapHallPage::showRow(int index)
     ui::clearLayout(m_factsGrid);
     m_description->setText(tr("正在读取简介与评论…"));
     clearReviews();
-    refreshMineTab();
+    m_mineDirty = true;
+    if (m_tabs != nullptr && m_tabs->currentIndex() == m_mineTabIndex)
+        refreshMineTab();
     if (m_covers.contains(item.coverUrl)) {
         if (m_detailCoverUrl != item.coverUrl || m_detailCoverPixmap.isNull()) {
             m_detailCoverUrl = item.coverUrl;
@@ -1144,7 +1153,7 @@ void MapHallPage::applyCover(const QString& url, const QPixmap& pixmap)
     const int current = m_list->currentRow();
     if (current >= 0 && current < m_items.size() && m_items.at(current).coverUrl == url) {
         m_detailCoverUrl = url;
-        m_detailCoverPixmap = cropTo(m_covers.value(url), DETAIL_COVER_W, DETAIL_COVER_H);
+        m_detailCoverPixmap = cropTo(pixmap, DETAIL_COVER_W, DETAIL_COVER_H);
         m_cover->setPixmap(m_detailCoverPixmap);
     }
 }
@@ -1161,10 +1170,28 @@ QString MapHallPage::currentDownloadUrl() const
     return item.pageUrl;
 }
 
+void MapHallPage::rebuildInstanceLinkIndex()
+{
+    m_instanceRootBySlug.clear();
+    m_instanceLinkIndexValid = true;
+    auto* instances = APPLICATION != nullptr ? APPLICATION->instances() : nullptr;
+    if (instances == nullptr)
+        return;
+    for (int i = 0; i < instances->count(); ++i) {
+        auto* instance = instances->at(i);
+        if (instance == nullptr)
+            continue;
+        const MapHallLink candidate = MapHallLink::load(instance->instanceRoot());
+        if (candidate.isValid() && !m_instanceRootBySlug.contains(candidate.slug))
+            m_instanceRootBySlug.insert(candidate.slug, instance->instanceRoot());
+    }
+}
+
 void MapHallPage::refreshMineTab()
 {
     if (m_mineLayout == nullptr)
         return;
+    m_mineDirty = false;
 
     /**
      * 每次重建：卡片数量随状态变（未选 / 未关联 / 已关联），
@@ -1211,20 +1238,24 @@ void MapHallPage::refreshMineTab()
 
     const HallItem& item = m_items.at(row);
 
-    /**
-     * 找本机关联：遍历实例目录里的 hall-link.json。
-     * 实例量级是几十个，每个只读一个小 JSON，毫秒级，不需要索引。
-     */
+    // 查缓存的 slug → 实例索引，避免每次切行遍历全部实例并逐个读盘 hall-link.json
+    if (!m_instanceLinkIndexValid)
+        rebuildInstanceLinkIndex();
     MinecraftInstance* linked = nullptr;
     MapHallLink link;
-    auto* instances = APPLICATION->instances();
-    for (int i = 0; i < instances->count(); ++i) {
-        auto* instance = instances->at(i);
-        const MapHallLink candidate = MapHallLink::load(instance->instanceRoot());
-        if (candidate.isValid() && candidate.slug == item.slug) {
-            linked = instance;
-            link = candidate;
-            break;
+    const QString cachedRoot = m_instanceRootBySlug.value(item.slug);
+    auto* instances = APPLICATION != nullptr ? APPLICATION->instances() : nullptr;
+    if (!cachedRoot.isEmpty() && instances != nullptr) {
+        for (int i = 0; i < instances->count(); ++i) {
+            auto* instance = instances->at(i);
+            if (instance != nullptr && instance->instanceRoot() == cachedRoot) {
+                const MapHallLink candidate = MapHallLink::load(cachedRoot);
+                if (candidate.isValid() && candidate.slug == item.slug) {
+                    linked = instance;
+                    link = candidate;
+                }
+                break;
+            }
         }
     }
 
@@ -1255,7 +1286,7 @@ void MapHallPage::refreshMineTab()
     QWidget* notesCard = addCard(tr("我的记录"), &notesGrid);
     line = 0;
     addRow(notesGrid, notesCard, line++, tr("中文名"),
-           notes.alias.isEmpty() ? tr("（未设置）") : notes.alias.toHtmlEscaped());
+           notes.alias.isEmpty() ? tr("（未设置）") : notes.alias);
     if (notes.rating > 0) {
         const int full = std::clamp(notes.rating, 0, MapNotes::MAX_RATING) / 2;
         addRow(notesGrid, notesCard, line++, tr("我的评分"),
@@ -1266,7 +1297,7 @@ void MapHallPage::refreshMineTab()
         addRow(notesGrid, notesCard, line++, tr("我的评分"), tr("未评分"));
     }
     addRow(notesGrid, notesCard, line++, tr("笔记"),
-           notes.note.trimmed().isEmpty() ? tr("（空）") : notes.note.trimmed().toHtmlEscaped());
+           notes.note.trimmed().isEmpty() ? tr("（空）") : notes.note.trimmed());
 
     // ── 卡片 3：游玩记录（map.json 的 stats） ──
     QGridLayout* playGrid = nullptr;
