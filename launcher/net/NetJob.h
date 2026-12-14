@@ -94,6 +94,7 @@ class NetJob : public ConcurrentTask {
     bool abort() override;
 
    protected slots:
+    void executeTask() override;
     void emitFailed(QString reason) override;
     void executeNextSubTask() override;
 

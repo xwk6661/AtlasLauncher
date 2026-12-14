@@ -37,6 +37,7 @@
 
 #include "NetJob.h"
 #include <QNetworkReply>
+#include <algorithm>
 #include "net/DownloadMonitor.h"
 #include "net/Request.h"
 #include "tasks/ConcurrentTask.h"
@@ -75,6 +76,26 @@ auto NetJob::addNetAction(const Net::Request::Ptr& action) -> bool
     addTask(action);
 
     return true;
+}
+
+void NetJob::executeTask()
+{
+    // 大文件优先入队（LPT 调度）：避免 30–60 MiB 的大模组排在队列尾部拖长整批耗时。
+    // 仅在存在已知 expectedSize > 0 的任务时才稳定排序，未知大小的任务保持原相对顺序。
+    const bool hasKnownSize = std::ranges::any_of(m_queue, [](const Task::Ptr& task) {
+        const auto* req = dynamic_cast<const Net::Request*>(task.get());
+        return req != nullptr && req->expectedSize() > 0;
+    });
+    if (hasKnownSize) {
+        std::stable_sort(m_queue.begin(), m_queue.end(), [](const Task::Ptr& a, const Task::Ptr& b) {
+            const auto* reqA = dynamic_cast<const Net::Request*>(a.get());
+            const auto* reqB = dynamic_cast<const Net::Request*>(b.get());
+            const qint64 sizeA = reqA != nullptr ? reqA->expectedSize() : 0;
+            const qint64 sizeB = reqB != nullptr ? reqB->expectedSize() : 0;
+            return sizeA > sizeB;
+        });
+    }
+    ConcurrentTask::executeTask();
 }
 
 void NetJob::executeNextSubTask()

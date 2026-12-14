@@ -78,7 +78,7 @@ constexpr Rule RULES[] = {
     { "mediafilez.forgecdn.net", "", kMcimHost, "" },
 };
 
-constexpr int kDirectPoolSize = 8;
+constexpr int kDirectPoolSize = 12;
 
 }  // namespace
 
@@ -149,7 +149,7 @@ bool DownloadSource::isMirror(const QUrl& url)
 
 QNetworkAccessManager* DownloadSource::directNetwork()
 {
-    // 8 个独立 QNAM 轮转（与 Application::downloadNetwork() 同规格，最多 48 条并行连接），
+    // 12 个独立 QNAM 轮转（与 Application::downloadNetwork() 同规格，最多 72 条并行连接），
     // 明确设 NoProxy —— 镜像节点的 302 跳转和国内直连最怕中间那层代理。
     static std::array<QNetworkAccessManager*, kDirectPoolSize> pool = [] {
         std::array<QNetworkAccessManager*, kDirectPoolSize> created{};

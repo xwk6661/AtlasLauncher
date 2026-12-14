@@ -42,6 +42,7 @@
 #include "net/ByteArraySink.h"
 #include "net/ChecksumValidator.h"
 #include "net/FileSink.h"
+#include "net/NetJob.h"
 #include "net/Request.h"
 
 namespace {
@@ -979,6 +980,141 @@ class RequestRetryTest : public QObject {
         QVERIFY(!Request::shouldFallBackOnMirrorHttpError(401));
         QVERIFY(!Request::shouldFallBackOnMirrorHttpError(403));
         QVERIFY(!Request::shouldFallBackOnMirrorHttpError(429));
+    }
+
+    /// 小文件因 512 KiB 最小分片限制只开了 2–4 段，失败时不该污染同 host 后续大文件的上限；
+    /// 且大文件降级后在冷却期内不重复下调，防止多文件并发抖动把上限一秒砸穿到 2。
+    void smallFileFailureDoesNotPoisonHostCap()
+    {
+        using Net::Request;
+        Request::clearHostChunkCaps();
+
+        QVERIFY(!Request::shouldLowerHostCap(3, 32, 0));
+        QVERIFY(!Request::shouldLowerHostCap(3, 32, 8));
+        QVERIFY(Request::shouldLowerHostCap(32, 32, 0));
+        QVERIFY(Request::shouldLowerHostCap(8, 32, 8));
+
+        // 1.5 MiB 小文件只用了 3 段失败：不能把 host 上限压成 2
+        Request::recordHostParallelFailure("cdn.example.com", 3, 32, 1000);
+        QCOMPARE(Request::hostChunkCap("cdn.example.com"), 0);
+
+        // 大文件跑满 32 段失败：正常减半到 16
+        Request::recordHostParallelFailure("cdn.example.com", 32, 32, 2000);
+        QCOMPARE(Request::hostChunkCap("cdn.example.com"), 16);
+
+        // 10 秒冷却期内同 host 再次失败：不再连续减半
+        Request::recordHostParallelFailure("cdn.example.com", 16, 32, 2000 + Request::HOST_CAP_DOWNGRADE_COOLDOWN_MS - 1);
+        QCOMPARE(Request::hostChunkCap("cdn.example.com"), 16);
+
+        // 超过冷却期后再次达到上限失败：允许继续降到 8
+        Request::recordHostParallelFailure("cdn.example.com", 16, 32, 2000 + Request::HOST_CAP_DOWNGRADE_COOLDOWN_MS + 1000);
+        QCOMPARE(Request::hostChunkCap("cdn.example.com"), 8);
+
+        Request::clearHostChunkCaps();
+    }
+
+    /// 降级后的 host 在冷却期满且连续多次跑满当前上限成功后，按 AIMD 逐步恢复直至解除上限
+    void hostChunkCapRecoversAfterConsecutiveSuccesses()
+    {
+        using Net::Request;
+        Request::clearHostChunkCaps();
+
+        Request::recordHostParallelFailure("cdn.example.com", 16, 16, 1000);
+        QCOMPARE(Request::hostChunkCap("cdn.example.com"), 8);
+
+        // 未达到当前上限的小文件成功不计入恢复
+        for (int i = 0; i < Request::HOST_CAP_RECOVERY_SUCCESSES + 2; ++i)
+            Request::recordHostParallelSuccess("cdn.example.com", 4, 16, 20000 + i * 100);
+        QCOMPARE(Request::hostChunkCap("cdn.example.com"), 8);
+
+        // 冷却期内即使连续成功也不提前抬升
+        for (int i = 0; i < Request::HOST_CAP_RECOVERY_SUCCESSES; ++i)
+            Request::recordHostParallelSuccess("cdn.example.com", 8, 16, 2000 + i * 100);
+        QCOMPARE(Request::hostChunkCap("cdn.example.com"), 8);
+
+        // 冷却期满后再来一次达标成功：8 → 8 + 4 = 12
+        const qint64 afterFirstCooldown = 1000 + Request::HOST_CAP_RECOVERY_COOLDOWN_MS + 1000;
+        Request::recordHostParallelSuccess("cdn.example.com", 8, 16, afterFirstCooldown);
+        QCOMPARE(Request::hostChunkCap("cdn.example.com"), 12);
+
+        // 再经历一轮冷却与连续成功：12 + 6 = 18 >= 16 → 彻底清除上限（0）
+        const qint64 afterSecondCooldown = afterFirstCooldown + Request::HOST_CAP_RECOVERY_COOLDOWN_MS + 1000;
+        for (int i = 0; i < Request::HOST_CAP_RECOVERY_SUCCESSES; ++i)
+            Request::recordHostParallelSuccess("cdn.example.com", 12, 16, afterSecondCooldown + i * 100);
+        QCOMPARE(Request::hostChunkCap("cdn.example.com"), 0);
+
+        Request::clearHostChunkCaps();
+    }
+
+    /// 多文件共享同一 host 并行槽位池：受预算约束分批拉起，前序分片完成后自动唤醒剩余分片，结束后零泄漏
+    void hostSlotPoolCapsConcurrencyAndExpandsDynamically()
+    {
+        using Net::Request;
+        Request::clearHostChunkCaps();
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString pathA = dir.filePath("a.bin");
+        const QString pathB = dir.filePath("b.bin");
+
+        QByteArray payloadA(2 * 1024 * 1024, '\0');
+        QByteArray payloadB(2 * 1024 * 1024, '\0');
+        for (int i = 0; i < payloadA.size(); ++i) {
+            payloadA[i] = static_cast<char>((i * 17 + i / 251) % 251);
+            payloadB[i] = static_cast<char>((i * 29 + i / 199) % 251);
+        }
+
+        ScopedEnv chunks("PRISM_DOWNLOAD_CHUNKS", "4");
+        ScopedEnv hostSlotsEnv("PRISM_HOST_MAX_SLOTS", "4");
+
+        ChunkHarness reqA(QUrl("https://slot-pool.example.com/a.bin"), payloadA, 0);
+        ChunkHarness reqB(QUrl("https://slot-pool.example.com/b.bin"), payloadB, 0);
+        reqA.setSink(std::make_unique<Net::FileSink>(pathA));
+        reqB.setSink(std::make_unique<Net::FileSink>(pathB));
+
+        QSignalSpy spyA(&reqA, &Task::succeeded);
+        QSignalSpy spyB(&reqB, &Task::succeeded);
+        reqA.start();
+        reqB.start();
+
+        QTRY_COMPARE_WITH_TIMEOUT(spyA.count(), 1, 15000);
+        QTRY_COMPARE_WITH_TIMEOUT(spyB.count(), 1, 15000);
+
+        QCOMPARE(reqA.chunkRequests, 4);
+        QCOMPARE(reqB.chunkRequests, 4);
+        QCOMPARE(readAll(pathA), payloadA);
+        QCOMPARE(readAll(pathB), payloadB);
+        QCOMPARE(Request::hostActiveParallelSlots("slot-pool.example.com"), 0);
+
+        Request::clearHostChunkCaps();
+    }
+
+    /// NetJob 启动时按 expectedSize 降序稳定排布：大文件优先开始，未知大小任务保持相对顺序
+    void netJobStartsLargestFilesFirst()
+    {
+        QNetworkAccessManager nam;
+        NetJob job("sort-test", &nam, 1);
+        job.setAskRetry(false);
+
+        QStringList startedOrder;
+        auto addReq = [&](const QString& label, qint64 expectedSize) {
+            auto req = Net::Request::Ptr(new ScriptedRequest(QUrl(QStringLiteral("https://cdn.example.com/%1.jar").arg(label)),
+                                                             { { FakeReply::Mode::Ok, QByteArray("OK") } }));
+            req->setExpectedSize(expectedSize);
+            connect(req.get(), &Task::started, this, [&startedOrder, label] { startedOrder.append(label); });
+            job.addNetAction(req);
+        };
+
+        addReq("unknown-1", 0);
+        addReq("small", 100);
+        addReq("huge", 5000);
+        addReq("medium", 1000);
+        addReq("unknown-2", 0);
+
+        QSignalSpy succeeded(&job, &Task::succeeded);
+        job.start();
+        QVERIFY(succeeded.wait(8000));
+        QCOMPARE(startedOrder, QStringList({ "huge", "medium", "small", "unknown-1", "unknown-2" }));
     }
 };
 

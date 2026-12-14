@@ -22,6 +22,7 @@ class ModrinthCreationTask final : public InstanceTask {
         QCryptographicHash::Algorithm hashAlgorithm;
         QByteArray hash;
         QQueue<QUrl> downloads;
+        qint64 fileSize = 0;
         bool required = true;
     };
 

@@ -219,10 +219,10 @@
       "rc": 0
     },
     "RequestRetry": {
-      "passed": 28,
+      "passed": 32,
       "failed": 0,
       "skipped": 0,
-      "total": 28,
+      "total": 32,
       "rc": 0
     },
     "AssetIndexCache": {
@@ -277,9 +277,9 @@
   },
   "totals": {
     "suites": 39,
-    "passed": 495,
+    "passed": 499,
     "failed": 0,
     "skipped": 11,
-    "total": 506
+    "total": 510
   }
 }

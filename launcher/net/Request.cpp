@@ -47,8 +47,10 @@
 #include <QLocale>
 #include <QMutex>
 #include <QNetworkAccessManager>
+#include <QPointer>
 #include <QNetworkReply>
 #include <QUrl>
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <utility>
@@ -207,6 +209,11 @@ Request::Request(const Spec& spec) : m_options(spec.options), m_url(spec.url), m
 #endif
 }
 
+Request::~Request()
+{
+    releaseAllParallelSlots();
+}
+
 void Request::addValidator(Validator* v)
 {
     m_sink->addValidator(v);
@@ -348,10 +355,13 @@ void Request::executeTask()
     m_lastProgressBytes = m_resumeOffset;
 
     // 新一轮尝试：清掉上一轮的分片状态（m_parallelDisabled 保留——降级过就一直单连接）
+    releaseAllParallelSlots();
     m_parallel = false;
     m_parallelTried = false;
     m_chunkFailed = false;
     m_totalBytes = 0;
+    m_parallelWanted = 0;
+    m_peakActiveChunks = 0;
     m_chunks.clear();
     m_chunkReplies.clear();
     m_lastChunkReply = nullptr;
@@ -773,10 +783,16 @@ auto Request::parallelChunks() -> int
 }
 
 namespace {
-/// host → 本次进程里"降级之后真的用了几段"。只在内存里，重启即忘。
-QHash<QString, int>& hostCaps()
+struct HostCapState {
+    int cap = 0;
+    qint64 lastLoweredMs = 0;
+    int consecutiveSuccesses = 0;
+};
+
+/// host → 本次进程里的分段上限与 AIMD 恢复状态。只在内存里，重启即忘。
+QHash<QString, HostCapState>& hostCaps()
 {
-    static QHash<QString, int> caps;
+    static QHash<QString, HostCapState> caps;
     return caps;
 }
 
@@ -790,6 +806,64 @@ QString normalizeHost(const QString& host)
 {
     return host.trimmed().toLower();
 }
+
+auto steadyNowMs() -> qint64
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+auto hostMaxParallelSlots() -> int
+{
+    const int fromEnv = qEnvironmentVariableIntValue("PRISM_HOST_MAX_SLOTS");
+    return fromEnv >= Request::MIN_GUARANTEED_SLOTS_PER_REQUEST ? fromEnv : Request::HOST_MAX_PARALLEL_SLOTS;
+}
+
+struct HostSlotState {
+    int activeSlots = 0;
+    QList<QPointer<Request>> activeRequests;
+};
+
+QHash<QString, HostSlotState>& hostSlots()
+{
+    static QHash<QString, HostSlotState> slotsMap;
+    return slotsMap;
+}
+
+QMutex& hostSlotsMutex()
+{
+    static QMutex mutex;
+    return mutex;
+}
+
+void registerParallelRequest(const QString& host, Request* req)
+{
+    const QString key = normalizeHost(host);
+    if (key.isEmpty() || req == nullptr)
+        return;
+    QMutexLocker locker(&hostSlotsMutex());
+    auto& state = hostSlots()[key];
+    state.activeRequests.removeIf([](const QPointer<Request>& p) { return p.isNull(); });
+    for (const auto& existing : state.activeRequests) {
+        if (existing.data() == req)
+            return;
+    }
+    state.activeRequests.append(QPointer<Request>(req));
+}
+
+auto tryAcquireHostSlot(const QString& host, int requestHeldSlots) -> bool
+{
+    const QString key = normalizeHost(host);
+    if (key.isEmpty())
+        return true;
+    QMutexLocker locker(&hostSlotsMutex());
+    auto& state = hostSlots()[key];
+    const int budget = hostMaxParallelSlots();
+    if (requestHeldSlots < Request::MIN_GUARANTEED_SLOTS_PER_REQUEST || state.activeSlots < budget) {
+        state.activeSlots++;
+        return true;
+    }
+    return false;
+}
 }  // namespace
 
 int Request::hostChunkCap(const QString& host)
@@ -798,7 +872,8 @@ int Request::hostChunkCap(const QString& host)
     if (key.isEmpty())
         return 0;
     QMutexLocker locker(&hostCapsMutex());
-    return hostCaps().value(key, 0);
+    const auto it = hostCaps().constFind(key);
+    return it == hostCaps().constEnd() ? 0 : it.value().cap;
 }
 
 void Request::lowerHostChunkCap(const QString& host, int chunks)
@@ -809,15 +884,99 @@ void Request::lowerHostChunkCap(const QString& host, int chunks)
         return;
 
     QMutexLocker locker(&hostCapsMutex());
-    const auto it = hostCaps().constFind(key);
-    if (it == hostCaps().constEnd() || chunks < it.value())
-        hostCaps().insert(key, chunks);
+    const auto it = hostCaps().find(key);
+    if (it == hostCaps().end() || chunks < it.value().cap) {
+        hostCaps().insert(key, HostCapState{ .cap = chunks, .lastLoweredMs = steadyNowMs(), .consecutiveSuccesses = 0 });
+    }
 }
 
 void Request::clearHostChunkCaps()
 {
+    {
+        QMutexLocker locker(&hostCapsMutex());
+        hostCaps().clear();
+    }
+    {
+        QMutexLocker locker(&hostSlotsMutex());
+        hostSlots().clear();
+    }
+}
+
+auto Request::shouldLowerHostCap(int usedChunks, int wantedChunks, int currentCap) -> bool
+{
+    if (usedChunks < 2 || wantedChunks < 2)
+        return false;
+    const int effectiveTarget = currentCap > 0 ? qMin(wantedChunks, currentCap) : wantedChunks;
+    // 仅当本次失败确实达到了当前目标并发段数时才下调 host 上限：
+    // 1–2 MiB 小文件因 512 KiB 最小分片限制只开了 2–4 段，其失败不代表大文件不能跑满段数。
+    return usedChunks >= effectiveTarget;
+}
+
+void Request::recordHostParallelFailure(const QString& host, int usedChunks, int wantedChunks, qint64 nowMs)
+{
+    const QString key = normalizeHost(host);
+    if (key.isEmpty() || usedChunks < 2 || wantedChunks < 2)
+        return;
+
+    const qint64 now = nowMs >= 0 ? nowMs : steadyNowMs();
     QMutexLocker locker(&hostCapsMutex());
-    hostCaps().clear();
+    const auto it = hostCaps().find(key);
+    const int currentCap = it != hostCaps().end() ? it.value().cap : 0;
+    if (!shouldLowerHostCap(usedChunks, wantedChunks, currentCap))
+        return;
+
+    // 冷却期内不再重复下调：避免 17 个文件同时遭遇一次瞬时抖动把上限连续砸穿到 2
+    if (it != hostCaps().end() && it.value().cap > 0 && it.value().lastLoweredMs > 0 &&
+        (now - it.value().lastLoweredMs) < HOST_CAP_DOWNGRADE_COOLDOWN_MS) {
+        return;
+    }
+
+    const int nextCap = qMax(2, usedChunks / 2);
+    if (currentCap == 0 || nextCap < currentCap) {
+        hostCaps().insert(key, HostCapState{ .cap = nextCap, .lastLoweredMs = now, .consecutiveSuccesses = 0 });
+    }
+}
+
+void Request::recordHostParallelSuccess(const QString& host, int usedChunks, int maxWanted, qint64 nowMs)
+{
+    const QString key = normalizeHost(host);
+    if (key.isEmpty() || usedChunks < 2)
+        return;
+
+    const qint64 now = nowMs >= 0 ? nowMs : steadyNowMs();
+    QMutexLocker locker(&hostCapsMutex());
+    auto it = hostCaps().find(key);
+    if (it == hostCaps().end() || it.value().cap <= 0)
+        return;
+
+    // 只有跑满当前上限的成功才计入恢复依据
+    if (usedChunks < it.value().cap)
+        return;
+
+    it.value().consecutiveSuccesses++;
+    if (it.value().consecutiveSuccesses < HOST_CAP_RECOVERY_SUCCESSES)
+        return;
+    if (it.value().lastLoweredMs > 0 && (now - it.value().lastLoweredMs) < HOST_CAP_RECOVERY_COOLDOWN_MS)
+        return;
+
+    const int nextCap = it.value().cap + qMax(2, it.value().cap / 2);
+    if (maxWanted > 0 && nextCap >= maxWanted) {
+        hostCaps().erase(it);
+    } else {
+        it.value().cap = nextCap;
+        it.value().consecutiveSuccesses = 0;
+        it.value().lastLoweredMs = now;
+    }
+}
+
+auto Request::hostActiveParallelSlots(const QString& host) -> int
+{
+    const QString key = normalizeHost(host);
+    if (key.isEmpty())
+        return 0;
+    QMutexLocker locker(&hostSlotsMutex());
+    const auto it = hostSlots().constFind(key);
+    return it == hostSlots().constEnd() ? 0 : it.value().activeSlots;
 }
 
 auto Request::makeRangeRequest(qint64 start, qint64 end) -> QNetworkRequest
@@ -859,7 +1018,8 @@ void Request::tryStartParallel()
     if (getState() != State::Running)
         return;
 
-    int wanted = m_chunkCountOverride > 0 ? m_chunkCountOverride : parallelChunks();
+    const int baseWanted = m_chunkCountOverride > 0 ? m_chunkCountOverride : parallelChunks();
+    int wanted = baseWanted;
     // 这个 host 之前被掐过、降级到 N 段才通：直接从 N 起步，别再把满段数撞一遍
     if (const int cap = hostChunkCap(m_url.host()); cap > 0)
         wanted = qMin(wanted, cap);
@@ -907,12 +1067,157 @@ void Request::tryStartParallel()
     m_chunks.reserve(ranges.size());
     for (const auto& range : ranges)
         m_chunks.append(Chunk{ .start = range.first, .end = range.second });
+    m_chunkReplies.resize(static_cast<size_t>(m_chunks.size()));
+    m_parallelWanted = baseWanted;
+    m_parallelHost = m_url.host();
+    m_heldHostSlots = 0;
+    m_peakActiveChunks = 0;
     m_parallel = true;
+
+    registerParallelRequest(m_parallelHost, this);
 
     qCDebug(m_logCat) << getUid().toString() << "Splitting" << total << "bytes into" << m_chunks.size() << "ranges:" << m_url.toString();
 
-    for (int i = 0; i < m_chunks.size(); ++i)
+    launchPendingChunks();
+}
+
+auto Request::hasPendingChunks() const -> bool
+{
+    for (const auto& chunk : m_chunks) {
+        if (!chunk.started && !chunk.done)
+            return true;
+    }
+    return false;
+}
+
+auto Request::remainingParallelBytes() const -> qint64
+{
+    if (!m_parallel || m_totalBytes <= 0)
+        return 0;
+    qint64 received = 0;
+    for (const auto& chunk : m_chunks)
+        received += chunk.received;
+    return qMax<qint64>(0, m_totalBytes - received);
+}
+
+void Request::launchPendingChunks()
+{
+    if (!m_parallel || m_chunkFailed || getState() != State::Running)
+        return;
+
+    int launched = 0;
+    for (int i = 0; i < m_chunks.size(); ++i) {
+        if (!m_parallel || m_chunkFailed)
+            break;
+        auto& chunk = m_chunks[i];
+        if (chunk.started || chunk.done)
+            continue;
+        if (!tryAcquireHostSlot(m_parallelHost, m_heldHostSlots))
+            break;
+        m_heldHostSlots++;
+        m_peakActiveChunks = qMax(m_peakActiveChunks, m_heldHostSlots);
+        chunk.started = true;
+        chunk.active = true;
+        launched++;
         startChunk(i);
+    }
+    if (launched > 0 && m_parallel)
+        updateParallelProgress();
+}
+
+void Request::releaseOneParallelSlot(bool notifyOthers)
+{
+    const QString key = normalizeHost(m_parallelHost);
+    const int toRelease = m_heldHostSlots > 0 ? 1 : 0;
+    if (toRelease > 0)
+        m_heldHostSlots--;
+    if (key.isEmpty())
+        return;
+
+    QList<QPointer<Request>> toWake;
+    {
+        QMutexLocker locker(&hostSlotsMutex());
+        auto it = hostSlots().find(key);
+        if (it != hostSlots().end()) {
+            auto& state = it.value();
+            if (toRelease > 0)
+                state.activeSlots = qMax(0, state.activeSlots - toRelease);
+            state.activeRequests.removeIf([](const QPointer<Request>& p) { return p.isNull(); });
+            if (notifyOthers && state.activeSlots < hostMaxParallelSlots()) {
+                for (const auto& req : state.activeRequests) {
+                    if (req && req.data() != this)
+                        toWake.append(req);
+                }
+            }
+            if (state.activeSlots == 0 && state.activeRequests.isEmpty())
+                hostSlots().erase(it);
+        }
+    }
+
+    if (!toWake.isEmpty()) {
+        std::stable_sort(toWake.begin(), toWake.end(), [](const QPointer<Request>& a, const QPointer<Request>& b) {
+            const qint64 remA = a ? a->remainingParallelBytes() : 0;
+            const qint64 remB = b ? b->remainingParallelBytes() : 0;
+            return remA > remB;
+        });
+        for (const auto& req : toWake) {
+            if (auto* raw = req.data()) {
+                QMetaObject::invokeMethod(
+                    raw,
+                    [req] {
+                        if (req)
+                            req->launchPendingChunks();
+                    },
+                    Qt::QueuedConnection);
+            }
+        }
+    }
+}
+
+void Request::releaseAllParallelSlots()
+{
+    const QString key = normalizeHost(m_parallelHost);
+    const int toRelease = m_heldHostSlots;
+    m_heldHostSlots = 0;
+    m_parallelHost.clear();
+    if (key.isEmpty())
+        return;
+
+    QList<QPointer<Request>> toWake;
+    {
+        QMutexLocker locker(&hostSlotsMutex());
+        auto it = hostSlots().find(key);
+        if (it != hostSlots().end()) {
+            auto& state = it.value();
+            if (toRelease > 0)
+                state.activeSlots = qMax(0, state.activeSlots - toRelease);
+            state.activeRequests.removeIf([this](const QPointer<Request>& p) { return p.isNull() || p.data() == this; });
+            if (state.activeSlots < hostMaxParallelSlots()) {
+                toWake = state.activeRequests;
+            }
+            if (state.activeSlots == 0 && state.activeRequests.isEmpty())
+                hostSlots().erase(it);
+        }
+    }
+
+    if (!toWake.isEmpty()) {
+        std::stable_sort(toWake.begin(), toWake.end(), [](const QPointer<Request>& a, const QPointer<Request>& b) {
+            const qint64 remA = a ? a->remainingParallelBytes() : 0;
+            const qint64 remB = b ? b->remainingParallelBytes() : 0;
+            return remA > remB;
+        });
+        for (const auto& req : toWake) {
+            if (auto* raw = req.data()) {
+                QMetaObject::invokeMethod(
+                    raw,
+                    [req] {
+                        if (req)
+                            req->launchPendingChunks();
+                    },
+                    Qt::QueuedConnection);
+            }
+        }
+    }
 }
 
 void Request::startChunk(int index)
@@ -925,13 +1230,15 @@ void Request::startChunk(int index)
     const qint64 from = chunk.start + chunk.received;
     if (from > chunk.end) {
         chunk.done = true;
+        chunk.active = false;
+        releaseOneParallelSlot(true);
         maybeFinishParallel();
         return;
     }
     auto request = makeRangeRequest(from, chunk.end);
 
-    // 每个分片换一个池内 QNAM：一个 QNAM 每主机只有 6 条连接，8 个分片挤在一个 QNAM 上
-    // 等于还是 6 条。镜像分片必须走无代理直连池，避免泄漏到全局代理导致节点断开。
+    // 每个分片换一个池内 QNAM：一个 QNAM 每主机只有 6 条连接，多 QNAM 池才能真正跑满并发。
+    // 镜像分片必须走无代理直连池，避免泄漏到全局代理导致节点断开。
     auto* network = m_network;
     if (Net::DownloadSource::isMirror(m_retryBaseUrl) || Net::DownloadSource::isMirror(request.url())) {
         network = Net::DownloadSource::directNetwork();
@@ -941,11 +1248,21 @@ void Request::startChunk(int index)
         network = app->downloadNetwork();
     }
 #endif
-    if (network == nullptr)
+    if (network == nullptr) {
+        chunk.active = false;
+        m_chunkFailed = true;
+        releaseOneParallelSlot(true);
+        maybeFinishParallel();
         return;
+    }
     auto* reply = getChunkReply(network, request);
-    if (reply == nullptr)
+    if (reply == nullptr) {
+        chunk.active = false;
+        m_chunkFailed = true;
+        releaseOneParallelSlot(true);
+        maybeFinishParallel();
         return;
+    }
     m_chunkReplies.resize(static_cast<size_t>(m_chunks.size()));
     m_chunkReplies[static_cast<size_t>(index)].reset(reply);
 
@@ -1031,7 +1348,7 @@ void Request::retryChunk(int index)
 
     // 现在还在旧 reply 的信号里，下一轮事件循环再重开（startChunk 会替换并析构旧 reply）
     QTimer::singleShot(300 * chunk.attempts, this, [this, index] {
-        if (m_parallel && index < m_chunks.size() && !m_chunks[index].done)
+        if (m_parallel && index < m_chunks.size() && !m_chunks[index].done && m_chunks[index].active)
             startChunk(index);
     });
 }
@@ -1073,6 +1390,11 @@ void Request::onChunkFinished(int index, QNetworkReply* reply)
     m_lastChunkReply = reply;
 
     chunk.done = true;
+    chunk.active = false;
+    const bool morePending = hasPendingChunks();
+    releaseOneParallelSlot(/*notifyOthers=*/!morePending);
+    if (morePending)
+        launchPendingChunks();
     updateParallelProgress();
     maybeFinishParallel();
 }
@@ -1085,7 +1407,7 @@ void Request::checkChunkSpeed()
     QList<int> toReconnect;
     for (int i = 0; i < m_chunks.size(); ++i) {
         auto& chunk = m_chunks[i];
-        if (chunk.done)
+        if (!chunk.active || chunk.done)
             continue;
         // 已经换过两次还是这个速度：别再掐了，让它慢慢下完 —— 继续掐只会把 6 次
         // attempts 全花在"慢"上，最后整体降级成单连接、从头重下
@@ -1132,7 +1454,7 @@ void Request::updateParallelProgress()
     setDetails(tr("%1 / %2（%3 段并发）")
                    .arg(StringUtils::humanReadableFileSize(static_cast<double>(received)))
                    .arg(StringUtils::humanReadableFileSize(static_cast<double>(m_totalBytes)))
-                   .arg(m_chunks.size()));
+                   .arg(chunkCount()));
 }
 
 auto Request::allChunksDone() const -> bool
@@ -1160,6 +1482,7 @@ auto Request::maybeFinishParallel() -> bool
 
     auto* reply = !m_chunkReplies.empty() && m_chunkReplies[0] ? m_chunkReplies[0].get() : m_lastChunkReply;
     if (reply == nullptr) {
+        releaseAllParallelSlots();
         m_sink->abort();
         m_parallel = false;
         emitFailed(tr("分段下载失败：没有可用的响应"));
@@ -1168,12 +1491,16 @@ auto Request::maybeFinishParallel() -> bool
     auto result = m_sink->finalize(*reply);
     if (!result) {
         qCWarning(m_logCat) << getUid().toString() << "Parallel download failed to finalize:" << result.error();
+        releaseAllParallelSlots();
         m_sink->abort();
         m_parallel = false;
         emitFailed(result.error());
         return true;
     }
 
+    const int completedConcurrency = m_peakActiveChunks > 0 ? m_peakActiveChunks : m_chunks.size();
+    recordHostParallelSuccess(m_url.host(), completedConcurrency, parallelChunks());
+    releaseAllParallelSlots();
     qCDebug(m_logCat) << getUid().toString() << "Request succeeded (parallel," << m_chunks.size() << "ranges):" << m_url.toString();
     m_parallel = false;
     m_idleTimer.stop();
@@ -1198,13 +1525,16 @@ void Request::failParallelAndFallBack()
     // 并不代表不支持 Range；直接退回单连接等于把 12 倍带宽丢成 1 倍（06 §43）。
     if (m_parallelRetries < MAX_PARALLEL_RETRIES) {
         m_parallelRetries++;
-        // 按"上一次真的用了几段"减半，而不是按设置值减半：小文件本来就只拆了 5 段，
-        // 拿 16/2=8 去重试等于**更多**连接，正好和"减负"相反。
-        const int used = m_chunks.isEmpty() ? (m_chunkCountOverride > 0 ? m_chunkCountOverride : parallelChunks())
-                                           : m_chunks.size();
+        // 按"上一次实际跑到的并发段数"减半，而不是按设置值减半：小文件本来就只拆了 3–5 段，
+        // 拿 32/2=16 去重试等于更多连接，正好和减负相反。
+        const int fallbackUsed = m_chunks.isEmpty() ? (m_chunkCountOverride > 0 ? m_chunkCountOverride : parallelChunks())
+                                                    : m_chunks.size();
+        const int used = m_peakActiveChunks > 0 ? m_peakActiveChunks : fallbackUsed;
         m_chunkCountOverride = qMax(2, used / 2);
-        // 记在这个 host 名下：同一批任务里剩下的几十个文件不必逐个重新试满段数
-        lowerHostChunkCap(m_url.host(), m_chunkCountOverride);
+        // 仅当本次失败确实达到了当前目标/上限段数且不在冷却期内时，才拉低同 host 上限，
+        // 避免小文件失败或瞬时抖动把整个域名的后续大文件永久压死在 2 段。
+        const int wantedForCap = m_parallelWanted > 0 ? m_parallelWanted : parallelChunks();
+        recordHostParallelFailure(m_url.host(), used, wantedForCap);
         qCWarning(m_logCat) << getUid().toString() << "Parallel download failed, retrying with" << m_chunkCountOverride
                             << "ranges:" << m_url.toString();
         m_state = State::Running;
@@ -1242,10 +1572,13 @@ void Request::failParallelAndFallBack()
 void Request::abortParallel()
 {
     m_parallel = false;
+    for (auto& chunk : m_chunks)
+        chunk.active = false;
     for (auto& reply : m_chunkReplies) {
         if (reply)
             reply->abort();
     }
+    releaseAllParallelSlots();
     if (m_sink)
         m_sink->abort();
 }
