@@ -298,6 +298,8 @@ void ModrinthCreationTask::createInstance()
 
         QUrl downloadUrl = file.downloads.dequeue();
         auto dl = Net::ApiRequest::makeFile(downloadUrl, filePath, Net::Request::Option::NoOptions, meta);
+        if (file.fileSize > 0)
+            dl->setExpectedSize(file.fileSize);
         dl->addValidator(new Net::ChecksumValidator(file.hashAlgorithm, file.hash));
         downloadMods->addNetAction(dl);
         if (!file.downloads.empty()) {
@@ -377,6 +379,8 @@ bool ModrinthCreationTask::parseManifest(const QString& indexPath, std::vector<F
 
             // Do not use requireUrl, which uses StrictMode, instead use QUrl's default TolerantMode
             // (as Modrinth seems to incorrectly handle spaces)
+
+            file.fileSize = modInfo["fileSize"].toInteger(0);
 
             auto downloadArr = modInfo["downloads"].toArray();
             for (auto download : downloadArr) {

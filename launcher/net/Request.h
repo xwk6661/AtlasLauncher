@@ -197,6 +197,26 @@ class Request : public Task {
     /// 单测用：清空记忆
     static void clearHostChunkCaps();
 
+    /// 同一 host 触发自动降级后的冷却时间（毫秒）：避免多文件并发时单次网络抖动把上限一秒砸穿到 2
+    static constexpr qint64 HOST_CAP_DOWNGRADE_COOLDOWN_MS = 10000;
+    /// 同一 host 降级后至少冷却这么久且连续成功达到阈值，才开始逐步恢复上限（AIMD）
+    static constexpr qint64 HOST_CAP_RECOVERY_COOLDOWN_MS = 15000;
+    /// 连续多少次达到当前上限的分段下载成功后，尝试提高该 host 的分段上限
+    static constexpr int HOST_CAP_RECOVERY_SUCCESSES = 4;
+    /// 同一 host 全局并行分片槽位默认预算（环境变量 `PRISM_HOST_MAX_SLOTS` 可覆盖）
+    static constexpr int HOST_MAX_PARALLEL_SLOTS = 48;
+    /// 已进入分段模式的单文件保底并发槽位，避免多文件并行时饿死
+    static constexpr int MIN_GUARANTEED_SLOTS_PER_REQUEST = 2;
+
+    /// 纯函数：此次分段失败是否应当拉低该 host 的全局分段上限（防止小文件因体积上限只开了 2–4 段而污染大文件）
+    static auto shouldLowerHostCap(int usedChunks, int wantedChunks, int currentCap) -> bool;
+    /// 记录分段失败：通过防污染与冷却检查后才下调 host 上限（`nowMs < 0` 时使用单调时钟）
+    static void recordHostParallelFailure(const QString& host, int usedChunks, int wantedChunks, qint64 nowMs = -1);
+    /// 记录分段成功：达到当前上限且满足冷却与连续成功次数后，按 AIMD 逐步恢复 host 上限
+    static void recordHostParallelSuccess(const QString& host, int usedChunks, int maxWanted, qint64 nowMs = -1);
+    /// 查询某 host 当前活跃的并行分片槽位数（供单测核验无槽位泄漏）
+    static auto hostActiveParallelSlots(const QString& host) -> int;
+
     /**
      * 这个网络错误值得再试一次吗？
      *
@@ -239,7 +259,7 @@ class Request : public Task {
     static auto makeCustomRequest(const Spec& spec) -> Request::Ptr;
 
    public:
-    ~Request() override = default;
+    ~Request() override;
     void addValidator(Validator* v);
     auto abort() -> bool override;
     auto canAbort() const -> bool override { return true; }
@@ -262,10 +282,14 @@ class Request : public Task {
     QNetworkReply::NetworkError error() const;
     QString errorString() const;
 
+    /// 调用方已知的文件预期大小（字节，0 = 未知）：供 NetJob 大文件优先调度使用
+    void setExpectedSize(qint64 bytes) { m_expectedSize = bytes; }
+    auto expectedSize() const -> qint64 { return m_expectedSize; }
+
     /// 当前这次尝试是不是走的分段并发（给下载面板显示"N 段"用）
     auto isParallel() const -> bool { return m_parallel; }
-    /// 分了几段（非分段时为 0）
-    auto chunkCount() const -> int { return m_chunks.size(); }
+    /// 当前活跃并发段数（分段模式优先报实际并发槽位，非分段时为 0）
+    auto chunkCount() const -> int { return m_parallel ? (m_heldHostSlots > 0 ? m_heldHostSlots : m_chunks.size()) : m_chunks.size(); }
 
     // ---- 给下载面板看的"为什么不动" ----
     /// 是否正在等下一次重试（两次尝试之间的 400ms–1.2s 空窗）
@@ -300,6 +324,8 @@ class Request : public Task {
         /// 上一次重试时的 received：用来判断这一片是不是"试了但一个字节都没进来"
         qint64 lastAttemptReceived = 0;
         int zeroProgress = 0;
+        bool started = false;
+        bool active = false;
         bool done = false;
         /// 上一个吞吐窗口结束时的 received：分片版的"龟速"判定（见 checkChunkSpeed）
         qint64 lastSpeedBytes = 0;
@@ -331,6 +357,11 @@ class Request : public Task {
     int m_parallelRetries = 0;
     qint64 chunkExpected() const { return m_totalBytes; }
     void tryStartParallel();
+    void launchPendingChunks();
+    auto hasPendingChunks() const -> bool;
+    auto remainingParallelBytes() const -> qint64;
+    void releaseOneParallelSlot(bool notifyOthers);
+    void releaseAllParallelSlots();
     /// 按偏移写（分段模式）。sink 不是 FileSink 时退回顺序写。
     Result<> writeAtOffset(qint64 offset, const QByteArray& data);
     void startChunk(int index);
@@ -466,11 +497,16 @@ class Request : public Task {
     bool m_resumeChecked = false;
 
     // ---- 分段并发下载 ----
+    qint64 m_expectedSize = 0;
     bool m_parallel = false;
     bool m_parallelTried = false;
     bool m_parallelDisabled = false;
     bool m_chunkFailed = false;
     qint64 m_totalBytes = 0;
+    int m_parallelWanted = 0;
+    int m_heldHostSlots = 0;
+    int m_peakActiveChunks = 0;
+    QString m_parallelHost;
     QList<Chunk> m_chunks;
     std::vector<std::unique_ptr<QNetworkReply>> m_chunkReplies;
     /// 最近一个完成的分片 reply（finalize 需要它读状态码/缓存头）
