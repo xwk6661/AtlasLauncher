@@ -87,6 +87,9 @@ Result<ModPlatform::IndexedVersion> FlameMod::loadIndexedPackVersion(const QJson
     file.downloadUrl = obj["downloadUrl"].toString();
     TRY_INTO(file.fileName, Json::requireString(obj, "fileName"))
     file.fileName = FS::RemoveInvalidPathChars(file.fileName);
+    if (obj.contains("fileLength")) {
+        file.fileSize = obj["fileLength"].toInteger(0);
+    }
 
     TRY_INTO(const auto& releaseType, Json::requireInteger(obj, "releaseType"))
     ModPlatform::IndexedVersionType verType;

@@ -636,6 +636,8 @@ void FlameCreationTask::setupDownloadJob()
         if (!result.version.downloadUrl.isEmpty()) {
             qDebug() << "Will download" << result.version.downloadUrl << "to" << *path;
             auto dl = Net::ApiRequest::makeFile(result.version.downloadUrl, *path);
+            if (result.version.fileSize > 0)
+                dl->setExpectedSize(result.version.fileSize);
             m_filesJob->addNetAction(dl);
         }
     }

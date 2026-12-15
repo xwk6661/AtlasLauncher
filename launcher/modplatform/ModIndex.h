@@ -247,6 +247,7 @@ struct IndexedVersion {
     QString downloadUrl;
     QString date;
     QString fileName;
+    qint64 fileSize = 0;
     ModLoaderTypes loaders;
     QString hashType;
     QString hash;

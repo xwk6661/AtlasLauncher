@@ -777,7 +777,7 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         m_settings->registerSetting({ "MinecraftWinHeight", "MCWindowHeight" }, 480);
 
         // Proxy Settings
-        m_settings->registerSetting("ProxyType", "None");
+        m_settings->registerSetting("ProxyType", "Default");
         m_settings->registerSetting({ "ProxyAddr", "ProxyHostName" }, "127.0.0.1");
         m_settings->registerSetting("ProxyPort", 8080);
         m_settings->registerSetting({ "ProxyUser", "ProxyUsername" }, "");
@@ -1976,14 +1976,20 @@ void Application::updateProxySettings(const QString& proxyTypeStr,
 {
     // Set the application proxy settings.
     if (proxyTypeStr == "SOCKS5") {
+        QNetworkProxyFactory::setUseSystemConfiguration(false);
         QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::Socks5Proxy, addr, port, user, password));
     } else if (proxyTypeStr == "HTTP") {
+        QNetworkProxyFactory::setUseSystemConfiguration(false);
         QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, addr, port, user, password));
     } else if (proxyTypeStr == "None") {
         // If we have no proxy set, set no proxy and return.
+        QNetworkProxyFactory::setUseSystemConfiguration(false);
         QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::NoProxy));
     } else {
         // If we have "Default" selected, set Qt to use the system proxy settings.
+        // 必须同时将 applicationProxy 复位为 DefaultProxy，否则从 None/HTTP/SOCKS5 切换回来时，
+        // 下方 setProxy(QNetworkProxy::applicationProxy()) 会把旧代理（如 NoProxy）重新写回 QNAM。
+        QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::DefaultProxy));
         QNetworkProxyFactory::setUseSystemConfiguration(true);
     }
 
