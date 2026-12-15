@@ -857,8 +857,17 @@ auto tryAcquireHostSlot(const QString& host, int requestHeldSlots) -> bool
         return true;
     QMutexLocker locker(&hostSlotsMutex());
     auto& state = hostSlots()[key];
+    state.activeRequests.removeIf([](const QPointer<Request>& p) { return p.isNull(); });
     const int budget = hostMaxParallelSlots();
-    if (requestHeldSlots < Request::MIN_GUARANTEED_SLOTS_PER_REQUEST || state.activeSlots < budget) {
+    if (requestHeldSlots < Request::MIN_GUARANTEED_SLOTS_PER_REQUEST) {
+        state.activeSlots++;
+        return true;
+    }
+    const int activeCount = qMax(1, static_cast<int>(state.activeRequests.size()));
+    const int fairCap = Request::fairSlotCapForRequest(budget, activeCount);
+    if (requestHeldSlots >= fairCap)
+        return false;
+    if (state.activeSlots < budget) {
         state.activeSlots++;
         return true;
     }
@@ -900,6 +909,16 @@ void Request::clearHostChunkCaps()
         QMutexLocker locker(&hostSlotsMutex());
         hostSlots().clear();
     }
+}
+
+auto Request::fairSlotCapForRequest(int budget, int activeRequests) -> int
+{
+    const int safeBudget = qMax(MIN_GUARANTEED_SLOTS_PER_REQUEST, budget);
+    if (activeRequests <= 1)
+        return safeBudget;
+    // 向上取整均分预算，确保整池可被充分利用，同时防止单文件独占 30+ 槽位把其余大文件压死在 ×2
+    const int share = (safeBudget + activeRequests - 1) / activeRequests;
+    return qMax(MIN_GUARANTEED_SLOTS_PER_REQUEST, share);
 }
 
 auto Request::shouldLowerHostCap(int usedChunks, int wantedChunks, int currentCap) -> bool
@@ -1078,7 +1097,14 @@ void Request::tryStartParallel()
 
     qCDebug(m_logCat) << getUid().toString() << "Splitting" << total << "bytes into" << m_chunks.size() << "ranges:" << m_url.toString();
 
-    launchPendingChunks();
+    launchPendingChunks(INITIAL_PARALLEL_BURST);
+    if (hasPendingChunks()) {
+        QPointer<Request> self(this);
+        QTimer::singleShot(PARALLEL_RAMP_DELAY_MS, this, [self] {
+            if (self)
+                self->launchPendingChunks();
+        });
+    }
 }
 
 auto Request::hasPendingChunks() const -> bool
@@ -1100,7 +1126,7 @@ auto Request::remainingParallelBytes() const -> qint64
     return qMax<qint64>(0, m_totalBytes - received);
 }
 
-void Request::launchPendingChunks()
+void Request::launchPendingChunks(int maxToLaunch)
 {
     if (!m_parallel || m_chunkFailed || getState() != State::Running)
         return;
@@ -1108,6 +1134,8 @@ void Request::launchPendingChunks()
     int launched = 0;
     for (int i = 0; i < m_chunks.size(); ++i) {
         if (!m_parallel || m_chunkFailed)
+            break;
+        if (maxToLaunch > 0 && launched >= maxToLaunch)
             break;
         auto& chunk = m_chunks[i];
         if (chunk.started || chunk.done)

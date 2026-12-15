@@ -1116,6 +1116,18 @@ class RequestRetryTest : public QObject {
         QVERIFY(succeeded.wait(8000));
         QCOMPARE(startedOrder, QStringList({ "huge", "medium", "small", "unknown-1", "unknown-2" }));
     }
+
+    /// 多文件并发共享 host 槽位预算时，单文件公平上限应按活跃文件数均分且不低于保底槽位
+    void fairSlotCapDistributesBudgetAcrossConcurrentFiles()
+    {
+        using Net::Request;
+        QCOMPARE(Request::fairSlotCapForRequest(48, 1), 48);
+        QCOMPARE(Request::fairSlotCapForRequest(48, 2), 24);
+        QCOMPARE(Request::fairSlotCapForRequest(48, 6), 8);
+        QCOMPARE(Request::fairSlotCapForRequest(48, 9), 6);
+        QCOMPARE(Request::fairSlotCapForRequest(48, 40), Request::MIN_GUARANTEED_SLOTS_PER_REQUEST);
+        QCOMPARE(Request::fairSlotCapForRequest(1, 3), Request::MIN_GUARANTEED_SLOTS_PER_REQUEST);
+    }
 };
 
 QTEST_GUILESS_MAIN(RequestRetryTest)

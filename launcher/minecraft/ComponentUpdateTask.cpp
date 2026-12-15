@@ -785,6 +785,7 @@ void ComponentUpdateTask::remoteLoadFailed(size_t taskIndex, const QString& msg)
     d->remoteLoadSuccessful = false;
     taskSlot.succeeded = false;
     taskSlot.finished = true;
+    taskSlot.error = msg;
     d->remoteTasksInProgress--;
     checkIfAllFinished();
 }
@@ -807,8 +808,12 @@ void ComponentUpdateTask::checkIfAllFinished()
         for (auto& item : d->remoteLoadStatusList) {
             if (!item.succeeded) {
                 const ComponentPtr component = d->m_profile->getComponent(item.PackProfileIndex);
-                allErrorsList.append(tr("Could not download metadata for %1 %2. Please change the version or try again later.")
-                                         .arg(component->getName(), component->m_version));
+                QString errLine = tr("Could not download metadata for %1 %2. Please change the version or try again later.")
+                                      .arg(component->getName(), component->m_version);
+                if (!item.error.isEmpty()) {
+                    errLine += QStringLiteral(" (%1)").arg(item.error);
+                }
+                allErrorsList.append(errLine);
             }
         }
         d->remoteLoadStatusList.clear();

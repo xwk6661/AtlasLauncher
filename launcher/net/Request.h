@@ -207,6 +207,13 @@ class Request : public Task {
     static constexpr int HOST_MAX_PARALLEL_SLOTS = 48;
     /// 已进入分段模式的单文件保底并发槽位，避免多文件并行时饿死
     static constexpr int MIN_GUARANTEED_SLOTS_PER_REQUEST = 2;
+    /// 首个分段文件启动时的初始突发槽位上限，避免抢先到达的单文件一口气吃光整池预算
+    static constexpr int INITIAL_PARALLEL_BURST = 4;
+    /// 初始突发后尝试扩容的延迟（毫秒）：给同批并发文件留出到达响应头的窗口，单文件场景仍能快速拉满
+    static constexpr int PARALLEL_RAMP_DELAY_MS = 150;
+
+    /// 纯函数：在多文件共享同一 host 预算时，计算单文件公平并发槽位上限（向上取整，不低于保底槽位）
+    static auto fairSlotCapForRequest(int budget, int activeRequests) -> int;
 
     /// 纯函数：此次分段失败是否应当拉低该 host 的全局分段上限（防止小文件因体积上限只开了 2–4 段而污染大文件）
     static auto shouldLowerHostCap(int usedChunks, int wantedChunks, int currentCap) -> bool;
@@ -357,7 +364,7 @@ class Request : public Task {
     int m_parallelRetries = 0;
     qint64 chunkExpected() const { return m_totalBytes; }
     void tryStartParallel();
-    void launchPendingChunks();
+    void launchPendingChunks(int maxToLaunch = -1);
     auto hasPendingChunks() const -> bool;
     auto remainingParallelBytes() const -> qint64;
     void releaseOneParallelSlot(bool notifyOthers);
