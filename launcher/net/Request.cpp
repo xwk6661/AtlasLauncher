@@ -239,6 +239,7 @@ void Request::executeTask()
         m_retryBaseUrl = m_url;
 
     m_stalled = false;
+    m_errorResponse.clear();
 
     setStatus(tr("Requesting %1").arg(StringUtils::truncateUrlHumanFriendly(m_url, 80)));
 
@@ -464,9 +465,14 @@ void Request::downloadError(QNetworkReply::NetworkError error)
         m_sink->restartFromZero();
         m_rangeOutOfBounds = true;
         m_state = State::Failed;
-    } else if (replyStatusCode() == 429 /* HTTP Too Many Requests*/ && m_options.testFlag(Option::AutoRetry)) {
-        qCDebug(m_logCat) << getUid().toString() << "Rate Limited!";
-        auto delay = static_cast<int64_t>(10 * std::pow(2, m_retryCount));
+    } else if (replyStatusCode() == 429 /* HTTP Too Many Requests*/ &&
+               (m_options.testFlag(Option::AutoRetry) ||
+                (m_httpMethod == HttpMethod::Get && !m_options.testFlag(Option::NoAutoRetry)))) {
+        qCWarning(m_logCat) << getUid().toString() << "Rate Limited (HTTP 429) on" << m_url.toString();
+        // 普通下载任务未显式设置 Option::AutoRetry 时采用更短的起步退避（2s/4s/8s/16s），
+        // 避免被 NetJob 外层零延迟连轰锁死 BMCLAPI 限流窗口。
+        const int baseDelay = m_options.testFlag(Option::AutoRetry) ? 10 : 2;
+        auto delay = static_cast<int64_t>(baseDelay * std::pow(2, m_retryCount));
         if (m_reply->hasRawHeader("Retry-After")) {
             auto retryAfter = m_reply->rawHeader("Retry-After");
             if (retryAfter.trimmed().endsWith("GMT")) /* HTTP Date format */ {
@@ -1405,6 +1411,14 @@ void Request::onChunkFinished(int index, QNetworkReply* reply)
     // 200 说明服务器根本没理会 Range（把整个文件塞回来了）：别再傻重试，直接降级
     if (status == 200) {
         qCWarning(m_logCat) << getUid().toString() << "Server ignored the Range header, giving up on chunking";
+        failParallelAndFallBack();
+        return;
+    }
+
+    // 429 说明触发了域名限流：立刻放弃并发分片并降级为单连接，避免各片继续 6 次重试放大限流
+    if (status == 429) {
+        qCWarning(m_logCat) << getUid().toString() << "Chunk hit HTTP 429, disabling parallel chunking:" << m_url.toString();
+        m_parallelRetries = MAX_PARALLEL_RETRIES;
         failParallelAndFallBack();
         return;
     }
