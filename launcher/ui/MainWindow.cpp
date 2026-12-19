@@ -2772,13 +2772,9 @@ void MainWindow::updateLocalPackInstance(MinecraftInstance* instance)
         return;
 
     QMessageBox confirm(QMessageBox::Question, tr("从压缩包更新整合包"),
-                        tr("将使用「%1」增量更新「%2」：
-
-"
-                           "• 保留存档（saves/）、游戏设置（options.txt）、截图与自装模组；
-"
-                           "• 自动清理上一版受管清单中已移除的包内模组与脚本；
-"
+                        tr("将使用「%1」增量更新「%2」：\n\n"
+                           "• 保留存档（saves/）、游戏设置（options.txt）、截图与自装模组；\n"
+                           "• 自动清理上一版受管清单中已移除的包内模组与脚本；\n"
                            "• 若压缩包含 mmc-pack.json，将备份旧文件后同步更新组件版本。")
                             .arg(QFileInfo(archivePath).fileName(), instance->name()),
                         QMessageBox::NoButton, this);
