@@ -158,6 +158,7 @@ class MapInstancePage : public QWidget, public BasePage {
     bool m_reviewsRequested = false;
     /// 「评论」页
     QWidget* m_reviewsPage = nullptr;
+    QWidget* m_reviewsBody = nullptr;
     QVBoxLayout* m_reviewsLayout = nullptr;
     QPushButton* m_reviewsMore = nullptr;
     QLabel* m_reviewsState = nullptr;
@@ -167,6 +168,8 @@ class MapInstancePage : public QWidget, public BasePage {
     QString m_hallSlug;
     QString m_hallUuid;
     int m_reviewsShown = 0;
+    /// 构造函数已经 reload() 过一次；首次 openedImpl() 跳过重复读盘与重建
+    bool m_skipFirstOpenReload = false;
 };
 
 }  // namespace maps

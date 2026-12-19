@@ -39,7 +39,7 @@ QWidget* makeReviewCard(QWidget* parent, const HallReview& review, QLabel** name
     card->setObjectName(QStringLiteral("mapCard"));
     // 纵向 Maximum：评论只有一两条时卡片不许被拉高（否则头像和正文之间会出现一大片空白）
     card->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-    card->setStyleSheet(ui::cardStyle());
+    // 样式由外层评论容器统一挂 ui::cardStyle()，避免每张卡片重复解析 QSS
 
     auto* layout = new QVBoxLayout(card);
     layout->setContentsMargins(12, 10, 12, 12);
@@ -91,7 +91,9 @@ QWidget* makeReviewCard(QWidget* parent, const HallReview& review, QLabel** name
     auto* body = new QLabel(clipped ? bodyText.left(limit) + QStringLiteral("…") : bodyText, card);
     body->setWordWrap(true);
     body->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    body->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
+    // 纵向用 Preferred 而非 Minimum：Minimum 会锁死窄宽度算出的 sizeHint 高度，
+    // 导致宽窗口下 QScrollArea 底部出现大面积空白
+    body->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     if (clipped) {
         body->setToolTip(bodyText);
         body->setCursor(Qt::WhatsThisCursor);

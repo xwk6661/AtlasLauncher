@@ -812,12 +812,14 @@ void MainWindow::showInstanceContextMenu(const QPoint& pos)
         // 「删除实例」不再直接出现在右键菜单里：统一收进「归档实例…」，
         // 默认归档、删除在二级确认。Delete 键走同一个入口（见 on_actionDeleteInstance_triggered）。
         actions.removeOne(ui->actionDeleteInstance);
+        // 右键实例菜单不显示「关闭窗口」；将「归档实例…」放到菜单最底部并沿用其图标。
+        actions.removeOne(ui->actionCloseWindow);
 
-        auto* actionCleanup = new QAction(tr("归档实例…"), menu);
+        auto* actionCleanup = new QAction(ui->actionCloseWindow->icon(), tr("归档实例…"), menu);
         const bool archived = m_selectedInstance != nullptr && maps::archive::isArchived(m_selectedInstance->instanceRoot());
         actionCleanup->setText(archived ? tr("删除项目…") : tr("归档实例…"));
         connect(actionCleanup, &QAction::triggered, this, &MainWindow::cleanupSelectedInstance);
-        actions.insert(2, actionCleanup);
+        actions.append(actionCleanup);
 
         if (archived) {
             auto* actionReinstall = new QAction(tr("重新安装…"), menu);
@@ -2977,8 +2979,12 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
         // 卡片出现时固定 280：只设 minimum 时，标题/加载器越长的实例把栏撑得越宽，
         // 切换实例就会看到宽度跳（2026-11-30 截图）。上限一起锁住。
         // **先定宽度再排版**：整合厅的图标是按"当前栏宽"铺开的，顺序反了会拿到地图厅的 280。
-        ui->instanceToolBar->setMinimumWidth(mapCardShown ? 280 : 140);
-        ui->instanceToolBar->setMaximumWidth(mapCardShown ? 280 : QWIDGETSIZE_MAX);
+        const int targetMinW = mapCardShown ? 280 : 140;
+        const int targetMaxW = mapCardShown ? 280 : QWIDGETSIZE_MAX;
+        if (ui->instanceToolBar->minimumWidth() != targetMinW)
+            ui->instanceToolBar->setMinimumWidth(targetMinW);
+        if (ui->instanceToolBar->maximumWidth() != targetMaxW)
+            ui->instanceToolBar->setMaximumWidth(targetMaxW);
 
         // 卡片出现才用「地图厅」那套排版；整合厅回到 Prism 原版（图标独占一行、原始字号）
         applyInstanceBarStyle(mapCardShown);
@@ -2993,7 +2999,9 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
         // 已归档的整合包没有地图卡片可接管，原生启动按钮改成「重新安装」；
         // 地图实例的卡片在下面自己处理（这里设置了也看不见）。
         {
-            const bool archived = maps::archive::isArchived(m_selectedInstance->instanceRoot());
+            const bool archived =
+                mapCardShown && m_mapBar != nullptr ? m_mapBar->isArchived()
+                                                    : maps::archive::isArchivedCached(m_selectedInstance->instanceRoot());
             ui->actionLaunchInstance->setText(archived ? tr("重新安装") : tr("&Launch"));
             if (archived)
                 ui->actionLaunchInstance->setEnabled(true);
