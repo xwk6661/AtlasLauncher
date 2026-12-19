@@ -90,6 +90,10 @@ SizeEstimate measure(const QString& instanceRoot, const QString& game, bool isMa
 
 /// 实例是否已归档（只认标记文件）
 bool isArchived(const QString& instanceRoot);
+/// 带短时缓存的归档判定（供列表绘制与高频 UI 刷新使用，避免每帧查磁盘）
+bool isArchivedCached(const QString& instanceRoot);
+/// 立即失效指定实例（或全部实例）的归档状态缓存
+void invalidateArchiveCache(const QString& instanceRoot = {});
 Info readInfo(const QString& instanceRoot);
 bool writeInfo(const QString& instanceRoot, const Info& info, QString* error = nullptr);
 void clearInfo(const QString& instanceRoot);

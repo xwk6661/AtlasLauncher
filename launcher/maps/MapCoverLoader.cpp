@@ -38,6 +38,8 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
+
+#include <iterator>
 #include <QUrl>
 
 #include <atomic>
@@ -157,6 +159,7 @@ int MapCoverLoader::clearDiskCache()
 
     m_memory.clear();
     m_lru.clear();
+    m_lruPos.clear();
     m_bad.clear();
     m_attempts.clear();
     return removed;
@@ -329,11 +332,9 @@ QImage MapCoverLoader::cached(const QString& url)
 
     auto it = m_memory.constFind(url);
     if (it != m_memory.constEnd()) {
-        // 命中就挪到队尾（最近使用）；已在队尾时跳过 O(N) 扫描
-        if (m_lru.isEmpty() || m_lru.last() != url) {
-            m_lru.removeAll(url);
-            m_lru.append(url);
-        }
+        // O(1) 挪到队尾（最近使用）
+        if (const auto posIt = m_lruPos.constFind(url); posIt != m_lruPos.constEnd())
+            m_lru.splice(m_lru.end(), m_lru, posIt.value());
         return it.value();
     }
 
@@ -348,12 +349,16 @@ void MapCoverLoader::rememberImage(const QString& url, const QImage& image)
     if (image.isNull())
         return;
     m_memory.insert(url, image);
-    if (m_lru.isEmpty() || m_lru.last() != url) {
-        m_lru.removeAll(url);
-        m_lru.append(url);
+    if (const auto posIt = m_lruPos.constFind(url); posIt != m_lruPos.constEnd()) {
+        m_lru.splice(m_lru.end(), m_lru, posIt.value());
+    } else {
+        m_lru.push_back(url);
+        m_lruPos.insert(url, std::prev(m_lru.end()));
     }
-    while (m_lru.size() > m_memoryCap) {
-        const auto oldest = m_lru.takeFirst();
+    while (static_cast<int>(m_lru.size()) > m_memoryCap) {
+        const QString oldest = m_lru.front();
+        m_lru.pop_front();
+        m_lruPos.remove(oldest);
         m_memory.remove(oldest);
     }
 }

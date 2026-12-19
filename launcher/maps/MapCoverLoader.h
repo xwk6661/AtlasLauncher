@@ -24,6 +24,8 @@
 #include <QObject>
 #include <QPointer>
 #include <QSet>
+
+#include <list>
 #include <QString>
 #include <QStringList>
 
@@ -155,7 +157,8 @@ class MapCoverLoader : public QObject {
 
     // 内存缩略图（LRU，避免 1000 张 × 0.5 MB 常驻）
     QHash<QString, QImage> m_memory;
-    QList<QString> m_lru;
+    std::list<QString> m_lru;
+    QHash<QString, std::list<QString>::iterator> m_lruPos;
     int m_memoryCap = 96;
 
     QTimer* m_timer = nullptr;

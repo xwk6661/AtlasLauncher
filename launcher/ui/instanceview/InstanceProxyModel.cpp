@@ -80,7 +80,7 @@ bool InstanceProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex& sour
     if (instance == nullptr)
         return true;
 
-    return maps::hallOfInstanceRoot(instance->instanceRoot()) == m_hall;
+    return maps::hallOfInstanceRootCached(instance->instanceRoot()) == m_hall;
 }
 
 QVariant InstanceProxyModel::data(const QModelIndex& index, int role) const
