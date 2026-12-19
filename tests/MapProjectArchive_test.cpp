@@ -240,7 +240,7 @@ class MapProjectArchiveTest : public QObject {
         opts.overwriteConfigs = false;
         const auto res1 = maps::localpack::applyExtractedPackDir(instDir.path(), game, packV1Dir.path(), QStringLiteral("MyPack-1.0.zip"),
                                                                  opts);
-        QVERIFY2(res1.has_value(), qPrintable(res1.error()));
+        QVERIFY2(res1.has_value(), res1.has_value() ? "" : qPrintable(res1.error()));
         QCOMPARE(res1->copiedFiles, 3);
         QCOMPARE(res1->skippedConfigs, 1);
         QCOMPARE(res1->removedStaleFiles, 0);
@@ -263,7 +263,7 @@ class MapProjectArchiveTest : public QObject {
         writeFile(QDir(packV2Dir.path()).filePath(QStringLiteral(".minecraft/mods/core-v2.jar")), "core2");
         const auto res2 = maps::localpack::applyExtractedPackDir(instDir.path(), game, packV2Dir.path(), QStringLiteral("MyPack-2.0.zip"),
                                                                  opts);
-        QVERIFY2(res2.has_value(), qPrintable(res2.error()));
+        QVERIFY2(res2.has_value(), res2.has_value() ? "" : qPrintable(res2.error()));
         QCOMPARE(res2->copiedFiles, 1);
         QCOMPARE(res2->removedStaleFiles, 2);  // core-v1.jar + removed-in-v2.jar
         QVERIFY(!QFileInfo::exists(QDir(game).filePath(QStringLiteral("mods/removed-in-v2.jar"))));
