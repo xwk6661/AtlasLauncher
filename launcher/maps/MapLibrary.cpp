@@ -251,6 +251,10 @@ QJsonObject itemToJson(const LibraryItem& item, const QJsonObject& previous)
  */
 QMutex g_indexFileMutex;
 
+}  // namespace
+
+namespace library_detail {
+
 QJsonObject readIndexObject(const QString& path)
 {
     QMutexLocker lock(&g_indexFileMutex);
@@ -279,7 +283,10 @@ bool writeIndexObject(const QString& path, const QJsonObject& root)
     return file.commit();
 }
 
-}  // namespace
+}  // namespace library_detail
+
+using library_detail::readIndexObject;
+using library_detail::writeIndexObject;
 
 void MapLibrary::reload()
 {

@@ -44,36 +44,13 @@
 #include "MapRepository.h"
 
 namespace maps {
-namespace {
-QJsonObject readIndexObject(const QString& path)
-{
-    QMutexLocker lock(&g_indexFileMutex);
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-        return {};
-    QJsonParseError error{};
-    const auto document = QJsonDocument::fromJson(file.readAll(), &error);
-    if (error.error != QJsonParseError::NoError || !document.isObject()) {
-        qWarning() << "MapLibrary: 索引不是合法 JSON，按空索引处理：" << path << error.errorString();
-        return {};
-    }
-    return document.object();
-}
+namespace library_detail {
+QJsonObject readIndexObject(const QString& path);
+bool writeIndexObject(const QString& path, const QJsonObject& root);
+}  // namespace library_detail
 
-bool writeIndexObject(const QString& path, const QJsonObject& root)
-{
-    QMutexLocker lock(&g_indexFileMutex);
-    if (!FS::ensureFolderPathExists(QFileInfo(path).absolutePath()))
-        return false;
-    // 原子写：先写临时文件再改名，中途被杀不会留下半截索引
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly))
-        return false;
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    return file.commit();
-}
-
-}  // namespace
+using library_detail::readIndexObject;
+using library_detail::writeIndexObject;
 
 int MapLibrary::applyHallLinkEdits(const QList<HallLinkEdit>& edits, QString* error)
 {
