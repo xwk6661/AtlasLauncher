@@ -22,6 +22,7 @@
 #include <QStringList>
 
 class QFont;
+class QTextDocument;
 
 namespace maps::text {
 
@@ -56,12 +57,28 @@ bool looksLikeText(const QByteArray& bytes);
 QString formatPlaytime(int minutes);
 
 /**
- * 把 Markdown 压成一段纯文本（去掉 # > - 列表符、**粗体**、`代码`、[链接](url) 这类标记）。
- *
- * 用途只有一个：侧栏那种一两行的笔记预览 —— 那里放不下富文本，也不该把 `**` 原样显示出来。
- * 真正渲染 Markdown 的地方是实例「地图 → 我的」页的预览（QTextBrowser::setMarkdown）。
+ * 把 Markdown 压成纯文本摘要（去掉 # > - 列表符、**粗体**、`代码`、[链接](url) 这类标记），
+ * 并保留原有换行。
  */
 QString markdownToPlainSummary(const QString& markdown);
+
+/**
+ * 预处理用于显示的 Markdown：统一换行符，并将段落/引用内的单换行转成硬换行，
+ * 避免用户在笔记里敲的回车在 CommonMark 渲染时被折叠成空格，同时保留代码块、
+ * 列表、标题、表格与分割线等原有块级语法。
+ */
+QString normalizeMarkdownForDisplay(const QString& markdown);
+
+/**
+ * 生成适配当前亮/暗主题的 QTextDocument Markdown 样式表。
+ * @param compact true 用于侧栏紧凑预览；false 用于「我的」页完整预览。
+ */
+QString markdownStyleSheet(bool compact = false);
+
+/**
+ * 按 GitHub Flavored Markdown 渲染笔记到 QTextDocument，保留单换行并套用主题样式。
+ */
+void setMarkdownDocument(QTextDocument* document, const QString& markdown, bool compact = false);
 
 /**
  * 按**像素宽度**把文本排成最多 `maxLines` 行，超出时在最后一行末尾加省略号。

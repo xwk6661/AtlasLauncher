@@ -27,6 +27,8 @@
 #include <QLayout>
 #include <QPushButton>
 #include <QResizeEvent>
+#include <QScrollBar>
+#include <QTextBrowser>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -37,13 +39,13 @@
 #include "HallCache.h"
 #include "MapHallLink.h"
 #include "MapMeta.h"
-#include "MapProjectArchive.h"
-#include "MapTextUtils.h"
-#include "ModPresetDialog.h"
 #include "MapNotes.h"
+#include "MapProjectArchive.h"
 #include "MapRepository.h"
 #include "MapStyle.h"
+#include "MapTextUtils.h"
 #include "MapTheme.h"
+#include "ModPresetDialog.h"
 #include "StarRatingWidget.h"
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/PackProfile.h"
@@ -149,6 +151,8 @@ class ChipFlowLayout : public QLayout {
     {
         QSize size(0, 0);
         for (const auto* item : m_items) {
+            if (auto* widget = item->widget(); widget != nullptr && widget->isHidden())
+                continue;
             const QSize hint = item->sizeHint();
             size.setWidth(qMax(size.width(), hint.width()));
             size.setHeight(qMax(size.height(), hint.height()));
@@ -165,6 +169,8 @@ class ChipFlowLayout : public QLayout {
         const int gap = spacing();
 
         for (auto* item : m_items) {
+            if (auto* widget = item->widget(); widget != nullptr && widget->isHidden())
+                continue;
             const QSize hint = item->sizeHint();
             if (x + hint.width() > rect.right() + 1 && lineHeight > 0) {
                 x = rect.x();
@@ -253,6 +259,7 @@ void MapInstanceBar::buildUi()
     m_notice = new QLabel(this);
     m_notice->setWordWrap(true);
     m_notice->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_notice->setStyleSheet(QStringLiteral("color: %1;").arg(ui::noticeColorName()));
     m_notice->setVisible(false);
     layout->addWidget(m_notice);
 
@@ -275,14 +282,18 @@ void MapInstanceBar::buildUi()
     ratingRow->addWidget(m_ratingValue, 1);
     layout->addLayout(ratingRow);
 
-    m_note = new QLabel(this);
+    m_note = new QTextBrowser(this);
     m_note->setObjectName(QStringLiteral("mapNotePreview"));
-    // 换行由 `elideToLines` 按像素宽度算好，这里不能再让 QLabel 自己折行：
-    // 两者叠加会在行尾留下半行空白，也会让"最多 3 行"失效。
-    m_note->setWordWrap(false);
-    m_note->setTextFormat(Qt::PlainText);
-    m_note->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_note->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    m_note->setReadOnly(true);
+    m_note->setOpenExternalLinks(true);
+    m_note->setFrameShape(QFrame::NoFrame);
+    m_note->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_note->viewport()->setAutoFillBackground(false);
+    m_note->setStyleSheet(QStringLiteral("QTextBrowser#mapNotePreview { background: transparent; border: none; padding: 0; }"));
+    m_note->document()->setDocumentMargin(0);
+    m_note->setPlaceholderText(tr("还没有笔记"));
+    ui::applyOverlayScrollBar(m_note);
+    updateNoteHeight();
     layout->addWidget(m_note);
 
     // ── 详情（AIO 的 .kv-list） ──
@@ -309,61 +320,94 @@ QLabel* MapInstanceBar::addSection(const QString& title)
 
 void MapInstanceBar::addChip(const QString& text, const QColor& color)
 {
-    auto* chip = new QLabel(text, m_chipBox);
-    chip->setStyleSheet(ui::chipStyle(color));
+    QLabel* chip = nullptr;
+    if (m_activeChipCount < m_chipPool.size()) {
+        chip = m_chipPool.at(m_activeChipCount);
+    } else {
+        chip = new QLabel(m_chipBox);
+        m_chipLayout->addWidget(chip);
+        m_chipPool.append(chip);
+    }
+    ++m_activeChipCount;
+
+    const QString style = ui::chipStyle(color);
+    if (chip->property("atlasChipStyle").toString() != style) {
+        chip->setProperty("atlasChipStyle", style);
+        chip->setStyleSheet(style);
+    }
+    chip->setText(text);
     chip->setToolTip(text);
-    m_chipLayout->addWidget(chip);
-    // 自定义布局的 addItem 不会替我们重算换行高度
+    chip->setVisible(true);
+    // 自定义布局需要重算换行高度
     m_chipLayout->invalidate();
 }
 
 void MapInstanceBar::clearChips()
 {
-    while (QLayoutItem* item = m_chipLayout->takeAt(0)) {
-        if (QWidget* widget = item->widget())
-            widget->deleteLater();
-        delete item;
-    }
+    for (int i = 0; i < m_activeChipCount && i < m_chipPool.size(); ++i)
+        m_chipPool.at(i)->setVisible(false);
+    m_activeChipCount = 0;
     m_chipLayout->invalidate();
 }
 
 void MapInstanceBar::setRow(const QString& key, const QString& value, const QString& tooltip, bool optional)
 {
-    const int row = m_rows->rowCount();
-    auto* keyLabel = new QLabel(key, m_rowsBox);
-    keyLabel->setEnabled(false);
-    auto* valueLabel = new QLabel(value, m_rowsBox);
-    // 这里都是短值（时间 / 体积 / 数量），不换行：换行会让 minimumSizeHint 变成 0，
-    // 侧栏高度不够时网格就把行压扁，字的下半截被切掉（2026-11-04 真机截图）
-    valueLabel->setWordWrap(false);
-    valueLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    if (!tooltip.isEmpty())
-        valueLabel->setToolTip(tooltip);
+    RowWidgets entry;
+    if (m_activeRowCount < m_rowPool.size()) {
+        entry = m_rowPool.at(m_activeRowCount);
+    } else {
+        const int row = static_cast<int>(m_rowPool.size());
+        entry.key = new QLabel(m_rowsBox);
+        entry.key->setEnabled(false);
+        entry.value = new QLabel(m_rowsBox);
+        // 这里都是短值（时间 / 体积 / 数量），不换行：换行会让 minimumSizeHint 变成 0，
+        // 侧栏高度不够时网格就把行压扁，字的下半截被切掉（2026-11-04 真机截图）
+        entry.value->setWordWrap(false);
+        entry.value->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
-    const int lineHeight = std::max(keyLabel->fontMetrics().lineSpacing(), valueLabel->fontMetrics().lineSpacing());
-    keyLabel->setMinimumHeight(lineHeight);
-    valueLabel->setMinimumHeight(lineHeight);
-    keyLabel->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    valueLabel->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+        const int lineHeight = std::max(entry.key->fontMetrics().lineSpacing(), entry.value->fontMetrics().lineSpacing());
+        entry.key->setMinimumHeight(lineHeight);
+        entry.value->setMinimumHeight(lineHeight);
+        entry.key->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+        entry.value->setAlignment(Qt::AlignTop | Qt::AlignLeft);
 
-    m_rows->addWidget(keyLabel, row, 0, Qt::AlignTop);
-    m_rows->addWidget(valueLabel, row, 1, Qt::AlignTop);
-    if (optional) {
-        m_optionalRows.append(keyLabel);
-        m_optionalRows.append(valueLabel);
-        keyLabel->setVisible(!m_compact);
-        valueLabel->setVisible(!m_compact);
+        m_rows->addWidget(entry.key, row, 0, Qt::AlignTop);
+        m_rows->addWidget(entry.value, row, 1, Qt::AlignTop);
+        m_rowPool.append(entry);
     }
+
+    entry.key->setText(key);
+    entry.value->setText(value);
+    entry.value->setToolTip(tooltip);
+    entry.optional = optional;
+    entry.active = true;
+    const bool visible = !optional || !m_compact;
+    entry.key->setVisible(visible);
+    entry.value->setVisible(visible);
+    m_rowPool[m_activeRowCount] = entry;
+    ++m_activeRowCount;
 }
 
 void MapInstanceBar::clearRows()
 {
-    while (QLayoutItem* item = m_rows->takeAt(0)) {
-        if (QWidget* widget = item->widget())
-            widget->deleteLater();
-        delete item;
+    for (int i = 0; i < m_activeRowCount && i < m_rowPool.size(); ++i) {
+        m_rowPool[i].active = false;
+        m_rowPool[i].key->setVisible(false);
+        m_rowPool[i].value->setVisible(false);
     }
-    m_optionalRows.clear();
+    m_activeRowCount = 0;
+}
+
+void MapInstanceBar::updateNoteHeight()
+{
+    if (m_note == nullptr)
+        return;
+
+    // 笔记区固定占 4 行（紧凑态 3 行）：高度不随笔记长短变，「详情」的起始位置才稳，
+    // 换实例时整块不上下跳（2026-12-02 维护者要求）。没有笔记时同样留满这块空白。
+    const int lines = m_compact ? 3 : 4;
+    const int lineHeight = std::max(1, m_note->fontMetrics().lineSpacing());
+    m_note->setFixedHeight(lineHeight * lines + 4);
 }
 
 void MapInstanceBar::updateNotePreview()
@@ -371,24 +415,18 @@ void MapInstanceBar::updateNotePreview()
     if (m_note == nullptr)
         return;
 
-    // 笔记区固定占 4 行（紧凑态 3 行）：高度不随笔记长短变，「详情」的起始位置才稳，
-    // 换实例时整块不上下跳（2026-12-02 维护者要求）。没有笔记时同样留满这块空白，
-    // 只写一句「还没有笔记」——不写"去哪儿写"这种指路，那个入口就在上面「编辑实例」。
-    // 行数从 5 收到 4，是因为同一天撤掉了「更多…」那条：腾出来的那一行让整张卡正好排到
-    // 「实例文件夹」，底部不再留空（截图 2026-12-02 13:20）。
-    const int lines = m_compact ? 3 : 4;
-    const int lineHeight = std::max(1, m_note->fontMetrics().lineSpacing());
-    m_note->setMinimumHeight(lineHeight * lines);
+    updateNoteHeight();
 
     if (m_noteRaw.isEmpty()) {
-        m_note->setText(tr("还没有笔记"));
+        m_note->clear();
         m_note->setEnabled(false);
         m_note->setToolTip({});
         return;
     }
 
-    const int available = m_note->width() > 40 ? m_note->width() : qMax(120, width() - 16);
-    m_note->setText(text::elideToLines(m_noteRaw, m_note->font(), available, lines));
+    text::setMarkdownDocument(m_note->document(), m_noteRaw, true);
+    if (auto* bar = m_note->verticalScrollBar())
+        bar->setValue(0);
     m_note->setEnabled(true);
     m_note->setToolTip(m_noteRaw);
 }
@@ -403,15 +441,18 @@ void MapInstanceBar::updateCompactMode()
         return;
 
     m_compact = compact;
-    for (auto* widget : m_optionalRows)
-        widget->setVisible(!compact);
-    updateNotePreview();
+    for (int i = 0; i < m_activeRowCount && i < m_rowPool.size(); ++i) {
+        if (!m_rowPool.at(i).optional)
+            continue;
+        m_rowPool.at(i).key->setVisible(!compact);
+        m_rowPool.at(i).value->setVisible(!compact);
+    }
+    updateNoteHeight();
 }
 
 void MapInstanceBar::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
-    updateNotePreview();
     updateCompactMode();
 }
 
@@ -436,6 +477,8 @@ void MapInstanceBar::showEmptyState()
 {
     if (m_runningHook)
         QObject::disconnect(m_runningHook);
+
+    setUpdatesEnabled(false);
 
     m_instanceId.clear();
     m_instance = nullptr;
@@ -465,6 +508,8 @@ void MapInstanceBar::showEmptyState()
     clearRows();
     m_detailHead->setVisible(false);
     m_rowsBox->setVisible(false);
+
+    setUpdatesEnabled(true);
 }
 
 bool MapInstanceBar::updateInstance(MinecraftInstance* instance)
@@ -476,6 +521,7 @@ bool MapInstanceBar::updateInstance(MinecraftInstance* instance)
     m_instance = nullptr;
     m_selectedWorld.clear();
     m_isMapInstance = false;
+    m_archived = false;
     m_aliasText.clear();
     m_noteRaw.clear();
 
@@ -494,6 +540,8 @@ bool MapInstanceBar::updateInstance(MinecraftInstance* instance)
     // 照常显示卡片。
     if (!isMapInstance && worlds.isEmpty())
         return false;
+
+    setUpdatesEnabled(false);
 
     m_instanceId = instance->id();
     m_instance = instance;
@@ -526,6 +574,7 @@ bool MapInstanceBar::updateInstance(MinecraftInstance* instance)
     }
 
     updateCompactMode();
+    setUpdatesEnabled(true);
     return true;
 }
 
@@ -563,15 +612,10 @@ void MapInstanceBar::showMapCard(MinecraftInstance* instance)
     // 主世界固定取第一个：不再提供"选哪个存档"的下拉（2026-11-29 维护者要求去掉）
     m_selectedWorld = meta.worlds.isEmpty() ? QString() : meta.worlds.first().folder;
 
-    // 我的记录：评分 + 笔记预览
+    // 我的记录：评分 + 笔记 Markdown 预览
     m_stars->setValue(notes.rating);
     m_ratingValue->setText(notes.rating > 0 ? notes.ratingText() : tr("未评分"));
-    m_noteRaw.clear();
-    if (!notes.note.trimmed().isEmpty()) {
-        // 侧栏只有两三行，放不下富文本：把 Markdown 标记压成纯文本再按宽度截断。
-        // （真正渲染 Markdown 的是实例「地图 → 我的」页里的「预览」。）
-        m_noteRaw = text::markdownToPlainSummary(notes.note.trimmed());
-    }
+    m_noteRaw = notes.note.trimmed();
     updateNotePreview();
 
     // 详情：KV 行。只留玩家日常会看的 —— 玩了多久、上次什么时候、多大、什么时候导入的，
@@ -629,7 +673,6 @@ void MapInstanceBar::showMapCard(MinecraftInstance* instance)
     }
     if (!notices.isEmpty()) {
         m_notice->setText(notices.join(QStringLiteral("\n")));
-        m_notice->setStyleSheet(QStringLiteral("color: %1;").arg(ui::noticeColorName()));
         m_notice->setVisible(true);
     }
 }

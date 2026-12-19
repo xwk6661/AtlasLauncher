@@ -29,6 +29,7 @@ class QLayout;
 class QPushButton;
 class QResizeEvent;
 class QScrollArea;
+class QTextBrowser;
 class QVBoxLayout;
 class MinecraftInstance;
 
@@ -45,7 +46,7 @@ class StarRatingWidget;
  *   徽章行：版本 / 语言 / 加载器 / 已完成（小 chip）
  *   动作行：「进入地图」（主）、「模组预设」、「编辑实例」
  *   风险提示
- *   ── 我的记录：评分（只读五颗星 + 3.5 / 5）+ 笔记预览（固定 4 行，悬停看全文）
+ *   ── 我的记录：评分（只读五颗星 + 3.5 / 5）+ 笔记预览（固定 4 行，支持 Markdown 渲染与滚动）
  *   ── 详情（游玩 / 上次 / 包体积 / 导入于 / 作者 / 系列）
  *
  * 版式：从「编辑实例」下面开始**顶对齐**，只在最底部留一个 stretch ——
@@ -77,6 +78,9 @@ class MapInstanceBar : public QWidget {
     /// 中文别名（来自 notes.json）；主窗口把它放到实例名下面，卡片里不再重复
     QString aliasText() const { return m_aliasText; }
 
+    /// 当前实例是否已归档（供主窗口复用，避免重复查磁盘）
+    bool isArchived() const { return m_archived; }
+
     /**
      * 地图厅里**没有选中**任何实例时的占位状态。
      *
@@ -92,6 +96,13 @@ class MapInstanceBar : public QWidget {
     void reinstallRequested(const QString& instanceId);
 
    private:
+    struct RowWidgets {
+        QLabel* key = nullptr;
+        QLabel* value = nullptr;
+        bool optional = false;
+        bool active = false;
+    };
+
     void buildUi();
     /// 地图实例：map.json + notes.json 的全量信息
     void showMapCard(MinecraftInstance* instance);
@@ -104,13 +115,18 @@ class MapInstanceBar : public QWidget {
     void setRow(const QString& key, const QString& value, const QString& tooltip = {}, bool optional = false);
     void clearRows();
     void refreshLaunchButton(bool running);
-    /// 按当前宽度把 m_noteRaw 排成 4 行（紧凑态 3 行）并加省略号；无论有没有笔记都占满这块高度
+    /// 按 Markdown 渲染 m_noteRaw，固定占 4 行（紧凑态 3 行）高度；无论有没有笔记都占满这块高度
     void updateNotePreview();
+    /// 仅更新笔记区高度（窗口变矮切紧凑态时调用，不重渲染 Markdown）
+    void updateNoteHeight();
     /// 窗口/侧栏变矮时收掉次要信息，避免任何一行被压扁
     void updateCompactMode();
 
     QWidget* m_chipBox = nullptr;
     QLayout* m_chipLayout = nullptr;
+    QList<QLabel*> m_chipPool;
+    int m_activeChipCount = 0;
+
     QPushButton* m_launch = nullptr;
     QPushButton* m_presets = nullptr;
     /// 「编辑实例」：从原生操作栏上移到卡片里（图标去掉，与「模组预设」齐平）
@@ -120,18 +136,18 @@ class MapInstanceBar : public QWidget {
     QLabel* m_recordHead = nullptr;
     StarRatingWidget* m_stars = nullptr;
     QLabel* m_ratingValue = nullptr;
-    QLabel* m_note = nullptr;
+    QTextBrowser* m_note = nullptr;
     QLabel* m_detailHead = nullptr;
     QWidget* m_rowsBox = nullptr;
     QGridLayout* m_rows = nullptr;
+    QList<RowWidgets> m_rowPool;
+    int m_activeRowCount = 0;
 
     QString m_aliasText;
-    /// 笔记原文（未截断）；宽度变化时重新排版
+    /// 笔记原文（Markdown）
     QString m_noteRaw;
-    /// 紧凑态：笔记 2 行 + 隐藏作者/系列这类次要行
+    /// 紧凑态：笔记 3 行 + 隐藏作者/系列这类次要行
     bool m_compact = false;
-    /// 次要 KV 行（作者 / 系列）：紧凑态整行藏起来
-    QList<QWidget*> m_optionalRows;
 
     QString m_instanceId;
     MinecraftInstance* m_instance = nullptr;
