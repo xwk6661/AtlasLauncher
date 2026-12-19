@@ -21,9 +21,10 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include "maps/LocalPackUpdateTask.h"
 #include "maps/MapProjectArchive.h"
 
-/// 归档标记与 Modrinth 清单：只测纯磁盘逻辑，不碰实例对象
+/// 归档标记、多平台整合包清单与自打包整合包增量更新：只测纯磁盘逻辑，不碰实例对象
 class MapProjectArchiveTest : public QObject {
     Q_OBJECT
 
@@ -35,6 +36,14 @@ class MapProjectArchiveTest : public QObject {
         QVERIFY(file.open(QIODevice::WriteOnly));
         file.write(data);
         file.close();
+    }
+
+    static QByteArray readFile(const QString& path)
+    {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+            return {};
+        return file.readAll();
     }
 
    private slots:
@@ -52,8 +61,10 @@ class MapProjectArchiveTest : public QObject {
         info.keptBytes = 345678;
         info.limited = false;
         info.pending = false;
+        info.officialFiles.append({ QStringLiteral("mods/example.jar"), QStringLiteral("example.invalid/example.jar"),
+                                    QStringLiteral("abc123"), 42, QStringLiteral("modrinth"), 0, 0 });
         info.officialFiles.append(
-            { QStringLiteral("mods/example.jar"), QStringLiteral("example.invalid/example.jar"), QStringLiteral("abc123"), 42 });
+            { QStringLiteral("mods/cf-mod.jar"), QString(), QStringLiteral("def456"), 99, QStringLiteral("curseforge"), 12345, 67890 });
 
         QString error;
         QVERIFY2(maps::archive::writeInfo(dir.path(), info, &error), qPrintable(error));
@@ -65,9 +76,14 @@ class MapProjectArchiveTest : public QObject {
         QCOMPARE(read.previousGroup, QStringLiteral("RPG"));
         QCOMPARE(read.freedBytes, qint64(12345678));
         QCOMPARE(read.keptBytes, qint64(345678));
-        QCOMPARE(read.officialFiles.size(), 1);
-        QCOMPARE(read.officialFiles.first().path, QStringLiteral("mods/example.jar"));
-        QCOMPARE(read.officialFiles.first().sha1, QStringLiteral("abc123"));
+        QCOMPARE(read.officialFiles.size(), 2);
+        QCOMPARE(read.officialFiles.at(0).path, QStringLiteral("mods/example.jar"));
+        QCOMPARE(read.officialFiles.at(0).sha1, QStringLiteral("abc123"));
+        QCOMPARE(read.officialFiles.at(0).provider, QStringLiteral("modrinth"));
+        QCOMPARE(read.officialFiles.at(1).path, QStringLiteral("mods/cf-mod.jar"));
+        QCOMPARE(read.officialFiles.at(1).provider, QStringLiteral("curseforge"));
+        QCOMPARE(read.officialFiles.at(1).projectId, 12345);
+        QCOMPARE(read.officialFiles.at(1).fileId, 67890);
 
         maps::archive::clearInfo(dir.path());
         QVERIFY(!maps::archive::isArchived(dir.path()));
@@ -95,6 +111,169 @@ class MapProjectArchiveTest : public QObject {
         QCOMPARE(mods.at(0).size, qint64(10));
         QCOMPARE(mods.at(1).path, QStringLiteral("mods/c.jar"));
         QCOMPARE(mods.at(1).sha1, QStringLiteral("ccc"));
+    }
+
+    /// CurseForge 整合包：通过 flame/manifest.json + mods/.index/*.pw.toml 反查官方模组，自装模组不被误删
+    void flameModsMatchesManifestAndIndex()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString game = QDir(dir.path()).filePath(QStringLiteral(".minecraft"));
+
+        const QByteArray manifest = R"({
+            "minecraft": {"version": "1.20.1", "modLoaders": [{"id": "forge-47.2.0", "primary": true}]},
+            "manifestType": "minecraftModpack",
+            "manifestVersion": 1,
+            "name": "CFPack",
+            "version": "1.0",
+            "files": [
+                {"projectID": 1001, "fileID": 2001, "required": true}
+            ]
+        })";
+        writeFile(QDir(dir.path()).filePath(QStringLiteral("flame/manifest.json")), manifest);
+        writeFile(QDir(game).filePath(QStringLiteral("mods/official-cf.jar")), QByteArray(128, 'a'));
+        writeFile(QDir(game).filePath(QStringLiteral("mods/user-extra-cf.jar")), QByteArray(64, 'b'));
+
+        const QByteArray officialToml =
+            "name = 'Official CF'\n"
+            "filename = 'official-cf.jar'\n"
+            "side = 'both'\n"
+            "[download]\n"
+            "mode = 'metadata:curseforge'\n"
+            "url = ''\n"
+            "hash-format = 'sha1'\n"
+            "hash = '1111aaaa'\n"
+            "[update.curseforge]\n"
+            "project-id = 1001\n"
+            "file-id = 2001\n";
+        const QByteArray userExtraToml =
+            "name = 'User Extra'\n"
+            "filename = 'user-extra-cf.jar'\n"
+            "side = 'both'\n"
+            "[download]\n"
+            "mode = 'metadata:curseforge'\n"
+            "url = ''\n"
+            "hash-format = 'sha1'\n"
+            "hash = '2222bbbb'\n"
+            "[update.curseforge]\n"
+            "project-id = 9999\n"
+            "file-id = 8888\n";
+        writeFile(QDir(game).filePath(QStringLiteral("mods/.index/official-cf.pw.toml")), officialToml);
+        writeFile(QDir(game).filePath(QStringLiteral("mods/.index/user-extra.pw.toml")), userExtraToml);
+
+        QVERIFY(maps::archive::hasFlameManifest(dir.path()));
+        const auto mods = maps::archive::archivablePackMods(dir.path());
+        QCOMPARE(mods.size(), 1);
+        QCOMPARE(mods.first().path, QStringLiteral("mods/official-cf.jar"));
+        QCOMPARE(mods.first().provider, QStringLiteral("curseforge"));
+        QCOMPARE(mods.first().projectId, 1001);
+        QCOMPARE(mods.first().fileId, 2001);
+        QCOMPARE(mods.first().size, qint64(128));
+
+        const auto est = maps::archive::measure(dir.path(), game, false);
+        QVERIFY(!est.limited);
+        QCOMPARE(est.freedBytes, qint64(128));
+    }
+
+    /// 无官方清单的自打包整合包：mods/.index/*.pw.toml 中托管模组可归档，纯本地自装 jar 保留
+    void packwizModsFallbackForSelfPackaged()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString game = QDir(dir.path()).filePath(QStringLiteral(".minecraft"));
+
+        writeFile(QDir(game).filePath(QStringLiteral("mods/sodium.jar")), QByteArray(256, 's'));
+        writeFile(QDir(game).filePath(QStringLiteral("mods/private-custom.jar")), QByteArray(512, 'p'));
+
+        const QByteArray mrToml =
+            "name = 'Sodium'\n"
+            "filename = 'sodium.jar'\n"
+            "side = 'client'\n"
+            "[download]\n"
+            "mode = 'url'\n"
+            "url = 'https://example.invalid/sodium.jar'\n"
+            "hash-format = 'sha1'\n"
+            "hash = 'aaaa'\n"
+            "[update.modrinth]\n"
+            "mod-id = 'AANobbMI'\n"
+            "version = 'v1'\n";
+        writeFile(QDir(game).filePath(QStringLiteral("mods/.index/sodium.pw.toml")), mrToml);
+
+        const auto mods = maps::archive::archivablePackMods(dir.path());
+        QCOMPARE(mods.size(), 1);
+        QCOMPARE(mods.first().path, QStringLiteral("mods/sodium.jar"));
+        QCOMPARE(mods.first().provider, QStringLiteral("modrinth"));
+        QCOMPARE(mods.first().url, QStringLiteral("https://example.invalid/sodium.jar"));
+
+        const auto est = maps::archive::measure(dir.path(), game, false);
+        QVERIFY(!est.limited);
+        QCOMPARE(est.freedBytes, qint64(256));
+    }
+
+    /// 自打包整合包增量更新：保护存档/设置/已有配置/自装模组，第二轮自动清理上一版已移除的受管模组
+    void localPackIncrementalUpdatePreservesUserData()
+    {
+        QTemporaryDir instDir;
+        QTemporaryDir packV1Dir;
+        QTemporaryDir packV2Dir;
+        QVERIFY(instDir.isValid());
+        QVERIFY(packV1Dir.isValid());
+        QVERIFY(packV2Dir.isValid());
+
+        const QString game = QDir(instDir.path()).filePath(QStringLiteral(".minecraft"));
+        writeFile(QDir(game).filePath(QStringLiteral("saves/world1/level.dat")), "user-save");
+        writeFile(QDir(game).filePath(QStringLiteral("options.txt")), "lang:zh_cn\n");
+        writeFile(QDir(game).filePath(QStringLiteral("config/user.toml")), "user-custom-config");
+        writeFile(QDir(game).filePath(QStringLiteral("mods/user-own-mod.jar")), "user-mod");
+        writeFile(QDir(instDir.path()).filePath(QStringLiteral("mmc-pack.json")), "{\"v\":1}");
+
+        // V1 压缩包内容（带一层顶级目录）
+        writeFile(QDir(packV1Dir.path()).filePath(QStringLiteral("MyPack-1.0/.minecraft/mods/core-v1.jar")), "core1");
+        writeFile(QDir(packV1Dir.path()).filePath(QStringLiteral("MyPack-1.0/.minecraft/mods/removed-in-v2.jar")), "old");
+        writeFile(QDir(packV1Dir.path()).filePath(QStringLiteral("MyPack-1.0/.minecraft/config/user.toml")), "pack-v1-config");
+        writeFile(QDir(packV1Dir.path()).filePath(QStringLiteral("MyPack-1.0/.minecraft/config/new.toml")), "new-v1-config");
+        writeFile(QDir(packV1Dir.path()).filePath(QStringLiteral("MyPack-1.0/.minecraft/saves/world1/level.dat")), "evil-overwrite");
+        writeFile(QDir(packV1Dir.path()).filePath(QStringLiteral("MyPack-1.0/.minecraft/options.txt")), "evil-options");
+        writeFile(QDir(packV1Dir.path()).filePath(QStringLiteral("MyPack-1.0/mmc-pack.json")), "{\"v\":2}");
+
+        maps::localpack::Options opts;
+        opts.overwriteConfigs = false;
+        const auto res1 = maps::localpack::applyExtractedPackDir(instDir.path(), game, packV1Dir.path(), QStringLiteral("MyPack-1.0.zip"),
+                                                                 opts);
+        QVERIFY2(res1.has_value(), qPrintable(res1.error()));
+        QCOMPARE(res1->copiedFiles, 3);
+        QCOMPARE(res1->skippedConfigs, 1);
+        QCOMPARE(res1->removedStaleFiles, 0);
+        QVERIFY(res1->updatedComponents);
+
+        // 用户数据必须原封不动
+        QCOMPARE(readFile(QDir(game).filePath(QStringLiteral("saves/world1/level.dat"))), QByteArray("user-save"));
+        QCOMPARE(readFile(QDir(game).filePath(QStringLiteral("options.txt"))), QByteArray("lang:zh_cn\n"));
+        QCOMPARE(readFile(QDir(game).filePath(QStringLiteral("config/user.toml"))), QByteArray("user-custom-config"));
+        QCOMPARE(readFile(QDir(game).filePath(QStringLiteral("config/new.toml"))), QByteArray("new-v1-config"));
+        QCOMPARE(readFile(QDir(game).filePath(QStringLiteral("mods/user-own-mod.jar"))), QByteArray("user-mod"));
+        QCOMPARE(readFile(QDir(instDir.path()).filePath(QStringLiteral("mmc-pack.json"))), QByteArray("{\"v\":2}"));
+        QCOMPARE(readFile(QDir(instDir.path()).filePath(QStringLiteral("mmc-pack.json.bak"))), QByteArray("{\"v\":1}"));
+
+        const auto m1 = maps::localpack::readManifest(instDir.path());
+        QVERIFY(m1.isValid());
+        QVERIFY(!m1.packId.isEmpty());
+
+        // V2 压缩包：移除 removed-in-v2.jar，新增 core-v2.jar
+        writeFile(QDir(packV2Dir.path()).filePath(QStringLiteral(".minecraft/mods/core-v2.jar")), "core2");
+        const auto res2 = maps::localpack::applyExtractedPackDir(instDir.path(), game, packV2Dir.path(), QStringLiteral("MyPack-2.0.zip"),
+                                                                 opts);
+        QVERIFY2(res2.has_value(), qPrintable(res2.error()));
+        QCOMPARE(res2->copiedFiles, 1);
+        QCOMPARE(res2->removedStaleFiles, 2);  // core-v1.jar + removed-in-v2.jar
+        QVERIFY(!QFileInfo::exists(QDir(game).filePath(QStringLiteral("mods/removed-in-v2.jar"))));
+        QVERIFY(!QFileInfo::exists(QDir(game).filePath(QStringLiteral("mods/core-v1.jar"))));
+        QVERIFY(QFileInfo::exists(QDir(game).filePath(QStringLiteral("mods/core-v2.jar"))));
+        // 玩家自装模组仍然保留
+        QVERIFY(QFileInfo::exists(QDir(game).filePath(QStringLiteral("mods/user-own-mod.jar"))));
+
+        const auto m2 = maps::localpack::readManifest(instDir.path());
+        QCOMPARE(m2.packId, m1.packId);
     }
 
     /// 归档标记是玩家/别的工具都能改的文件：重装只认 mods/ 下的安全相对路径

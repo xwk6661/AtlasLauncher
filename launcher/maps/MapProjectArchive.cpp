@@ -19,23 +19,28 @@
 
 #include <QDir>
 #include <QDirIterator>
-#include <QFile>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QHash>
-#include <QMutex>
-#include <QMutexLocker>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QPair>
 #include <QSaveFile>
+#include <QSet>
 
-#include "FileSystem.h"
-#include "MapMeta.h"
 #include "Application.h"
 #include "BaseInstance.h"
+#include "FileSystem.h"
 #include "InstanceList.h"
+#include "MapMeta.h"
 #include "minecraft/MinecraftInstance.h"
+#include "modplatform/ModIndex.h"
+#include "modplatform/flame/PackManifest.h"
+#include "modplatform/packwiz/Packwiz.h"
 
 namespace maps::archive {
 namespace {
@@ -80,6 +85,86 @@ QString indexPath(const QString& instanceRoot, const QString& game)
             return candidate;
     }
     return {};
+}
+
+QString flameManifestPath(const QString& instanceRoot, const QString& game)
+{
+    const QStringList candidates = {
+        FS::PathCombine(instanceRoot, QStringLiteral("flame"), QStringLiteral("manifest.json")),
+        FS::PathCombine(instanceRoot, QStringLiteral("manifest.json")),
+        FS::PathCombine(game, QStringLiteral("manifest.json")),
+    };
+    for (const auto& candidate : candidates) {
+        if (QFileInfo::exists(candidate))
+            return candidate;
+    }
+    return {};
+}
+
+QList<OfficialFile> readPackwizModsInternal(const QString& instanceRoot, const QSet<QPair<int, int>>* allowedFlameKeys)
+{
+    QList<OfficialFile> files;
+    const QString game = gameRoot(instanceRoot);
+    if (game.isEmpty())
+        return files;
+
+    const QDir indexDir(FS::PathCombine(game, QStringLiteral("mods"), QStringLiteral(".index")));
+    if (!indexDir.exists())
+        return files;
+
+    QSet<QString> seenPaths;
+    const QStringList entries = indexDir.entryList({ QStringLiteral("*.pw.toml") }, QDir::Files | QDir::Readable, QDir::Name);
+    for (const QString& entryName : entries) {
+        const auto mod = Packwiz::V1::getIndexForMod(indexDir, entryName);
+        if (mod.filename.isEmpty() || mod.filename.contains(QLatin1Char('/')) || mod.filename.contains(QLatin1Char('\\')))
+            continue;
+
+        const QString relPath = QStringLiteral("mods/") + mod.filename;
+        if (!isSafeRelativePath(relPath))
+            continue;
+
+        const QString key = relPath.toLower();
+        if (seenPaths.contains(key))
+            continue;
+
+        OfficialFile item;
+        item.path = relPath;
+        if (mod.hashFormat.compare(QLatin1String("sha1"), Qt::CaseInsensitive) == 0)
+            item.sha1 = mod.hash;
+
+        if (mod.provider == ModPlatform::ResourceProvider::FLAME) {
+            const int pid = mod.projectId.toInt();
+            const int fid = mod.fileId.toInt();
+            if (pid <= 0 || fid <= 0)
+                continue;
+            if (allowedFlameKeys != nullptr && !allowedFlameKeys->contains(qMakePair(pid, fid)))
+                continue;
+
+            item.provider = QStringLiteral("curseforge");
+            item.projectId = pid;
+            item.fileId = fid;
+            item.url = mod.url.toString();
+        } else if (mod.provider == ModPlatform::ResourceProvider::MODRINTH) {
+            if (allowedFlameKeys != nullptr)
+                continue;
+            if (mod.url.isEmpty())
+                continue;
+
+            item.provider = QStringLiteral("modrinth");
+            item.url = mod.url.toString();
+        } else {
+            continue;
+        }
+
+        const QFileInfo onDisk(QDir(game).filePath(relPath));
+        if (onDisk.isFile())
+            item.size = onDisk.size();
+
+        seenPaths.insert(key);
+        files.append(item);
+    }
+
+    return files;
 }
 
 }  // namespace
@@ -228,6 +313,9 @@ Info readInfo(const QString& instanceRoot)
         entry.url = item.value(QStringLiteral("url")).toString();
         entry.sha1 = item.value(QStringLiteral("sha1")).toString();
         entry.size = static_cast<qint64>(item.value(QStringLiteral("size")).toDouble());
+        entry.provider = item.value(QStringLiteral("provider")).toString();
+        entry.projectId = item.value(QStringLiteral("projectId")).toInt(0);
+        entry.fileId = item.value(QStringLiteral("fileId")).toInt(0);
         // 这个文件可以被玩家 / 别的工具改坏，而重装会拿 path 拼绝对路径去写盘。
         // 只认 mods/ 下的安全相对路径，别的条目直接丢掉 —— 宁可少装一个文件，
         // 也不往实例目录外面写（PackRestoreTask 那边还有一道包含性检查）。
@@ -262,6 +350,12 @@ bool writeInfo(const QString& instanceRoot, const Info& info, QString* error)
         item.insert(QStringLiteral("url"), file.url);
         item.insert(QStringLiteral("sha1"), file.sha1);
         item.insert(QStringLiteral("size"), static_cast<double>(file.size));
+        if (!file.provider.isEmpty())
+            item.insert(QStringLiteral("provider"), file.provider);
+        if (file.projectId > 0)
+            item.insert(QStringLiteral("projectId"), file.projectId);
+        if (file.fileId > 0)
+            item.insert(QStringLiteral("fileId"), file.fileId);
         files.append(item);
     }
     root.insert(QStringLiteral("officialFiles"), files);
@@ -343,12 +437,59 @@ QList<OfficialFile> modrinthMods(const QString& instanceRoot)
         mod.path = path;
         mod.size = static_cast<qint64>(item.value(QStringLiteral("fileSize")).toDouble());
         mod.sha1 = item.value(QStringLiteral("hashes")).toObject().value(QStringLiteral("sha1")).toString();
+        mod.provider = QStringLiteral("modrinth");
         const auto downloads = item.value(QStringLiteral("downloads")).toArray();
         if (!downloads.isEmpty())
             mod.url = downloads.first().toString();
         files.append(mod);
     }
     return files;
+}
+
+bool hasFlameManifest(const QString& instanceRoot)
+{
+    return !flameManifestPath(instanceRoot, gameRoot(instanceRoot)).isEmpty();
+}
+
+QList<OfficialFile> flameMods(const QString& instanceRoot)
+{
+    const QString manifestPath = flameManifestPath(instanceRoot, gameRoot(instanceRoot));
+    if (manifestPath.isEmpty())
+        return {};
+
+    Flame::Manifest manifest;
+    if (!Flame::loadManifest(manifest, manifestPath))
+        return {};
+
+    QSet<QPair<int, int>> allowed;
+    for (const auto& file : manifest.files) {
+        if (file.projectId > 0 && file.fileId > 0)
+            allowed.insert(qMakePair(file.projectId, file.fileId));
+    }
+    if (allowed.isEmpty())
+        return {};
+
+    return readPackwizModsInternal(instanceRoot, &allowed);
+}
+
+QList<OfficialFile> packwizMods(const QString& instanceRoot)
+{
+    return readPackwizModsInternal(instanceRoot, nullptr);
+}
+
+QList<OfficialFile> archivablePackMods(const QString& instanceRoot)
+{
+    auto mods = modrinthMods(instanceRoot);
+    if (!mods.isEmpty())
+        return mods;
+
+    if (hasFlameManifest(instanceRoot)) {
+        mods = flameMods(instanceRoot);
+        if (!mods.isEmpty())
+            return mods;
+    }
+
+    return packwizMods(instanceRoot);
 }
 
 SizeEstimate measure(const QString& instanceRoot, const QString& game, bool isMap)
@@ -363,7 +504,7 @@ SizeEstimate measure(const QString& instanceRoot, const QString& game, bool isMa
     if (isMap) {
         freed += directoryBytes(FS::PathCombine(game, QStringLiteral("saves")));
     } else {
-        const auto mods = modrinthMods(instanceRoot);
+        const auto mods = archivablePackMods(instanceRoot);
         if (mods.isEmpty()) {
             estimate.limited = true;
         } else {
@@ -402,12 +543,12 @@ qint64 estimateFreedBytes(MinecraftInstance* instance, bool* limited)
 Result<Stats> archive(MinecraftInstance* instance, const QString& previousGroup)
 {
     if (instance == nullptr)
-        return std::unexpected{QStringLiteral("没有选中实例")};
+        return std::unexpected{ QStringLiteral("没有选中实例") };
 
     const QString root = instance->instanceRoot();
     const QString game = gameRoot(instance);
     if (game.isEmpty())
-        return std::unexpected{QStringLiteral("找不到实例的游戏目录")};
+        return std::unexpected{ QStringLiteral("找不到实例的游戏目录") };
 
     const bool isMap = QFileInfo::exists(FS::PathCombine(root, MapMeta::fileName()));
 
@@ -426,7 +567,7 @@ Result<Stats> archive(MinecraftInstance* instance, const QString& previousGroup)
             FS::PathCombine(game, QStringLiteral("crash-reports")),
         };
     } else {
-        info.officialFiles = modrinthMods(root);
+        info.officialFiles = archivablePackMods(root);
         info.limited = info.officialFiles.isEmpty();
 
         for (const auto& mod : info.officialFiles) {
@@ -440,7 +581,7 @@ Result<Stats> archive(MinecraftInstance* instance, const QString& previousGroup)
     // 先立档案再动内容：中途断电也不会出现"内容没了、记录也没了"
     QString error;
     if (!writeInfo(root, info, &error))
-        return std::unexpected{error};
+        return std::unexpected{ error };
 
     Stats stats;
     stats.limited = info.limited;
@@ -457,10 +598,10 @@ Result<Stats> archive(MinecraftInstance* instance, const QString& previousGroup)
     info.keptBytes = qMax<qint64>(0, remaining);
     info.pending = failed;
     if (!writeInfo(root, info, &error))
-        return std::unexpected{error};
+        return std::unexpected{ error };
 
     if (failed)
-        return std::unexpected{QStringLiteral("部分文件没能删除，归档未完成；可重试，或直接重新安装")};
+        return std::unexpected{ QStringLiteral("部分文件没能删除，归档未完成；可重试，或直接重新安装") };
 
     stats.keptBytes = info.keptBytes;
     return stats;

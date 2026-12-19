@@ -282,6 +282,8 @@ class MainWindow : public QMainWindow {
     void cleanupSelectedInstance();
     /// 把归档项目装回来（地图重解存档 / 整合包重下官方模组），成功后回原分组
     void reinstallInstance(MinecraftInstance* instance);
+    /// 从本地压缩包增量更新自打包整合包（保留存档、配置与自装模组）
+    void updateLocalPackInstance(MinecraftInstance* instance);
     /// 彻底删除实例目录与归档标记（不走回收站，否则没省空间）
     void purgeInstance(MinecraftInstance* instance);
     /// 归档成功后把实例移进底部「已完成 / 已归档」组并默认折叠

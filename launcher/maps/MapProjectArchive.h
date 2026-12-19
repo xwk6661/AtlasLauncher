@@ -41,10 +41,13 @@ enum class Kind { Map, Pack };
  * 存档、配置、自装模组不在这里 —— 它们从来没被删过。
  */
 struct OfficialFile {
-    QString path;  ///< 相对 gameRoot，例如 mods/foo.jar
-    QString url;   ///< Modrinth 给的下载地址
+    QString path;      ///< 相对 gameRoot，例如 mods/foo.jar
+    QString url;       ///< 直接下载地址（Modrinth 等）
     QString sha1;
     qint64 size = 0;
+    QString provider;  ///< 来源平台："" / "modrinth" / "curseforge"
+    int projectId = 0; ///< CurseForge projectID
+    int fileId = 0;    ///< CurseForge fileID
 };
 
 /**
@@ -126,6 +129,15 @@ Result<Stats> archive(MinecraftInstance* instance, const QString& previousGroup)
 bool hasModrinthIndex(const QString& instanceRoot);
 /// 清单里的 mods/*（只读，不检查文件是否存在）
 QList<OfficialFile> modrinthMods(const QString& instanceRoot);
+
+/// 整合包来源是否带 CurseForge manifest.json
+bool hasFlameManifest(const QString& instanceRoot);
+/// CurseForge 整合包中可反查到 mods/.index/*.pw.toml 的官方模组
+QList<OfficialFile> flameMods(const QString& instanceRoot);
+/// mods/.index/*.pw.toml 中记录的可重下模组（Modrinth / CurseForge）
+QList<OfficialFile> packwizMods(const QString& instanceRoot);
+/// 统一收集整合包可安全归档并重下的模组清单（Modrinth → CurseForge → Packwiz 索引）
+QList<OfficialFile> archivablePackMods(const QString& instanceRoot);
 
 /// 归档分组名：地图「已完成」、整合包「已归档」
 QString archivedGroup(Hall hall);
