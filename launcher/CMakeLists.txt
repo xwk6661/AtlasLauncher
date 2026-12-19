@@ -823,10 +823,12 @@ set(MAPS_SOURCES
     maps/MapLinkService.cpp
     maps/HallAPI.h
     maps/HallAPI.cpp
+    maps/HallAPISync.cpp
     maps/MapRepository.h
     maps/MapRepository.cpp
     maps/MapLibrary.h
     maps/MapLibrary.cpp
+    maps/MapLibraryMaintenance.cpp
     maps/MapVariant.h
     maps/MapVariant.cpp
     maps/HallMatcher.h
@@ -845,6 +847,7 @@ set(MAPS_SOURCES
     maps/MapLibraryDialogs.cpp
     maps/MapLibraryPanel.h
     maps/MapLibraryPanel.cpp
+    maps/MapLibraryPanelMenus.cpp
     maps/HallLinkReviewDialog.h
     maps/HallLinkReviewDialog.cpp
     maps/HallItemDelegate.h
@@ -857,6 +860,8 @@ set(MAPS_SOURCES
     maps/MapGalleryWindow.cpp
     maps/MapHallPage.h
     maps/MapHallPage.cpp
+    maps/MapHallPageUi.cpp
+    maps/MapHallPageTabs.cpp
     maps/LocalLibraryPage.h
     maps/LocalLibraryPage.cpp
     maps/MapPageIcons.h
@@ -875,6 +880,7 @@ set(MAPS_SOURCES
     maps/StarRatingWidget.cpp
     maps/MapInstancePage.h
     maps/MapInstancePage.cpp
+    maps/MapInstancePageHall.cpp
     maps/MapSettingsWidget.h
     maps/MapSettingsWidget.cpp
     maps/MapPage.h
