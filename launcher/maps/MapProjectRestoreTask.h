@@ -17,20 +17,27 @@
  */
 #pragma once
 
+#include <QList>
 #include <QString>
 
 #include "MapProjectArchive.h"
+#include "QObjectPtr.h"
 #include "tasks/Task.h"
 
 class NetJob;
 
+namespace Flame {
+class FileResolvingTask;
+}
+
 namespace maps::archive {
 
 /**
- * 把归档时删掉的整合包官方文件重新下回来。
+ * 把归档时删掉的整合包官方/托管模组重新下回来。
  *
- * 只处理 Modrinth 清单里 `mods/` 的那部分 —— 存档、配置、自装模组从来没被删，
- * 所以"重装"不需要再叠一层，下载完就是玩家归档前的样子。
+ * 支持 Modrinth 直接下载地址，也支持 CurseForge（先经 Flame::FileResolvingTask
+ * 批量反查下载地址，自动享受被限流/第三方禁下模组的 Modrinth 哈希回退）。
+ * 存档、配置、自装模组从来没被删，所以下载完就是玩家归档前的样子。
  *
  * 没有清单（`limited == true`）时直接成功：归档只清了日志，内容本来就在。
  */
@@ -45,8 +52,11 @@ class PackRestoreTask : public Task {
     bool abort() override;
 
    private:
+    void startDownloads(const QString& game, const QList<OfficialFile>& files);
+
     QString m_instanceRoot;
     Info m_info;
+    shared_qobject_ptr<Flame::FileResolvingTask> m_flameResolver;
     NetJob* m_job = nullptr;
 };
 

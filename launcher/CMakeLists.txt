@@ -759,6 +759,8 @@ set(MAPS_SOURCES
     maps/MapProjectArchive.cpp
     maps/MapProjectRestoreTask.h
     maps/MapProjectRestoreTask.cpp
+    maps/LocalPackUpdateTask.h
+    maps/LocalPackUpdateTask.cpp
     maps/MapCleanupDialog.h
     maps/MapCleanupDialog.cpp
     maps/MapDiagnostics.h

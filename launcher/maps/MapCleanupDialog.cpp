@@ -141,8 +141,8 @@ void MapCleanupDialog::buildUi()
         m_detail->setText(tr("删除存档、日志与崩溃报告；评分、笔记、游玩时长与关联都会保留。\n"
                              "重新安装时从这张图的初始存档开始。"));
     } else {
-        m_detail->setText(tr("删除可从 Modrinth 重新下载的官方模组；存档、配置、自装模组与资源包都会保留。\n"
-                             "重新安装时自动把官方模组下回来。"));
+        m_detail->setText(tr("删除可重新下载的官方/托管模组（支持 Modrinth 与 CurseForge）；存档、配置、自装模组与资源包都会保留。\n"
+                             "重新安装时自动把模组下回来。"));
     }
     boxLayout->addWidget(m_detail);
 
