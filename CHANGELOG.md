@@ -2,7 +2,7 @@
 
 > **覆盖**：面向用户的版本变更摘要（新增 / 优化 / 修复 / 已知限制）。
 > **状态**：现行 —— 技术细节、根因与验证档位见 [06](docs/atlas/06-变更记录.md)。
-> **最后核对**：2026-12-11（清理早期 0.1.0 预发布残留，升级正式发布版本为 1.0.0，同步性能、稳定性、产品信息与环境兼容性修复）。
+> **最后核对**：2026-12-19（补齐非 Modrinth 整合包归档与自打包增量更新、核心大文件拆分重构及 1.0.0 之后未发布变更）。
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
@@ -10,7 +10,22 @@
 
 ## [未发布]
 
-*暂无尚未纳入发布版本的变更。*
+### 新增
+
+- **非 Modrinth 整合包完整归档与恢复**：
+  - CurseForge 整合包归档时通过 `flame/manifest.json` 联合 `mods/.index/*.pw.toml` 反查官方模组路径、`projectId` 与 `fileId`，不再落入「有限归档」；自装模组保持不动；
+  - 无官方清单的自打包整合包亦可归档 `mods/.index/*.pw.toml` 中记录的 Modrinth / CurseForge 托管模组，纯本地自装 jar 保留；
+  - 重新安装时自动通过 `Flame::FileResolvingTask` 批量解析 CurseForge 下载地址（并沿用被禁第三方下载模组的 Modrinth 哈希回退），下载完成后恢复原分组。
+- **自打包整合包本地增量更新**：
+  - 整合厅非托管整合包右键新增「从压缩包更新整合包…」入口；
+  - 引入 `local-pack.json` 受管文件清单与稳定 `packId`：更新时自动保护 `saves/`、`options.txt`、`screenshots/` 与玩家自装模组，默认仅补充新增 `config/`（可选勾选覆盖），第二轮起自动清理上一版受管清单中已移除的包内模组与脚本；
+  - 若压缩包含 `mmc-pack.json`，自动备份为 `mmc-pack.json.bak` 后同步组件版本并重载配置，同时自动解除归档状态。
+
+### 优化与修复
+
+- **核心模块大文件拆分重构**：将 `launcher/maps/` 下全部超千行 `.cpp` 文件拆分为职责单一的子单元（`MapHallPage` → `+MapHallPageUi` / `+MapHallPageTabs`；`MapLibraryPanel` → `+MapLibraryPanelMenus`；`MapLibrary` → `+MapLibraryMaintenance`；`HallAPI` → `+HallAPISync`；`MapInstancePage` → `+MapInstancePageHall`），全目录单文件均控制在 900 行以内。
+- **网络下载栈与镜像优化**（PR #7–#11）：接入 MCIM 模组镜像与自动回退，优化分段并行槽位池、CurseForge 大文件优先调度与 host 上限恢复，修复 HTTP 429 限流退避与错误缓冲残留问题。
+- **界面渲染与体验打磨**（PR #7–#8, #12）：优化图标描边缓存、列表绘制磁盘访问与大厅封面解码缓存，修复笔记 Markdown 换行、评论页底部空白与实例右键菜单布局。
 
 ## [1.0.0] - 2026-12-11
 

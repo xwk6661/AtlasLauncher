@@ -127,6 +127,8 @@
 #include "maps/MapMeta.h"
 #include "maps/MapCleanupDialog.h"
 #include "maps/MapProjectArchive.h"
+#include <QCheckBox>
+#include "maps/LocalPackUpdateTask.h"
 #include "maps/MapProjectRestoreTask.h"
 #include "maps/MapRepository.h"
 #include "minecraft/launch/MinecraftTarget.h"
@@ -828,6 +830,17 @@ void MainWindow::showInstanceContextMenu(const QPoint& pos)
                     reinstallInstance(m_selectedInstance);
             });
             actions.insert(2, actionReinstall);
+        }
+
+        if (m_selectedInstance != nullptr &&
+            !QFileInfo::exists(FS::PathCombine(m_selectedInstance->instanceRoot(), QStringLiteral("map.json"))) &&
+            !m_selectedInstance->isManagedPack()) {
+            auto* actionUpdateLocalPack = new QAction(tr("从压缩包更新整合包…"), menu);
+            connect(actionUpdateLocalPack, &QAction::triggered, this, [this] {
+                if (m_selectedInstance != nullptr)
+                    updateLocalPackInstance(m_selectedInstance);
+            });
+            actions.insert(archived ? 3 : 2, actionUpdateLocalPack);
         }
 
         // 「更改图标」收成子菜单：挑图标 / 获取图标（四个来源）/ 外轮廓（每个实例一份）
@@ -2738,6 +2751,67 @@ void MainWindow::reinstallInstance(MinecraftInstance* instance)
     if (view != nullptr)
         view->update();
     statusBar()->showMessage(tr("「%1」已重新安装。").arg(instance->name()), 8000);
+}
+
+void MainWindow::updateLocalPackInstance(MinecraftInstance* instance)
+{
+    if (instance == nullptr)
+        return;
+
+    if (instance->isRunning()) {
+        CustomMessageBox::selectable(this, tr("更新整合包"),
+                                     tr("「%1」正在运行，请先退出游戏再更新整合包。").arg(instance->name()),
+                                     QMessageBox::Warning, QMessageBox::Ok)
+            ->exec();
+        return;
+    }
+
+    const QString archivePath = QFileDialog::getOpenFileName(
+        this, tr("选择新版本整合包压缩包"), QDir::homePath(), tr("整合包压缩包 (*.zip *.mrpack *.7z)"));
+    if (archivePath.isEmpty())
+        return;
+
+    QMessageBox confirm(QMessageBox::Question, tr("从压缩包更新整合包"),
+                        tr("将使用「%1」增量更新「%2」：\n\n"
+                           "• 保留存档（saves/）、游戏设置（options.txt）、截图与自装模组；\n"
+                           "• 自动清理上一版受管清单中已移除的包内模组与脚本；\n"
+                           "• 若压缩包含 mmc-pack.json，将备份旧文件后同步更新组件版本。")
+                            .arg(QFileInfo(archivePath).fileName(), instance->name()),
+                        QMessageBox::NoButton, this);
+    auto* overwriteCfg = new QCheckBox(tr("同时覆盖已有配置文件（config/）"), &confirm);
+    overwriteCfg->setChecked(false);
+    confirm.setCheckBox(overwriteCfg);
+    auto* updateBtn = confirm.addButton(tr("开始更新"), QMessageBox::AcceptRole);
+    auto* cancelBtn = confirm.addButton(tr("取消"), QMessageBox::RejectRole);
+    confirm.setDefaultButton(updateBtn);
+    confirm.exec();
+    if (confirm.clickedButton() != updateBtn)
+        return;
+
+    maps::localpack::Options options;
+    options.overwriteConfigs = overwriteCfg->isChecked();
+
+    maps::localpack::LocalPackUpdateTask task(instance->instanceRoot(), archivePath, options);
+    ProgressDialog dialog(this);
+    if (dialog.execWithTask(&task) != QDialog::Accepted)
+        return;
+
+    const auto stats = task.stats();
+    maps::archive::markRestored(instance);
+    instance->reloadSettings();
+    if (stats.updatedComponents && instance->getPackProfile() != nullptr)
+        instance->getPackProfile()->reload(Net::Mode::Offline);
+    updateHallCounts();
+    refreshCurrentInstance();
+    if (view != nullptr)
+        view->update();
+
+    statusBar()->showMessage(tr("「%1」已更新：写入 %2 个文件，清理 %3 个旧包内文件，保留 %4 个已有配置。")
+                                 .arg(instance->name())
+                                 .arg(stats.copiedFiles)
+                                 .arg(stats.removedStaleFiles)
+                                 .arg(stats.skippedConfigs),
+                             8000);
 }
 
 void MainWindow::on_actionExportInstanceZip_triggered()

@@ -21,9 +21,12 @@
 #include <QDebug>
 #include <QDir>
 #include <QFileInfo>
+#include <QStringList>
 
 #include "Application.h"
 #include "FileSystem.h"
+#include "modplatform/flame/FileResolvingTask.h"
+#include "modplatform/flame/PackManifest.h"
 #include "net/ChecksumValidator.h"
 #include "net/NetJob.h"
 #include "net/Request.h"
@@ -39,6 +42,8 @@ PackRestoreTask::PackRestoreTask(QString instanceRoot, Info info, QObject* paren
 
 PackRestoreTask::~PackRestoreTask()
 {
+    if (m_flameResolver)
+        m_flameResolver->abort();
     // 任务被取消/对话框关掉时，别让 NetJob 在析构后继续往文件里写
     if (m_job != nullptr)
         m_job->abort();
@@ -66,12 +71,8 @@ void PackRestoreTask::executeTask()
     // 拼出来的绝对路径必须仍在游戏目录里，否则宁可不装这个文件。
     const QString gamePrefix = QDir(game).absolutePath() + QLatin1Char('/');
 
-    auto* job = new NetJob(QStringLiteral("ProjectRestore"), APPLICATION->network(), 6);
-    job->setParent(this);
-    job->setAskRetry(false);
-    job->setMaxTries(2);
-
-    int queued = 0;
+    QList<OfficialFile> directFiles;
+    QList<OfficialFile> flameFiles;
     for (const auto& file : m_info.officialFiles) {
         if (file.path.isEmpty())
             continue;
@@ -85,11 +86,87 @@ void PackRestoreTask::executeTask()
         if (existing.isFile() && file.size > 0 && existing.size() == file.size)
             continue;
 
-        if (file.url.isEmpty()) {
+        if (!file.url.isEmpty()) {
+            directFiles.append(file);
+        } else if (file.provider == QLatin1String("curseforge") && file.projectId > 0 && file.fileId > 0) {
+            flameFiles.append(file);
+        } else {
             emitFailed(tr("归档清单里缺少下载地址：%1").arg(file.path));
             return;
         }
+    }
 
+    if (directFiles.isEmpty() && flameFiles.isEmpty()) {
+        emitSucceeded();
+        return;
+    }
+
+    if (flameFiles.isEmpty()) {
+        startDownloads(game, directFiles);
+        return;
+    }
+
+    Flame::Manifest manifest;
+    for (const auto& file : flameFiles) {
+        Flame::File entry;
+        entry.projectId = file.projectId;
+        entry.fileId = file.fileId;
+        entry.required = true;
+        manifest.files.insert(file.fileId, entry);
+    }
+
+    m_flameResolver = makeShared<Flame::FileResolvingTask>(manifest);
+    connect(m_flameResolver.get(), &Task::succeeded, this, [this, game, directFiles, flameFiles] {
+        const auto resolved = m_flameResolver->getResults().files;
+        m_flameResolver.reset();
+
+        QList<OfficialFile> allFiles = directFiles;
+        QStringList blocked;
+        for (OfficialFile file : flameFiles) {
+            const auto it = resolved.constFind(file.fileId);
+            if (it == resolved.constEnd() || it->version.downloadUrl.isEmpty()) {
+                blocked.append(file.path);
+                continue;
+            }
+            file.url = it->version.downloadUrl;
+            if (file.sha1.isEmpty() && it->version.hashType.compare(QLatin1String("sha1"), Qt::CaseInsensitive) == 0)
+                file.sha1 = it->version.hash;
+            allFiles.append(file);
+        }
+
+        if (!blocked.isEmpty()) {
+            emitFailed(tr("以下 CurseForge 模组禁止第三方启动器直接下载，无法自动重装：\n%1").arg(blocked.join(QLatin1Char('\n'))));
+            return;
+        }
+
+        startDownloads(game, allFiles);
+    });
+    connect(m_flameResolver.get(), &Task::failed, this, [this](const QString& reason) {
+        m_flameResolver.reset();
+        emitFailed(reason.isEmpty() ? tr("解析 CurseForge 模组下载地址失败，请检查网络后重试。") : reason);
+    });
+    connect(m_flameResolver.get(), &Task::progress, this, &Task::setProgress);
+    connect(m_flameResolver.get(), &Task::status, this, &Task::setStatus);
+
+    setStatus(tr("正在解析 %1 个 CurseForge 模组下载地址…").arg(flameFiles.size()));
+    m_flameResolver->start();
+}
+
+void PackRestoreTask::startDownloads(const QString& game, const QList<OfficialFile>& files)
+{
+    if (files.isEmpty()) {
+        emitSucceeded();
+        return;
+    }
+
+    auto* job = new NetJob(QStringLiteral("ProjectRestore"), APPLICATION->network(), 6);
+    job->setParent(this);
+    job->setAskRetry(false);
+    job->setMaxTries(2);
+
+    int queued = 0;
+    for (const auto& file : files) {
+        const QString target = QDir(game).filePath(file.path);
         if (!FS::ensureFolderPathExists(QFileInfo(target).absolutePath())) {
             emitFailed(tr("无法创建目录：%1").arg(QFileInfo(target).absolutePath()));
             return;
@@ -124,9 +201,12 @@ void PackRestoreTask::executeTask()
 
 bool PackRestoreTask::abort()
 {
+    bool aborted = false;
+    if (m_flameResolver)
+        aborted = m_flameResolver->abort() || aborted;
     if (m_job != nullptr)
-        return m_job->abort();
-    return false;
+        aborted = m_job->abort() || aborted;
+    return aborted;
 }
 
 }  // namespace maps::archive
