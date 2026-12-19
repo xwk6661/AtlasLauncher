@@ -42,6 +42,7 @@ class QStackedWidget;
 class QTabWidget;
 class QVBoxLayout;
 class QAction;
+class QTimer;
 class QToolButton;
 
 namespace maps {
@@ -110,6 +111,7 @@ class MapHallPage : public QWidget, public BasePage {
     /// 把一条评论排成卡片（名字 + 星级 + 游玩时长 + 日期 + 正文）
     QWidget* buildReviewCard(const HallReview& review);
     void requestCover(const QString& url);
+    void requestVisibleCovers();
     /// 真图到手：回填所有引用它的行 + 当前详情头图
     void applyCover(const QString& url, const QPixmap& pixmap);
     /// 同步本地库（首次自动，之后由「更新数据」触发）
@@ -214,6 +216,8 @@ class MapHallPage : public QWidget, public BasePage {
     QSet<QString> m_coverPending;
     /// 已经确认取不到的封面 URL：别再反复请求（每次都要等超时）
     QSet<QString> m_coverFailed;
+    QTimer* m_coverScrollTimer = nullptr;
+    bool m_batchingCoverUpdates = false;
     /// 本地地图库（只读用途）：按 slug 反查"这张图我手上有哪个包"
     MapLibrary m_localLibrary;
     /// 本库里已关联的 slug 集合（列表行画「已入库」用，避免每行扫一遍库）

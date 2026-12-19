@@ -20,7 +20,11 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QElapsedTimer>
 #include <QFileInfo>
+#include <QHash>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -124,11 +128,72 @@ qint64 directoryBytes(const QString& path)
     return total;
 }
 
+namespace {
+
+struct ArchiveCacheEntry {
+    bool archived = false;
+    qint64 timestampMs = 0;
+};
+
+struct ArchiveCacheState {
+    QMutex mutex;
+    QElapsedTimer clock;
+    QHash<QString, ArchiveCacheEntry> entries;
+
+    ArchiveCacheState() { clock.start(); }
+};
+
+ArchiveCacheState& archiveCache()
+{
+    static ArchiveCacheState state;
+    return state;
+}
+
+constexpr qint64 kArchiveCacheTtlMs = 1500;
+
+void updateArchiveCache(const QString& instanceRoot, bool archived)
+{
+    if (instanceRoot.isEmpty())
+        return;
+    auto& state = archiveCache();
+    QMutexLocker lock(&state.mutex);
+    state.entries.insert(instanceRoot, { archived, state.clock.elapsed() });
+}
+
+}  // namespace
+
 bool isArchived(const QString& instanceRoot)
 {
     if (instanceRoot.isEmpty())
         return false;
-    return QFileInfo::exists(FS::PathCombine(instanceRoot, markerFileName()));
+    const bool archived = QFileInfo::exists(FS::PathCombine(instanceRoot, markerFileName()));
+    updateArchiveCache(instanceRoot, archived);
+    return archived;
+}
+
+bool isArchivedCached(const QString& instanceRoot)
+{
+    if (instanceRoot.isEmpty())
+        return false;
+
+    auto& state = archiveCache();
+    {
+        QMutexLocker lock(&state.mutex);
+        const auto it = state.entries.constFind(instanceRoot);
+        if (it != state.entries.constEnd() && (state.clock.elapsed() - it->timestampMs) < kArchiveCacheTtlMs)
+            return it->archived;
+    }
+    return isArchived(instanceRoot);
+}
+
+void invalidateArchiveCache(const QString& instanceRoot)
+{
+    auto& state = archiveCache();
+    QMutexLocker lock(&state.mutex);
+    if (instanceRoot.isEmpty())
+        state.entries.clear();
+    else
+        state.entries.remove(instanceRoot);
 }
 
 Info readInfo(const QString& instanceRoot)
@@ -213,6 +278,7 @@ bool writeInfo(const QString& instanceRoot, const Info& info, QString* error)
             *error = QStringLiteral("归档标记保存失败：%1").arg(output.errorString());
         return false;
     }
+    updateArchiveCache(instanceRoot, true);
     return true;
 }
 
@@ -223,6 +289,7 @@ void clearInfo(const QString& instanceRoot)
     const QString path = FS::PathCombine(instanceRoot, markerFileName());
     if (QFileInfo::exists(path) && !QFile::remove(path))
         qWarning() << "MapProjectArchive: 无法删除归档标记" << path;
+    updateArchiveCache(instanceRoot, QFileInfo::exists(path));
 }
 
 bool markRestored(BaseInstance* instance)

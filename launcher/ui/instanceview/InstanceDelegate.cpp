@@ -256,10 +256,10 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     const InstanceTag tag = splitInstanceTag(index.data().toString());
 
     auto* instance = static_cast<BaseInstance*>(index.data(InstanceList::InstancePointerRole).value<void*>());
-    const bool archived = instance != nullptr && maps::archive::isArchived(instance->instanceRoot());
+    const bool archived = instance != nullptr && maps::archive::isArchivedCached(instance->instanceRoot());
     QString archiveLabel;
     if (archived) {
-        const bool isMap = QFileInfo::exists(FS::PathCombine(instance->instanceRoot(), QStringLiteral("map.json")));
+        const bool isMap = maps::isMapInstanceRootCached(instance->instanceRoot());
         archiveLabel = isMap ? tr("已完成") : tr("已归档");
     }
 
@@ -375,7 +375,7 @@ QSize ListViewDelegate::sizeHint(const QStyleOptionViewItem& option, const QMode
 
     const InstanceTag tag = splitInstanceTag(index.data().toString());
     auto* instance = static_cast<BaseInstance*>(index.data(InstanceList::InstancePointerRole).value<void*>());
-    const bool archived = instance != nullptr && maps::archive::isArchived(instance->instanceRoot());
+    const bool archived = instance != nullptr && maps::archive::isArchivedCached(instance->instanceRoot());
 
     opt.features |= QStyleOptionViewItem::WrapText;
     opt.text = tag.valid ? tag.name : index.data().toString();

@@ -403,6 +403,8 @@ void MapHallPage::buildListAndFailurePanel(QSplitter* splitter)
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_list->setFrameShape(QFrame::NoFrame);
+    m_list->setUniformItemSizes(true);
+    m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     // 行是画出来的（不是 item-widget）：2287 行也只有可见的十几行参与绘制（04 P2 #33）
     m_list->setItemDelegate(new HallItemDelegate(&m_items, &m_localSlugs, &m_covers, m_list));
     m_leftStack->addWidget(m_list);
@@ -448,6 +450,14 @@ void MapHallPage::buildListAndFailurePanel(QSplitter* splitter)
     splitter->addWidget(m_leftStack);
 
     connect(m_list, &QListWidget::currentRowChanged, this, &MapHallPage::showRow);
+    m_coverScrollTimer = new QTimer(this);
+    m_coverScrollTimer->setSingleShot(true);
+    m_coverScrollTimer->setInterval(60);
+    connect(m_coverScrollTimer, &QTimer::timeout, this, &MapHallPage::requestVisibleCovers);
+    connect(m_list->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] {
+        if (m_coverScrollTimer != nullptr)
+            m_coverScrollTimer->start();
+    });
 }
 
 void MapHallPage::buildDetailHeader(QWidget* detail, QVBoxLayout* detailLayout)
@@ -560,6 +570,7 @@ QWidget* MapHallPage::buildReviewsTab()
     reviewsScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     ui::applyOverlayScrollBar(reviewsScroll);
     m_reviewBox = new QWidget(reviewsScroll);
+    m_reviewBox->setStyleSheet(ui::cardStyle());
     m_reviewLayout = new QVBoxLayout(m_reviewBox);
     m_reviewLayout->setContentsMargins(0, 0, ui::kSpaceS, 0);
     m_reviewLayout->setSpacing(ui::kSpaceM);
@@ -801,13 +812,13 @@ void MapHallPage::onSearchDone(const QList<HallItem>& items)
             // 行本身不建控件：尺寸交给 delegate（见 HallItemDelegate），2287 行也只有可见的十几行在画
             auto* row = new QListWidgetItem(m_list);
             row->setSizeHint(QSize(0, HallItemDelegate::rowHeight()));
-            if (!m_covers.contains(item.coverUrl))
-                requestCover(item.coverUrl);
         }
     }
     m_list->setUpdatesEnabled(true);
-    // 新行与封面都在 m_items / m_covers 里，delegate 直接读；这里只要重画
+    // 新行与封面都在 m_items / m_covers 里，delegate 直接读；先重画当前可见区，
+    // 封面改为按视口懒加载，避免搜索结果一次同步解码几十张本地缩略图阻塞主线程。
     m_list->viewport()->update();
+    QTimer::singleShot(0, this, &MapHallPage::requestVisibleCovers);
 
     // facets 要在 search 之后取：HallAPI 只有一个在途请求，同时发会互相 abort
     if (!m_facetsRequested) {
@@ -890,6 +901,8 @@ void MapHallPage::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
     syncDescriptionHeight();
+    if (m_coverScrollTimer != nullptr)
+        m_coverScrollTimer->start();
 }
 
 void MapHallPage::onDetail(const HallDetail& detail)
@@ -902,6 +915,8 @@ void MapHallPage::onDetail(const HallDetail& detail)
         return;
 
     const auto& item = detail.item;
+    if (m_detailPanel != nullptr)
+        m_detailPanel->setUpdatesEnabled(false);
 
     // 11 项属性：两列（字段名 / 值）填进「基本信息」卡片；字段口径与实例「简介」共用
     ui::clearLayout(m_factsGrid);
@@ -935,6 +950,8 @@ void MapHallPage::onDetail(const HallDetail& detail)
     if (description.size() > 1200)
         description = description.left(1200) + QStringLiteral("…");
     m_description->setText(description.isEmpty() ? tr("（这张图没有简介）") : description);
+    if (m_detailPanel != nullptr)
+        m_detailPanel->setUpdatesEnabled(true);
 
     // 换图回到「简介」顶部：滚动位置留着的话，下一张图的卡片会从半腰开始，
     // 看起来就像"两张卡片之间的空隙变了"。等这一轮布局算完再设，否则会被重置回旧的。
@@ -1112,6 +1129,35 @@ void MapHallPage::runProbe()
     m_api->probe();
 }
 
+void MapHallPage::requestVisibleCovers()
+{
+    if (m_list == nullptr || m_items.isEmpty())
+        return;
+
+    const QRect vp = m_list->viewport()->rect();
+    if (vp.isEmpty())
+        return;
+
+    const QModelIndex topIndex = m_list->indexAt(QPoint(4, 4));
+    const QModelIndex bottomIndex = m_list->indexAt(QPoint(4, qMax(4, vp.height() - 4)));
+    const int firstVisible = topIndex.isValid() ? topIndex.row() : 0;
+    const int lastVisible = bottomIndex.isValid()
+                                ? bottomIndex.row()
+                                : qMin(static_cast<int>(m_items.size()) - 1,
+                                       firstVisible + (vp.height() / qMax(1, HallItemDelegate::rowHeight())) + 2);
+    const int from = qMax(0, firstVisible - 3);
+    const int to = qMin(static_cast<int>(m_items.size()) - 1, lastVisible + 5);
+
+    m_batchingCoverUpdates = true;
+    for (int i = from; i <= to; ++i) {
+        const QString& url = m_items.at(i).coverUrl;
+        if (!url.isEmpty() && !m_covers.contains(url))
+            requestCover(url);
+    }
+    m_batchingCoverUpdates = false;
+    m_list->viewport()->update();
+}
+
 void MapHallPage::requestCover(const QString& url)
 {
     if (url.isEmpty() || m_covers.contains(url) || m_coverPending.contains(url))
@@ -1147,8 +1193,9 @@ void MapHallPage::applyCover(const QString& url, const QPixmap& pixmap)
             m_covers.remove(evicted);
     }
 
-    // 行是画出来的，封面在 m_covers 里；受影响的只有可见的十几行，整块重画最省事
-    m_list->viewport()->update();
+    // 行是画出来的，封面在 m_covers 里；批处理视口封面时由外层统一重画一次
+    if (!m_batchingCoverUpdates)
+        m_list->viewport()->update();
 
     const int current = m_list->currentRow();
     if (current >= 0 && current < m_items.size() && m_items.at(current).coverUrl == url) {
@@ -1391,6 +1438,8 @@ void MapHallPage::onReviews(const QList<HallReview>& rows, int total, bool total
     m_reviewsLoading = false;
 
 
+    if (m_reviewBox != nullptr)
+        m_reviewBox->setUpdatesEnabled(false);
     for (const auto& review : rows) {
         m_reviews.append(review);
         // 插在末尾的 stretch 之前，卡片才会从上往下排
@@ -1406,6 +1455,10 @@ void MapHallPage::onReviews(const QList<HallReview>& rows, int total, bool total
         empty->setEnabled(false);
         m_reviewLayout->insertWidget(m_reviewLayout->count() - 1, empty);
     }
+    if (m_reviewLayout != nullptr)
+        m_reviewLayout->activate();
+    if (m_reviewBox != nullptr)
+        m_reviewBox->setUpdatesEnabled(true);
 
     // 还有更多：知道总数就比总数，不知道就按"这一页拿满了"判断
     const bool more = totalKnown ? (total > m_reviews.size()) : (rows.size() >= REVIEWS_PER_PAGE);

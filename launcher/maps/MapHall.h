@@ -17,7 +17,11 @@
  */
 #pragma once
 
+#include <QElapsedTimer>
 #include <QFileInfo>
+#include <QHash>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QString>
 
 #include "FileSystem.h"
@@ -62,6 +66,45 @@ inline bool isMapInstanceRoot(const QString& instanceRoot)
 inline Hall hallOfInstanceRoot(const QString& instanceRoot)
 {
     return isMapInstanceRoot(instanceRoot) ? Hall::Maps : Hall::Packs;
+}
+
+/// 带短时缓存的地图实例判定（供列表绘制与代理过滤使用，避免每帧/每次过滤查磁盘）
+inline bool isMapInstanceRootCached(const QString& instanceRoot)
+{
+    if (instanceRoot.isEmpty())
+        return false;
+
+    struct Entry {
+        bool isMap = false;
+        qint64 timestampMs = 0;
+    };
+    struct State {
+        QMutex mutex;
+        QElapsedTimer clock;
+        QHash<QString, Entry> entries;
+        State() { clock.start(); }
+    };
+    static State state;
+    constexpr qint64 kTtlMs = 1500;
+
+    {
+        QMutexLocker lock(&state.mutex);
+        const auto it = state.entries.constFind(instanceRoot);
+        if (it != state.entries.constEnd() && (state.clock.elapsed() - it->timestampMs) < kTtlMs)
+            return it->isMap;
+    }
+
+    const bool isMap = isMapInstanceRoot(instanceRoot);
+    {
+        QMutexLocker lock(&state.mutex);
+        state.entries.insert(instanceRoot, { isMap, state.clock.elapsed() });
+    }
+    return isMap;
+}
+
+inline Hall hallOfInstanceRootCached(const QString& instanceRoot)
+{
+    return isMapInstanceRootCached(instanceRoot) ? Hall::Maps : Hall::Packs;
 }
 
 }  // namespace maps

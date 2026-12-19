@@ -72,6 +72,7 @@
 #include "MapReveal.h"
 #include "MapInfoCard.h"
 #include "MapStyle.h"
+#include "MapTextUtils.h"
 #include "MapTheme.h"
 #include "MapReviewCard.h"
 #include "StarRatingWidget.h"
@@ -192,6 +193,7 @@ MapInstancePage::MapInstancePage(MinecraftInstance* instance, QWidget* parent) :
     m_notePreview->setMinimumHeight(88);
     m_notePreview->setMaximumHeight(130);
     m_notePreview->setPlaceholderText(tr("还没有内容"));
+    ui::applyOverlayScrollBar(m_notePreview);
     m_notePreview->setVisible(false);
 
     auto* noteFooter = new QHBoxLayout();
@@ -253,13 +255,13 @@ MapInstancePage::MapInstancePage(MinecraftInstance* instance, QWidget* parent) :
                                      : tr("尚未保存"));
         }
         if (m_notePreviewToggle->isChecked())
-            m_notePreview->setMarkdown(text);
+            text::setMarkdownDocument(m_notePreview->document(), text, false);
     });
     connect(m_notePreviewToggle, &QPushButton::toggled, this, [this](bool on) {
         m_noteEdit->setVisible(!on);
         m_notePreview->setVisible(on);
         if (on)
-            m_notePreview->setMarkdown(m_noteEdit->toPlainText());
+            text::setMarkdownDocument(m_notePreview->document(), m_noteEdit->toPlainText(), false);
     });
     connect(m_noteSave, &QPushButton::clicked, this, [this] {
         m_notes.note = m_noteEdit->toPlainText();
@@ -291,6 +293,7 @@ MapInstancePage::MapInstancePage(MinecraftInstance* instance, QWidget* parent) :
 
     m_notice = new QLabel(this);
     m_notice->setWordWrap(true);
+    m_notice->setStyleSheet(QStringLiteral("color: %1;").arg(ui::noticeColorName()));
     m_notice->setVisible(false);
     mineLayout->addWidget(m_notice);
 
@@ -370,6 +373,7 @@ MapInstancePage::MapInstancePage(MinecraftInstance* instance, QWidget* parent) :
     }
 
     reload();
+    m_skipFirstOpenReload = true;
 }
 
 QString MapInstancePage::displayName() const
@@ -392,7 +396,11 @@ bool MapInstancePage::shouldDisplay() const
 
 void MapInstancePage::openedImpl()
 {
-    reload();
+    if (m_skipFirstOpenReload) {
+        m_skipFirstOpenReload = false;
+    } else {
+        reload();
+    }
     // 「启动」页的值可能被别的路径改过（实例设置页、全局设置），每次进页面重新读一次
     if (m_launchSettings != nullptr)
         m_launchSettings->loadSettings();
@@ -511,7 +519,7 @@ QWidget* MapInstancePage::buildAboutPage()
     m_aboutLayout->addWidget(ui::makeCard(m_aboutPage, QString(), &descBody));
     m_aboutState = new QLabel(m_aboutPage);
     m_aboutState->setWordWrap(true);
-    m_aboutState->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
+    m_aboutState->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     m_aboutState->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_aboutState->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     descBody->addWidget(m_aboutState);
@@ -594,12 +602,14 @@ QWidget* MapInstancePage::buildReviewsPage()
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    auto* body = new QWidget(scroll);
-    m_reviewsLayout = new QVBoxLayout(body);
+    ui::applyOverlayScrollBar(scroll);
+    m_reviewsBody = new QWidget(scroll);
+    m_reviewsBody->setStyleSheet(ui::cardStyle());
+    m_reviewsLayout = new QVBoxLayout(m_reviewsBody);
     m_reviewsLayout->setContentsMargins(0, 0, ui::kSpaceS, 0);
     m_reviewsLayout->setSpacing(ui::kSpaceM);
     m_reviewsLayout->addStretch(1);
-    scroll->setWidget(body);
+    scroll->setWidget(m_reviewsBody);
     outer->addWidget(scroll, 1);
 
     m_reviewsMore = new QPushButton(tr("加载更多评论"), m_reviewsPage);
@@ -640,11 +650,17 @@ void MapInstancePage::ensureHallApi()
                 m_reviewsMore->setEnabled(true);
                 m_reviewsShown += rows.size();
 
+                if (m_reviewsBody != nullptr)
+                    m_reviewsBody->setUpdatesEnabled(false);
+                QWidget* cardParent = m_reviewsBody != nullptr ? m_reviewsBody : m_reviewsPage;
                 for (const auto& review : rows) {
                     // 与大厅详情共用同一张卡片，样式不会各走各的
-                    auto* card = makeReviewCard(m_reviewsPage, review);
+                    auto* card = makeReviewCard(cardParent, review);
                     m_reviewsLayout->insertWidget(m_reviewsLayout->count() - 1, card);
                 }
+                m_reviewsLayout->activate();
+                if (m_reviewsBody != nullptr)
+                    m_reviewsBody->setUpdatesEnabled(true);
 
                 m_reviewsState->setText(totalKnown && total >= 0
                                             ? tr("站上共 %1 条评论，已显示 %2 条。").arg(total).arg(m_reviewsShown)
@@ -918,8 +934,6 @@ void MapInstancePage::reload()
     }
     m_notice->setText(notices.join(QStringLiteral("\n\n")));
     m_notice->setVisible(!notices.isEmpty());
-    // 颜色跟随主题：深色底下用 #c62828 几乎读不出来
-    m_notice->setStyleSheet(QStringLiteral("color: %1;").arg(ui::noticeColorName()));
 
     // 大厅联动：关联存在就拉那两张图；没有就给出"可能是哪张"的建议
     m_link = MapHallLink::load(m_instance->instanceRoot());
@@ -1035,7 +1049,7 @@ void MapInstancePage::applyNotesToUi()
     }
     m_noteCount->setText(tr("%1 / %2").arg(m_notes.note.size()).arg(MapNotes::MAX_NOTE));
     if (m_notePreviewToggle->isChecked())
-        m_notePreview->setMarkdown(m_notes.note);
+        text::setMarkdownDocument(m_notePreview->document(), m_notes.note, false);
     m_noteSave->setEnabled(false);
     m_noteState->setText(m_notes.updatedAt.isValid()
                              ? tr("上次编辑 · %1")

@@ -23,10 +23,13 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QStringDecoder>
+#include <QTextDocument>
 #include <QTextLayout>
 #include <QTextOption>
 
 #include <algorithm>
+
+#include "MapTheme.h"
 
 namespace maps::text {
 
@@ -154,7 +157,140 @@ QString markdownToPlainSummary(const QString& markdown)
             parts.append(line);
     }
 
-    return parts.join(QStringLiteral(" · "));
+    return parts.join(QLatin1Char('\n'));
+}
+
+QString normalizeMarkdownForDisplay(const QString& markdown)
+{
+    if (markdown.isEmpty())
+        return {};
+
+    QString normalized = markdown;
+    normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    normalized.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+
+    static const QRegularExpression fenceOpen(QStringLiteral("^(`{3,}|~{3,})"));
+    static const QRegularExpression heading(QStringLiteral("^#{1,6}(?:\\s|$)"));
+    static const QRegularExpression horizontalRule(QStringLiteral("^(?:[-*_]\\s*){3,}$"));
+    static const QRegularExpression unorderedList(QStringLiteral("^[-*+]\\s+"));
+    static const QRegularExpression orderedList(QStringLiteral("^\\d+[.)]\\s+"));
+    static const QRegularExpression setextUnderline(QStringLiteral("^(?:=+|-+)$"));
+    static const QRegularExpression tableSeparator(QStringLiteral("^\\|?\\s*:?-{3,}:?\\s*(?:\\|\\s*:?-{3,}:?\\s*)+\\|?$"));
+
+    const QStringList lines = normalized.split(QLatin1Char('\n'));
+    QStringList out;
+    out.reserve(lines.size());
+
+    bool inFence = false;
+    QChar fenceChar;
+    int fenceLen = 0;
+
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        QString line = lines.at(i);
+        const QString trimmed = line.trimmed();
+
+        const auto fenceMatch = fenceOpen.match(trimmed);
+        if (fenceMatch.hasMatch()) {
+            const QString marker = fenceMatch.captured(1);
+            if (!inFence) {
+                inFence = true;
+                fenceChar = marker.at(0);
+                fenceLen = static_cast<int>(marker.size());
+                out.append(line);
+                continue;
+            }
+            if (marker.at(0) == fenceChar && marker.size() >= fenceLen &&
+                trimmed.mid(marker.size()).trimmed().isEmpty()) {
+                inFence = false;
+                out.append(line);
+                continue;
+            }
+        }
+
+        if (inFence || i + 1 >= lines.size()) {
+            out.append(line);
+            continue;
+        }
+
+        const QString nextTrimmed = lines.at(i + 1).trimmed();
+        if (trimmed.isEmpty() || nextTrimmed.isEmpty()) {
+            out.append(line);
+            continue;
+        }
+
+        const bool currentIsQuote = trimmed.startsWith(QLatin1Char('>'));
+        const bool nextIsQuote = nextTrimmed.startsWith(QLatin1Char('>'));
+        const bool currentIsTable = trimmed.startsWith(QLatin1Char('|')) ||
+                                    (trimmed.contains(QLatin1Char('|')) && tableSeparator.match(nextTrimmed).hasMatch());
+        const bool currentIsBlock = heading.match(trimmed).hasMatch() ||
+                                    horizontalRule.match(trimmed).hasMatch() ||
+                                    currentIsTable;
+        const bool nextStartsBlock = heading.match(nextTrimmed).hasMatch() ||
+                                     fenceOpen.match(nextTrimmed).hasMatch() ||
+                                     horizontalRule.match(nextTrimmed).hasMatch() ||
+                                     unorderedList.match(nextTrimmed).hasMatch() ||
+                                     orderedList.match(nextTrimmed).hasMatch() ||
+                                     setextUnderline.match(nextTrimmed).hasMatch() ||
+                                     nextTrimmed.startsWith(QLatin1Char('|')) ||
+                                     (nextIsQuote && !currentIsQuote);
+
+        if (!currentIsBlock && !nextStartsBlock && !line.endsWith(QLatin1String("  ")) && !line.endsWith(QLatin1Char('\\')))
+            line += QLatin1String("  ");
+
+        out.append(line);
+    }
+
+    return out.join(QLatin1Char('\n'));
+}
+
+QString markdownStyleSheet(bool compact)
+{
+    const bool dark = ui::isDarkTheme();
+    const QString muted = ui::mutedTextColor().name();
+    const QString link = ui::tagColor().name();
+    const QString codeBg = dark ? QStringLiteral("#2c313a") : QStringLiteral("#eef0f3");
+    const QString border = dark ? QStringLiteral("#464b54") : QStringLiteral("#d0d4da");
+    const QString quoteColor = muted;
+
+    if (compact) {
+        return QStringLiteral(
+                   "p { margin-top: 0px; margin-bottom: 3px; }"
+                   "h1, h2, h3, h4, h5, h6 { font-weight: 600; margin-top: 2px; margin-bottom: 3px; }"
+                   "h1 { font-size: 112%; } h2 { font-size: 106%; } h3, h4, h5, h6 { font-size: 100%; }"
+                   "ul, ol { margin-top: 0px; margin-bottom: 3px; }"
+                   "li { margin-bottom: 1px; }"
+                   "blockquote { color: %1; margin-top: 2px; margin-bottom: 3px; margin-left: 8px; }"
+                   "code { font-family: Consolas, 'Cascadia Mono', monospace; background-color: %2; }"
+                   "pre { font-family: Consolas, 'Cascadia Mono', monospace; background-color: %2; margin: 3px 0px; padding: 4px 6px; }"
+                   "a { color: %3; text-decoration: none; }"
+                   "table { border-collapse: collapse; margin: 3px 0px; }"
+                   "th, td { border: 1px solid %4; padding: 2px 4px; }")
+            .arg(quoteColor, codeBg, link, border);
+    }
+
+    return QStringLiteral(
+               "p { margin-top: 0px; margin-bottom: 6px; }"
+               "h1, h2, h3, h4, h5, h6 { font-weight: 600; margin-top: 8px; margin-bottom: 4px; }"
+               "h1 { font-size: 130%; } h2 { font-size: 118%; } h3 { font-size: 108%; } h4, h5, h6 { font-size: 100%; }"
+               "ul, ol { margin-top: 2px; margin-bottom: 6px; }"
+               "li { margin-bottom: 2px; }"
+               "blockquote { color: %1; margin-top: 4px; margin-bottom: 6px; margin-left: 10px; }"
+               "code { font-family: Consolas, 'Cascadia Mono', monospace; background-color: %2; }"
+               "pre { font-family: Consolas, 'Cascadia Mono', monospace; background-color: %2; margin: 4px 0px 6px 0px; padding: 6px 8px; }"
+               "a { color: %3; text-decoration: none; }"
+               "table { border-collapse: collapse; margin: 4px 0px 6px 0px; }"
+               "th, td { border: 1px solid %4; padding: 3px 6px; }")
+        .arg(quoteColor, codeBg, link, border);
+}
+
+void setMarkdownDocument(QTextDocument* document, const QString& markdown, bool compact)
+{
+    if (document == nullptr)
+        return;
+
+    document->setDocumentMargin(compact ? 0.0 : 4.0);
+    document->setDefaultStyleSheet(markdownStyleSheet(compact));
+    document->setMarkdown(normalizeMarkdownForDisplay(markdown), QTextDocument::MarkdownDialectGitHub);
 }
 
 QString elideToLines(const QString& text, const QFont& font, int width, int maxLines)

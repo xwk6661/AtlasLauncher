@@ -306,23 +306,41 @@ QPixmap withBezel(const QPixmap& pixmap, BezelStyle style, bool force)
     if (pixmap.isNull())
         return pixmap;
 
+    // 主网格每次重绘都会调用 withBezel：按原图 cacheKey + 样式 + force 缓存结果，
+    // 避免每帧重复执行 toImage / 逐像素扫描 / QPainter 描边 / fromImage。
+    const QString cacheKey = QStringLiteral("atlas:bezel:%1:%2:%3:%4")
+                                 .arg(pixmap.cacheKey())
+                                 .arg(static_cast<int>(style))
+                                 .arg(force ? 1 : 0)
+                                 .arg(qRound(pixmap.devicePixelRatio() * 100));
+    QPixmap cached;
+    if (QPixmapCache::find(cacheKey, &cached))
+        return cached;
+
     const QImage source = pixmap.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
     const int w = source.width();
     const int h = source.height();
-    if (w < 8 || h < 8)
+    if (w < 8 || h < 8) {
+        QPixmapCache::insert(cacheKey, pixmap);
         return pixmap;
+    }
 
     const QRect content = contentRect(source);
-    if (content.isEmpty())
+    if (content.isEmpty()) {
+        QPixmapCache::insert(cacheKey, pixmap);
         return pixmap;
+    }
 
     /**
      * 自动判据只对"明显铺满画布的图片"生效；玩家在「更改图标 → 外轮廓」里**手选**过的，
      * 一律照办（force）。否则会出现"菜单里选了、画面没变化"——盘灵古域那张封面边缘是
      * 半透明羽化，自动判据永远认不出来（2026-11-28 反馈）。
+     * 直接复用已转换的 source 与 content，不再二次调用 pixmap.toImage() 与 contentRect()。
      */
-    if (!force && !isFullBleed(pixmap))
+    if (!force && (content.width() * 10 < w * 9 || content.height() * 10 < h * 9 || !edgeIsOpaque(source, content))) {
+        QPixmapCache::insert(cacheKey, pixmap);
         return pixmap;
+    }
 
     // 两条线：外线压暗、内线提亮。既定配色用固定的黑白；
     // 「跟随边缘色」用图标外圈一圈的平均色，同色系深浅，观感接近地图作者画的彩色描边。
@@ -373,6 +391,7 @@ QPixmap withBezel(const QPixmap& pixmap, BezelStyle style, bool force)
 
     QPixmap result = QPixmap::fromImage(framed);
     result.setDevicePixelRatio(pixmap.devicePixelRatio());
+    QPixmapCache::insert(cacheKey, result);
     return result;
 }
 
