@@ -115,21 +115,22 @@ auto ExtractZipTask::extractZip() -> Result<>
 
             const QString cleanTargetPath = QDir::cleanPath(target_file_path);
 #ifdef Q_OS_WIN
-            const bool insideRoot = (cleanTargetPath.compare(cleanRoot, Qt::CaseInsensitive) == 0) ||
-                                    cleanTargetPath.startsWith(rootPrefix, Qt::CaseInsensitive);
+            constexpr Qt::CaseSensitivity kFsCase = Qt::CaseInsensitive;
 #else
-            const bool insideRoot = (cleanTargetPath == cleanRoot) || cleanTargetPath.startsWith(rootPrefix, Qt::CaseSensitive);
+            constexpr Qt::CaseSensitivity kFsCase = Qt::CaseSensitive;
 #endif
-            if (!insideRoot || !target_top_dir.isParentOf(QUrl::fromLocalFile(cleanTargetPath))) {
+            const bool isRootEntry = (cleanTargetPath.compare(cleanRoot, kFsCase) == 0);
+            const bool insideRoot = isRootEntry || cleanTargetPath.startsWith(rootPrefix, kFsCase);
+            if (!insideRoot || (!isRootEntry && !target_top_dir.isParentOf(QUrl::fromLocalFile(cleanTargetPath)))) {
                 return std::unexpected(tr("Extracting %1 was cancelled, because it was effectively outside of the target path %2")
                                            .arg(relative_file_name, target));
             }
 
-            // Probe existing ancestor directories for symlinks before creating directories
-            QString probe = QFileInfo(cleanTargetPath).path();
-            while (!probe.isEmpty() && probe != cleanRoot) {
+            // Probe leaf target and existing ancestor directories for symlinks before creating directories
+            QString probe = cleanTargetPath;
+            while (!probe.isEmpty() && probe.compare(cleanRoot, kFsCase) != 0) {
                 const QFileInfo fi(probe);
-                if (fi.exists() && fi.isSymLink()) {
+                if (fi.isSymLink()) {
                     return std::unexpected(tr("Extracting %1 was cancelled, because it was effectively outside of the target path %2")
                                                .arg(original_name, target));
                 }
@@ -139,13 +140,15 @@ auto ExtractZipTask::extractZip() -> Result<>
                 probe = parent;
             }
 
+            const bool existedBefore = QFileInfo::exists(target_file_path);
             // only create the folder if is not outside
             FS::ensureFilePathExists(target_file_path);
 
             if (const auto writeResult = f->writeFile(ext, target_file_path, target, false, &cumulativeBytes, kMaxTotalExtractBytes); !writeResult) {
                 return std::unexpected(tr("Failed to extract file %1 to %2: %3").arg(original_name, target_file_path, writeResult.error()));
             }
-            extracted.append(target_file_path);
+            if (!existedBefore)
+                extracted.append(target_file_path);
 
             qDebug() << "Extracted file" << relative_file_name << "to" << target_file_path;
             return {};

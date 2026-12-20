@@ -22,6 +22,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSet>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -257,8 +258,25 @@ void OptiFineDialog::onListReply(QNetworkReply* reply, int attempt)
         build.filename = object.value(QStringLiteral("filename")).toString().trimmed();
         if (build.filename.isEmpty())
             continue;
-        // 安全校验：只接受纯文件名，拒绝路径分隔符、目录穿越、盘符/ADS 与非法控制字符
-        if (build.filename.contains(QLatin1Char('/')) || build.filename.contains(QLatin1Char('\\')) ||
+        // 安全校验：只接受纯文件名，拒绝路径分隔符、目录穿越、盘符/ADS、控制字符与 Windows 保留设备名
+        static const QSet<QString> kReservedNames = {
+            QStringLiteral("CON"),  QStringLiteral("PRN"),  QStringLiteral("AUX"),  QStringLiteral("NUL"),
+            QStringLiteral("COM1"), QStringLiteral("COM2"), QStringLiteral("COM3"), QStringLiteral("COM4"),
+            QStringLiteral("COM5"), QStringLiteral("COM6"), QStringLiteral("COM7"), QStringLiteral("COM8"),
+            QStringLiteral("COM9"), QStringLiteral("LPT1"), QStringLiteral("LPT2"), QStringLiteral("LPT3"),
+            QStringLiteral("LPT4"), QStringLiteral("LPT5"), QStringLiteral("LPT6"), QStringLiteral("LPT7"),
+            QStringLiteral("LPT8"), QStringLiteral("LPT9"),
+        };
+        bool hasControlChar = false;
+        for (const QChar ch : build.filename) {
+            if (ch.unicode() < 0x20 || ch.unicode() == 0x7F) {
+                hasControlChar = true;
+                break;
+            }
+        }
+        const QString stemUpper = build.filename.section(QLatin1Char('.'), 0, 0).toUpper();
+        if (hasControlChar || kReservedNames.contains(stemUpper) ||
+            build.filename.contains(QLatin1Char('/')) || build.filename.contains(QLatin1Char('\\')) ||
             build.filename.contains(QLatin1Char(':')) || build.filename.contains(QLatin1String("..")) ||
             build.filename.endsWith(QLatin1Char('.')) || build.filename.endsWith(QLatin1Char(' ')) ||
             !(build.filename.endsWith(QLatin1String(".jar"), Qt::CaseInsensitive) ||

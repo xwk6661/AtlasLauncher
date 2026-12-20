@@ -150,8 +150,8 @@ static int copy_data(struct archive* ar,
             return (r);
         }
         const qint64 chunkBytes = static_cast<qint64>(size);
-        if (chunkBytes > kMaxSingleEntryBytes - totalWritten) {
-            qCritical() << "Archive entry exceeded maximum allowed decompressed size:" << kMaxSingleEntryBytes;
+        if (chunkBytes > kMaxSingleEntryBytes - totalWritten || offset < 0 || offset > kMaxSingleEntryBytes - chunkBytes) {
+            qCritical() << "Archive entry exceeded maximum allowed decompressed size or sparse offset:" << kMaxSingleEntryBytes;
             return ARCHIVE_FATAL;
         }
         if (cumulativeBytes != nullptr && maxTotalBytes > 0) {

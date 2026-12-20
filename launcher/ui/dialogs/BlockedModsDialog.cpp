@@ -72,8 +72,12 @@ BlockedModsDialog::BlockedModsDialog(QWidget* parent, const QString& title, cons
     this->setWindowTitle(title);
     m_ui->labelDescription->setText(text);
 
-    // force all URL handling as external
-    connect(m_ui->textBrowserWatched, &QTextBrowser::anchorClicked, this, [](const QUrl& url) { QDesktopServices::openUrl(url); });
+    // force all URL handling as external (http/https only)
+    connect(m_ui->textBrowserWatched, &QTextBrowser::anchorClicked, this, [](const QUrl& url) {
+        const QString scheme = url.scheme().toLower();
+        if (url.isValid() && (scheme == QLatin1String("http") || scheme == QLatin1String("https")))
+            QDesktopServices::openUrl(url);
+    });
 
     setAcceptDrops(true);
 
@@ -127,7 +131,10 @@ void BlockedModsDialog::openAll(bool missingOnly)
 {
     for (auto& mod : m_mods) {
         if (!missingOnly || !mod.matched) {
-            QDesktopServices::openUrl(mod.websiteUrl);
+            const QUrl targetUrl(mod.websiteUrl);
+            const QString scheme = targetUrl.scheme().toLower();
+            if (targetUrl.isValid() && (scheme == QLatin1String("http") || scheme == QLatin1String("https")))
+                QDesktopServices::openUrl(targetUrl);
         }
     }
 }

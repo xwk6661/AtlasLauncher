@@ -299,16 +299,25 @@ bool writeIndexObjectUnlocked(const QString& path, const QJsonObject& root)
 
 }  // namespace
 
-QJsonObject readIndexObject(const QString& path)
+QJsonObject readIndexObjectWithStatus(const QString& path, bool* lockedOk)
 {
     QMutexLocker lock(&g_indexFileMutex);
     QLockFile fileLock(path + QStringLiteral(".lock"));
     fileLock.setStaleLockTime(30000);
     if (!fileLock.tryLock(5000)) {
         qWarning() << "MapLibrary: 获取跨进程索引读锁超时:" << path;
+        if (lockedOk != nullptr)
+            *lockedOk = false;
         return {};
     }
+    if (lockedOk != nullptr)
+        *lockedOk = true;
     return readIndexObjectUnlocked(path);
+}
+
+QJsonObject readIndexObject(const QString& path)
+{
+    return readIndexObjectWithStatus(path, nullptr);
 }
 
 bool writeIndexObject(const QString& path, const QJsonObject& root)
@@ -355,9 +364,14 @@ using library_detail::writeIndexObject;
 
 void MapLibrary::reload()
 {
+    bool lockedOk = false;
+    const QJsonObject nextRoot = library_detail::readIndexObjectWithStatus(indexPath(), &lockedOk);
+    if (!lockedOk)
+        return;  // 读锁超时时保留现有内存视图，避免界面误变空
+
     const QString dir = libraryDir();
     m_items.clear();
-    m_root = readIndexObject(indexPath());
+    m_root = nextRoot;
     m_loadedFiles.clear();
     m_loadedCategories.clear();
     for (const auto& val : m_root.value("entries").toArray()) {
@@ -366,7 +380,7 @@ void MapLibrary::reload()
             m_loadedFiles.insert(fileKey);
     }
     for (const auto& val : m_root.value("categories").toArray()) {
-        const QString catId = val.toObject().value("id").toString();
+        const QString catId = val.toObject().value("id").toString().trimmed().toLower();
         if (!catId.isEmpty())
             m_loadedCategories.insert(catId);
     }
@@ -881,7 +895,7 @@ bool MapLibrary::saveIndex()
         }
         for (const auto& value : diskRoot.value("categories").toArray()) {
             const auto catObj = value.toObject();
-            const QString id = catObj.value("id").toString();
+            const QString id = catObj.value("id").toString().trimmed().toLower();
             if (!id.isEmpty() && !writtenCats.contains(id) && !m_loadedCategories.contains(id)) {
                 categoriesArray.append(catObj);
                 writtenCats.insert(id);

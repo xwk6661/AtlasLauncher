@@ -236,12 +236,13 @@ Result<QStringList> extractSubDir(ArchiveReader* zip, const QString& subdir, con
             const QString cleanTargetPath = QDir::cleanPath(target_file_path);
             const QString rootPrefix = cleanRoot.endsWith(QLatin1Char('/')) ? cleanRoot : (cleanRoot + QLatin1Char('/'));
 #ifdef Q_OS_WIN
-            const bool insideRoot = (cleanTargetPath.compare(cleanRoot, Qt::CaseInsensitive) == 0) ||
-                                    cleanTargetPath.startsWith(rootPrefix, Qt::CaseInsensitive);
+            constexpr Qt::CaseSensitivity kFsCase = Qt::CaseInsensitive;
 #else
-            const bool insideRoot = (cleanTargetPath == cleanRoot) || cleanTargetPath.startsWith(rootPrefix, Qt::CaseSensitive);
+            constexpr Qt::CaseSensitivity kFsCase = Qt::CaseSensitive;
 #endif
-            if (!insideRoot || !target_top_dir.isParentOf(QUrl::fromLocalFile(cleanTargetPath))) {
+            const bool isRootEntry = (cleanTargetPath.compare(cleanRoot, kFsCase) == 0);
+            const bool insideRoot = isRootEntry || cleanTargetPath.startsWith(rootPrefix, kFsCase);
+            if (!insideRoot || (!isRootEntry && !target_top_dir.isParentOf(QUrl::fromLocalFile(cleanTargetPath)))) {
                 return std::unexpected{ QString("Extracting %1 was cancelled, because it was effectively outside of the target path %2")
                                             .arg(relative_file_name, target) };
             }

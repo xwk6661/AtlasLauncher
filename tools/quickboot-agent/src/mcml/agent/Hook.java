@@ -359,12 +359,7 @@ public final class Hook {
             System.exit(status);
         } catch (Throwable ignored) {}
 
-        // 4. 若 System.exit 被 SecurityManager 拦截，再回落到 Runtime.halt
-        try {
-            Runtime.getRuntime().halt(status);
-        } catch (Throwable ignored) {}
-
-        // 5. 直接 Runtime.halt 最终兜底
+        // 4. 若 System.exit 被 SecurityManager 拦截，回落到 Runtime.halt 兜底
         try {
             Runtime.getRuntime().halt(status);
         } catch (Throwable ignored) {}

@@ -388,10 +388,11 @@ class MapDiagnosticsTest : public QObject {
         QFile logFile(QDir(logDir).filePath(QStringLiteral("Atlas-0.log")));
         QVERIFY(logFile.open(QIODevice::WriteOnly));
         logFile.write(
-            "{\"accessToken\": \"json_tok_abc\", \"password\": \"my secret pass\"}\n"
+            "{\"accessToken\": \"json_tok_abc\", \"password\": \"my \\\"escaped\\\" secret\"}\n"
+            "{'refresh_token': 'single_quoted_tok'}\n"
             "Cookie: session=cookie_val_xyz\n"
             "JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMTIzIn0.sig_secret_999\n"
-            "Args: --username StevePlayer --uuid 1234567890abcdef\n");
+            "Args: --username StevePlayer --uuid=1234567890abcdef\n");
         logFile.close();
 
         maps::MapDiagnostics::Input input;
@@ -407,7 +408,8 @@ class MapDiagnosticsTest : public QObject {
         }
         const QString logText = QString::fromUtf8(logPayload);
         QVERIFY(!logText.contains(QStringLiteral("json_tok_abc")));
-        QVERIFY(!logText.contains(QStringLiteral("my secret pass")));
+        QVERIFY(!logText.contains(QStringLiteral("escaped")));
+        QVERIFY(!logText.contains(QStringLiteral("single_quoted_tok")));
         QVERIFY(!logText.contains(QStringLiteral("cookie_val_xyz")));
         QVERIFY(!logText.contains(QStringLiteral("sig_secret_999")));
         QVERIFY(!logText.contains(QStringLiteral("StevePlayer")));

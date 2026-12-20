@@ -573,7 +573,18 @@ auto Request::handleRedirect() -> bool
         qCDebug(m_logCat) << getUid().toString() << "Location header:" << redirect;
     }
 
-    m_url = QUrl(redirect.toString());
+    QUrl resolved = redirect.isRelative() ? m_reply->url().resolved(redirect) : redirect;
+    const QString prevScheme = m_reply->url().scheme().toLower();
+    const QString nextScheme = resolved.scheme().toLower();
+    if (!resolved.isValid() || (nextScheme != QLatin1String("http") && nextScheme != QLatin1String("https")) ||
+        (prevScheme == QLatin1String("https") && nextScheme == QLatin1String("http"))) {
+        qCWarning(m_logCat) << getUid().toString() << "Rejected unsafe redirect URL:" << resolved.toString();
+        m_sink->abort();
+        emitFailed(tr("Unsafe redirect"));
+        return true;
+    }
+
+    m_url = resolved;
     qCDebug(m_logCat) << getUid().toString() << "Following redirect to" << m_url.toString();
     if (++m_redirectCount > 10) {
         qCWarning(m_logCat) << getUid().toString() << "Too many redirects for" << m_url.toString();
@@ -689,6 +700,7 @@ auto Request::tryNetworkRetry(QNetworkReply::NetworkError error) -> bool
 
     if (mirrorHttpFallback) {
         m_fellBackToOfficial = true;
+        m_networkRetryCount = 0;  // 镜像直接 404/5xx 回落官方源时同样给满重试预算
         m_retryBaseUrl = m_officialUrl;
         qCWarning(m_logCat) << getUid().toString() << "Mirror returned HTTP" << status
                             << "- falling back immediately to the official source:" << m_retryBaseUrl.toString();

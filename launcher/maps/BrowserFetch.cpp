@@ -368,14 +368,13 @@ go();
     m_killTimer->start(60000);
     QProcess* proc = m_proc;
 
-    connect(m_proc, &QProcess::finished, this, [this, remaining, proc, profileDir](int code, QProcess::ExitStatus status) {
+    connect(m_proc, &QProcess::finished, this, [this, remaining, proc](int code, QProcess::ExitStatus status) {
         m_killTimer->stop();
         if (m_proc == nullptr || m_proc != proc)
             return;
 
         const QByteArray out = m_proc->readAllStandardOutput();
         const QString err = QString::fromLocal8Bit(m_proc->readAllStandardError());
-        Q_UNUSED(profileDir)
         cleanup();
 
         const auto payload = extractPre(out);
