@@ -304,7 +304,10 @@ QJsonObject readIndexObject(const QString& path)
     QMutexLocker lock(&g_indexFileMutex);
     QLockFile fileLock(path + QStringLiteral(".lock"));
     fileLock.setStaleLockTime(30000);
-    fileLock.tryLock(5000);
+    if (!fileLock.tryLock(5000)) {
+        qWarning() << "MapLibrary: 获取跨进程索引读锁超时:" << path;
+        return {};
+    }
     return readIndexObjectUnlocked(path);
 }
 
@@ -829,25 +832,59 @@ bool MapLibrary::saveIndex()
     const bool ok = library_detail::updateIndexObject(indexPath(), [this, &updatedRoot](QJsonObject& diskRoot) -> bool {
         // 先以磁盘最新条目为基底，避免并发写入的新增字段/条目被旧内存快照覆盖
         QHash<QString, QJsonObject> previous;
+        QSet<QString> knownAtLoad;
         for (const auto& value : m_root.value("entries").toArray()) {
             const auto object = value.toObject();
-            previous.insert(object.value("file").toString(), object);
+            const QString fileKey = object.value("file").toString();
+            previous.insert(fileKey, object);
+            if (!fileKey.isEmpty())
+                knownAtLoad.insert(fileKey);
         }
+        QList<QJsonObject> diskEntries;
         for (const auto& value : diskRoot.value("entries").toArray()) {
             const auto object = value.toObject();
-            previous.insert(object.value("file").toString(), object);
+            const QString fileKey = object.value("file").toString();
+            previous.insert(fileKey, object);
+            diskEntries.append(object);
         }
 
         QJsonArray entries;
-        for (const auto& item : m_items)
+        QSet<QString> writtenFiles;
+        for (const auto& item : m_items) {
             entries.append(itemToJson(item, previous.value(item.file)));
+            writtenFiles.insert(item.file);
+        }
+        // 保留其他进程/路径在上次加载后新增的磁盘条目，防止并发写入被静默覆盖
+        for (const auto& diskObj : diskEntries) {
+            const QString fileKey = diskObj.value("file").toString();
+            if (!fileKey.isEmpty() && !writtenFiles.contains(fileKey) && !knownAtLoad.contains(fileKey)) {
+                entries.append(diskObj);
+                writtenFiles.insert(fileKey);
+            }
+        }
 
+        QSet<QString> knownCatsAtLoad;
+        for (const auto& value : m_root.value("categories").toArray()) {
+            const QString id = value.toObject().value("id").toString();
+            if (!id.isEmpty())
+                knownCatsAtLoad.insert(id);
+        }
         QJsonArray categoriesArray;
+        QSet<QString> writtenCats;
         for (const auto& cat : m_categories) {
             QJsonObject catObj;
             catObj.insert("id", cat.id);
             catObj.insert("name", cat.name);
             categoriesArray.append(catObj);
+            writtenCats.insert(cat.id);
+        }
+        for (const auto& value : diskRoot.value("categories").toArray()) {
+            const auto catObj = value.toObject();
+            const QString id = catObj.value("id").toString();
+            if (!id.isEmpty() && !writtenCats.contains(id) && !knownCatsAtLoad.contains(id)) {
+                categoriesArray.append(catObj);
+                writtenCats.insert(id);
+            }
         }
 
         diskRoot.insert("schema", 1);

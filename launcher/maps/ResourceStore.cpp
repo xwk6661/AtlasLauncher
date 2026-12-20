@@ -139,11 +139,17 @@ QStringList ResourceStore::apply(const QString& sharedRoot, bool move, const Pro
 
     auto* app = APPLICATION_DYN;
     const QString data = QDir::cleanPath(app != nullptr ? app->dataRoot() : QDir::currentPath());
-    if (shared.isEmpty() || shared == data)
+#ifdef Q_OS_WIN
+    constexpr Qt::CaseSensitivity kPathCase = Qt::CaseInsensitive;
+#else
+    constexpr Qt::CaseSensitivity kPathCase = Qt::CaseSensitive;
+#endif
+    if (shared.isEmpty() || shared.compare(data, kPathCase) == 0)
         return errors;  // 空 = 用数据目录，什么都不用做
 
     // 共享目录放在数据目录里面会把自己搬进自己
-    if (shared.startsWith(data + QLatin1Char('/'))) {
+    const QString dataPrefix = data.endsWith(QLatin1Char('/')) ? data : (data + QLatin1Char('/'));
+    if (shared.startsWith(dataPrefix, kPathCase)) {
         errors << QObject::tr("共享资源目录不能放在数据目录里");
         return errors;
     }

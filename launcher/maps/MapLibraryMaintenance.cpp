@@ -242,6 +242,15 @@ bool MapLibrary::removeItems(const QStringList& files, QString* error)
             continue;
         const QString path = FS::PathCombine(dir, item.file);
         if (QFile::exists(path) && !QFile::remove(path)) {
+            if (!removed.isEmpty()) {
+                const QSet<QString> partialDrop(removed.begin(), removed.end());
+                for (int i = m_items.size() - 1; i >= 0; --i) {
+                    if (partialDrop.contains(m_items.at(i).file))
+                        m_items.removeAt(i);
+                }
+                saveIndex();
+                emit changed();
+            }
             if (error != nullptr)
                 *error = QCoreApplication::translate("MapLibrary", "删不掉文件：%1").arg(QDir::toNativeSeparators(path));
             return false;
