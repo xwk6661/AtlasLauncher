@@ -289,6 +289,9 @@ auto FileSink::beginParallel(qint64 totalSize) -> Result<>
     m_resumeFrom = 0;
     m_rangeRequested = false;
     m_wroteAnyData = false;
+    // init() 阶段可能已把旧 .part 前缀喂入校验器；切到全新 .part.parallel 时必须重置校验器，
+    // 否则 finalize() 重喂整份新文件会得到“旧前缀 + 新文件”的错误哈希。
+    initAllValidators();
     m_partFile.seek(0);
     return {};
 }

@@ -216,8 +216,12 @@ QString MapRepository::importIntoLibrary(const QString& archivePath)
                 QFile::remove(source.absoluteFilePath());
             return target;
         }
-        const QString suffix = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+        const QString suffix = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz"));
         target = FS::PathCombine(dir, QStringLiteral("%1-%2.%3").arg(source.completeBaseName(), suffix, source.suffix()));
+        for (int attempt = 1; QFile::exists(target) && attempt < 1000; ++attempt) {
+            target = FS::PathCombine(
+                dir, QStringLiteral("%1-%2-%3.%4").arg(source.completeBaseName(), suffix, QString::number(attempt), source.suffix()));
+        }
     }
 
     /**

@@ -45,6 +45,20 @@ class GZipTest : public QObject {
             fib(prev, cur);
         } while (cur < size);
     }
+
+    void unzipRejectsOutputOverLimit()
+    {
+        const QByteArray payload(4096, 'A');
+        QByteArray compressed;
+        QVERIFY(GZip::zip(payload, compressed));
+
+        QByteArray out;
+        QVERIFY(!GZip::unzip(compressed, out, 512));
+        QVERIFY(out.isEmpty());
+
+        QVERIFY(GZip::unzip(compressed, out, 4096));
+        QCOMPARE(out, payload);
+    }
 };
 
 QTEST_GUILESS_MAIN(GZipTest)

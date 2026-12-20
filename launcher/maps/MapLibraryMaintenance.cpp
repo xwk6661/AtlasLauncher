@@ -334,6 +334,13 @@ QString sanitizeFileBase(QString name)
         name.chop(1);
     if (name.size() > 120)
         name = name.left(120).trimmed();
+    const QString upper = name.section(QLatin1Char('.'), 0, 0).toUpper();
+    if (upper == QLatin1String("CON") || upper == QLatin1String("PRN") || upper == QLatin1String("AUX") ||
+        upper == QLatin1String("NUL") ||
+        (upper.size() == 4 && (upper.startsWith(QLatin1String("COM")) || upper.startsWith(QLatin1String("LPT"))) &&
+         upper.at(3) >= QLatin1Char('1') && upper.at(3) <= QLatin1Char('9'))) {
+        name.prepend(QLatin1Char('_'));
+    }
     return name;
 }
 

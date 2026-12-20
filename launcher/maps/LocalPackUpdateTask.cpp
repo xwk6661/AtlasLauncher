@@ -180,16 +180,78 @@ PackLayout detectPackLayout(const QString& extractedRoot)
  * 所有文件覆盖与旧文件删除前都先在临时目录留存备份，写入新文件时先写同目录临时文件再改名替换。
  * 只要中途出现错误或用户取消，析构时自动逆序回滚全部改动，避免实例停留在半旧半新的损坏状态。
  */
+constexpr auto kTxDirName = ".atlas-pack-update-tx";
+constexpr auto kTxJournalFile = "journal.json";
+
+bool rollbackFromJournal(const QString& txDir)
+{
+    const QString journalPath = FS::PathCombine(txDir, QString::fromLatin1(kTxJournalFile));
+    QFile file(journalPath);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+
+    QJsonParseError parseError{};
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+    file.close();
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject())
+        return false;
+
+    const QJsonObject root = doc.object();
+    bool allOk = true;
+
+    const QJsonArray created = root.value(QStringLiteral("created")).toArray();
+    for (int i = created.size() - 1; i >= 0; --i) {
+        const QString path = created.at(i).toString();
+        if (!path.isEmpty() && QFileInfo::exists(path) && !QFile::remove(path)) {
+            qWarning() << "LocalPackUpdateTask: 回滚删除新建文件失败:" << path;
+            allOk = false;
+        }
+    }
+
+    const QJsonArray backups = root.value(QStringLiteral("backups")).toArray();
+    for (int i = backups.size() - 1; i >= 0; --i) {
+        const QJsonObject entry = backups.at(i).toObject();
+        const QString orig = entry.value(QStringLiteral("originalPath")).toString();
+        const QString bak = entry.value(QStringLiteral("backupPath")).toString();
+        if (orig.isEmpty() || bak.isEmpty() || !QFileInfo::exists(bak))
+            continue;
+        if (!FS::ensureFolderPathExists(QFileInfo(orig).absolutePath())) {
+            qWarning() << "LocalPackUpdateTask: 回滚重建目录失败:" << orig;
+            allOk = false;
+            continue;
+        }
+        if (QFileInfo::exists(orig) && !QFile::remove(orig)) {
+            qWarning() << "LocalPackUpdateTask: 回滚清理目标文件失败:" << orig;
+            allOk = false;
+            continue;
+        }
+        if (!QFile::copy(bak, orig)) {
+            qWarning() << "LocalPackUpdateTask: 回滚恢复备份失败:" << orig;
+            allOk = false;
+        }
+    }
+
+    if (allOk)
+        FS::deletePath(txDir);
+    return allOk;
+}
+
 class UpdateTransaction {
    public:
-    bool init(QString* error)
+    bool init(const QString& instanceRoot, QString* error)
     {
-        if (!m_backupDir.isValid()) {
+        m_txDir = FS::PathCombine(instanceRoot, QString::fromLatin1(kTxDirName));
+        if (QFileInfo::exists(m_txDir)) {
+            // 若上次更新中途崩溃留下未提交事务，先尝试回滚再清理
+            rollbackFromJournal(m_txDir);
+            FS::deletePath(m_txDir);
+        }
+        if (!FS::ensureFolderPathExists(m_txDir)) {
             if (error != nullptr)
                 *error = QStringLiteral("无法创建更新回滚备份目录");
             return false;
         }
-        return true;
+        return persistJournal(error);
     }
 
     ~UpdateTransaction()
@@ -224,28 +286,42 @@ class UpdateTransaction {
                 QFile::remove(tmpPath);
                 return false;
             }
+            // 先把备份记录持久化进 journal，确保即使在 remove/rename 窗口崩溃也能恢复原文件
+            m_backups.append({ dst, backupPath });
+            if (!persistJournal(error)) {
+                m_backups.removeLast();
+                QFile::remove(tmpPath);
+                return false;
+            }
             if (!QFile::remove(dst)) {
+                m_backups.removeLast();
+                persistJournal(nullptr);
                 QFile::remove(tmpPath);
                 if (error != nullptr)
                     *error = QStringLiteral("无法替换目标文件（可能正被占用）：%1").arg(dst);
+                return false;
+            }
+        } else {
+            m_created.append(dst);
+            if (!persistJournal(error)) {
+                m_created.removeLast();
+                QFile::remove(tmpPath);
                 return false;
             }
         }
 
         if (!QFile::rename(tmpPath, dst)) {
             QFile::remove(tmpPath);
-            if (existed && !backupPath.isEmpty())
-                QFile::copy(backupPath, dst);
+            if (existed && !backupPath.isEmpty()) {
+                if (!QFile::copy(backupPath, dst)) {
+                    qWarning() << "LocalPackUpdateTask: rename 失败后恢复备份失败:" << dst;
+                }
+            }
             if (error != nullptr)
                 *error = QStringLiteral("无法提交替换文件：%1").arg(dst);
             return false;
         }
 
-        if (existed) {
-            m_backups.append({ dst, backupPath });
-        } else {
-            m_created.append(dst);
-        }
         return true;
     }
 
@@ -256,27 +332,61 @@ class UpdateTransaction {
         QString backupPath;
         if (!backupExisting(path, &backupPath, error))
             return false;
-        if (!QFile::remove(path))
-            return false;
         m_backups.append({ path, backupPath });
+        if (!persistJournal(error)) {
+            m_backups.removeLast();
+            return false;
+        }
+        if (!QFile::remove(path)) {
+            m_backups.removeLast();
+            persistJournal(nullptr);
+            if (error != nullptr)
+                *error = QStringLiteral("无法删除旧受管文件：%1").arg(path);
+            return false;
+        }
         return true;
     }
 
-    void commit() { m_committed = true; }
-
-    void rollback()
+    void commit()
     {
-        for (int i = m_created.size() - 1; i >= 0; --i)
-            QFile::remove(m_created.at(i));
+        m_committed = true;
+        if (!m_txDir.isEmpty())
+            FS::deletePath(m_txDir);
+    }
+
+    bool rollback()
+    {
+        bool allOk = true;
+        for (int i = m_created.size() - 1; i >= 0; --i) {
+            const QString& path = m_created.at(i);
+            if (QFileInfo::exists(path) && !QFile::remove(path)) {
+                qWarning() << "LocalPackUpdateTask: 回滚删除新建文件失败:" << path;
+                allOk = false;
+            }
+        }
         m_created.clear();
 
         for (int i = m_backups.size() - 1; i >= 0; --i) {
             const auto& entry = m_backups.at(i);
-            FS::ensureFolderPathExists(QFileInfo(entry.originalPath).absolutePath());
-            QFile::remove(entry.originalPath);
-            QFile::copy(entry.backupPath, entry.originalPath);
+            if (!FS::ensureFolderPathExists(QFileInfo(entry.originalPath).absolutePath())) {
+                qWarning() << "LocalPackUpdateTask: 回滚重建目录失败:" << entry.originalPath;
+                allOk = false;
+                continue;
+            }
+            if (QFileInfo::exists(entry.originalPath) && !QFile::remove(entry.originalPath)) {
+                qWarning() << "LocalPackUpdateTask: 回滚移除目标文件失败:" << entry.originalPath;
+                allOk = false;
+                continue;
+            }
+            if (!QFile::copy(entry.backupPath, entry.originalPath)) {
+                qWarning() << "LocalPackUpdateTask: 回滚恢复备份文件失败:" << entry.originalPath;
+                allOk = false;
+            }
         }
         m_backups.clear();
+        if (allOk && !m_txDir.isEmpty())
+            FS::deletePath(m_txDir);
+        return allOk;
     }
 
    private:
@@ -285,9 +395,43 @@ class UpdateTransaction {
         QString backupPath;
     };
 
+    bool persistJournal(QString* error) const
+    {
+        if (m_txDir.isEmpty())
+            return false;
+        QJsonObject root;
+        root.insert(QStringLiteral("schema"), 1);
+        QJsonArray createdArr;
+        for (const QString& p : m_created)
+            createdArr.append(p);
+        root.insert(QStringLiteral("created"), createdArr);
+        QJsonArray backupsArr;
+        for (const auto& b : m_backups) {
+            QJsonObject obj;
+            obj.insert(QStringLiteral("originalPath"), b.originalPath);
+            obj.insert(QStringLiteral("backupPath"), b.backupPath);
+            backupsArr.append(obj);
+        }
+        root.insert(QStringLiteral("backups"), backupsArr);
+
+        QSaveFile out(FS::PathCombine(m_txDir, QString::fromLatin1(kTxJournalFile)));
+        if (!out.open(QIODevice::WriteOnly)) {
+            if (error != nullptr)
+                *error = QStringLiteral("无法写入更新事务日志");
+            return false;
+        }
+        out.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+        if (!out.commit()) {
+            if (error != nullptr)
+                *error = QStringLiteral("无法提交更新事务日志");
+            return false;
+        }
+        return true;
+    }
+
     bool backupExisting(const QString& path, QString* outBackupPath, QString* error)
     {
-        const QString backupPath = m_backupDir.filePath(QStringLiteral("bak_%1").arg(++m_seq));
+        const QString backupPath = FS::PathCombine(m_txDir, QStringLiteral("bak_%1").arg(++m_seq));
         if (!QFile::copy(path, backupPath)) {
             if (error != nullptr)
                 *error = QStringLiteral("无法备份原文件以便回滚：%1").arg(path);
@@ -298,7 +442,7 @@ class UpdateTransaction {
         return true;
     }
 
-    QTemporaryDir m_backupDir;
+    QString m_txDir;
     QStringList m_created;
     QList<BackupEntry> m_backups;
     int m_seq = 0;
@@ -310,6 +454,16 @@ class UpdateTransaction {
 QString manifestFileName()
 {
     return QString::fromLatin1(kManifestFile);
+}
+
+bool recoverPendingTransaction(const QString& instanceRoot)
+{
+    if (instanceRoot.isEmpty())
+        return false;
+    const QString txDir = FS::PathCombine(instanceRoot, QString::fromLatin1(kTxDirName));
+    if (!QFileInfo::exists(txDir))
+        return false;
+    return rollbackFromJournal(txDir);
 }
 
 bool isProtectedUserPath(const QString& relPath)
@@ -436,7 +590,7 @@ Result<Stats> applyExtractedPackDir(const QString& instanceRoot,
 
     UpdateTransaction tx;
     QString txError;
-    if (!tx.init(&txError))
+    if (!tx.init(instanceRoot, &txError))
         return std::unexpected{ txError };
 
     const Manifest prevManifest = readManifest(instanceRoot);
@@ -507,7 +661,8 @@ Result<Stats> applyExtractedPackDir(const QString& instanceRoot,
         if (QFileInfo(targetPackJson).isFile()) {
             const QString backupPackJson = FS::PathCombine(instanceRoot, QStringLiteral("mmc-pack.json.bak"));
             QString bakError;
-            tx.replaceFile(targetPackJson, backupPackJson, &bakError);
+            if (!tx.replaceFile(targetPackJson, backupPackJson, &bakError))
+                return std::unexpected{ bakError };
         }
         QString copyError;
         if (!tx.replaceFile(layout.mmcPackJson, targetPackJson, &copyError))

@@ -9,10 +9,10 @@
       "rc": 0
     },
     "GZip": {
-      "passed": 3,
+      "passed": 4,
       "failed": 0,
       "skipped": 0,
-      "total": 3,
+      "total": 4,
       "rc": 0
     },
     "GradleSpecifier": {
@@ -240,17 +240,17 @@
       "rc": 0
     },
     "MapDiagnostics": {
-      "passed": 12,
+      "passed": 13,
       "failed": 0,
       "skipped": 0,
-      "total": 12,
+      "total": 13,
       "rc": 0
     },
     "MapProjectArchive": {
-      "passed": 11,
+      "passed": 13,
       "failed": 0,
       "skipped": 0,
-      "total": 11,
+      "total": 13,
       "rc": 0
     },
     "HallAPI": {
@@ -282,10 +282,10 @@
       "rc": 0
     },
     "HallProxy": {
-      "passed": 5,
+      "passed": 6,
       "failed": 0,
       "skipped": 0,
-      "total": 5,
+      "total": 6,
       "rc": 0
     },
     "ResourceStore": {
@@ -298,9 +298,9 @@
   },
   "totals": {
     "suites": 42,
-    "passed": 519,
+    "passed": 524,
     "failed": 0,
     "skipped": 11,
-    "total": 530
+    "total": 535
   }
 }

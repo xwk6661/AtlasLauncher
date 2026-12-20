@@ -26,6 +26,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLockFile>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QRegularExpression>
@@ -258,15 +259,27 @@ namespace library_detail {
 
 namespace {
 
-QJsonObject readIndexObjectUnlocked(const QString& path)
+QJsonObject readIndexObjectUnlocked(const QString& path, bool* corrupted = nullptr)
 {
+    if (corrupted != nullptr)
+        *corrupted = false;
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return {};
+    const QByteArray raw = file.readAll();
+    file.close();
+    if (raw.trimmed().isEmpty())
+        return {};
     QJsonParseError error{};
-    const auto document = QJsonDocument::fromJson(file.readAll(), &error);
+    const auto document = QJsonDocument::fromJson(raw, &error);
     if (error.error != QJsonParseError::NoError || !document.isObject()) {
-        qWarning() << "MapLibrary: 索引不是合法 JSON，按空索引处理：" << path << error.errorString();
+        qWarning() << "MapLibrary: 索引不是合法 JSON，已备份损坏文件：" << path << error.errorString();
+        if (corrupted != nullptr)
+            *corrupted = true;
+        // 备份损坏索引，防止后续写操作静默清空用户分类与元数据
+        const QString backupPath =
+            QStringLiteral("%1.corrupt-%2").arg(path, QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz")));
+        QFile::copy(path, backupPath);
         return {};
     }
     return document.object();
@@ -289,20 +302,44 @@ bool writeIndexObjectUnlocked(const QString& path, const QJsonObject& root)
 QJsonObject readIndexObject(const QString& path)
 {
     QMutexLocker lock(&g_indexFileMutex);
+    QLockFile fileLock(path + QStringLiteral(".lock"));
+    fileLock.setStaleLockTime(30000);
+    fileLock.tryLock(5000);
     return readIndexObjectUnlocked(path);
 }
 
 bool writeIndexObject(const QString& path, const QJsonObject& root)
 {
     QMutexLocker lock(&g_indexFileMutex);
+    if (!FS::ensureFolderPathExists(QFileInfo(path).absolutePath()))
+        return false;
+    QLockFile fileLock(path + QStringLiteral(".lock"));
+    fileLock.setStaleLockTime(30000);
+    if (!fileLock.tryLock(5000)) {
+        qWarning() << "MapLibrary: 获取跨进程索引锁超时:" << path;
+        return false;
+    }
     return writeIndexObjectUnlocked(path, root);
 }
 
-/// 进程内原子「读-改-写」：同一把锁覆盖整轮事务，避免多线程持旧快照互相覆盖
+/// 进程内 + 跨进程原子「读-改-写」：同一把锁覆盖整轮事务，避免并发持旧快照互相覆盖
 bool updateIndexObject(const QString& path, const std::function<bool(QJsonObject&)>& mutator)
 {
     QMutexLocker lock(&g_indexFileMutex);
-    QJsonObject root = readIndexObjectUnlocked(path);
+    if (!FS::ensureFolderPathExists(QFileInfo(path).absolutePath()))
+        return false;
+    QLockFile fileLock(path + QStringLiteral(".lock"));
+    fileLock.setStaleLockTime(30000);
+    if (!fileLock.tryLock(5000)) {
+        qWarning() << "MapLibrary: 获取跨进程索引锁超时:" << path;
+        return false;
+    }
+    bool corrupted = false;
+    QJsonObject root = readIndexObjectUnlocked(path, &corrupted);
+    if (corrupted) {
+        qWarning() << "MapLibrary: 拒绝直接覆盖已损坏的索引文件（已保留 .corrupt 备份）:" << path;
+        return false;
+    }
     if (!mutator(root))
         return false;
     return writeIndexObjectUnlocked(path, root);
@@ -788,30 +825,41 @@ QList<LibraryItem> MapLibrary::groupItems(const QString& groupKeyValue) const
 
 bool MapLibrary::saveIndex()
 {
-    // 用内存里的条目重建 entries：目录里已经没有的条目顺手清掉
-    QHash<QString, QJsonObject> previous;
-    for (const auto& value : m_root.value("entries").toArray()) {
-        const auto object = value.toObject();
-        previous.insert(object.value("file").toString(), object);
-    }
+    QJsonObject updatedRoot;
+    const bool ok = library_detail::updateIndexObject(indexPath(), [this, &updatedRoot](QJsonObject& diskRoot) -> bool {
+        // 先以磁盘最新条目为基底，避免并发写入的新增字段/条目被旧内存快照覆盖
+        QHash<QString, QJsonObject> previous;
+        for (const auto& value : m_root.value("entries").toArray()) {
+            const auto object = value.toObject();
+            previous.insert(object.value("file").toString(), object);
+        }
+        for (const auto& value : diskRoot.value("entries").toArray()) {
+            const auto object = value.toObject();
+            previous.insert(object.value("file").toString(), object);
+        }
 
-    QJsonArray entries;
-    for (const auto& item : m_items)
-        entries.append(itemToJson(item, previous.value(item.file)));
+        QJsonArray entries;
+        for (const auto& item : m_items)
+            entries.append(itemToJson(item, previous.value(item.file)));
 
-    QJsonArray categoriesArray;
-    for (const auto& cat : m_categories) {
-        QJsonObject catObj;
-        catObj.insert("id", cat.id);
-        catObj.insert("name", cat.name);
-        categoriesArray.append(catObj);
-    }
+        QJsonArray categoriesArray;
+        for (const auto& cat : m_categories) {
+            QJsonObject catObj;
+            catObj.insert("id", cat.id);
+            catObj.insert("name", cat.name);
+            categoriesArray.append(catObj);
+        }
 
-    m_root.insert("schema", 1);
-    m_root.insert("categories", categoriesArray);
-    m_root.insert("entries", entries);
-    m_root.insert("updatedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
-    return writeIndexObject(indexPath(), m_root);
+        diskRoot.insert("schema", 1);
+        diskRoot.insert("categories", categoriesArray);
+        diskRoot.insert("entries", entries);
+        diskRoot.insert("updatedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+        updatedRoot = diskRoot;
+        return true;
+    });
+    if (ok)
+        m_root = updatedRoot;
+    return ok;
 }
 
 }  // namespace maps

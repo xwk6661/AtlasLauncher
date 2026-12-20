@@ -255,10 +255,15 @@ QList<ModPreset> ModPresets::load()
     if (!file.open(QIODevice::ReadOnly))
         return builtin();
 
-    const auto document = QJsonDocument::fromJson(file.readAll());
+    QJsonParseError parseError{};
+    const auto document = QJsonDocument::fromJson(file.readAll(), &parseError);
     file.close();
-    if (!document.isObject())
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        const QString filePath = file.fileName();
+        qWarning() << "ModPresets: 预设文件 JSON 损坏，已备份后回退内置预设:" << filePath << parseError.errorString();
+        QFile::copy(filePath, filePath + QStringLiteral(".corrupt"));
         return builtin();
+    }
 
     const auto root = document.object();
     // schema 1 的旧文件没有 provider 字段，照样能读（默认 Modrinth），所以只挡未来版本
@@ -372,17 +377,21 @@ void ModPresetResolveTask::step()
     } else {
         url = QUrl(QStringLiteral("%1/project/%2/version").arg(BuildConfig.MODRINTH_PROD_URL, pending.entry.project));
         QUrlQuery query;
-        if (!m_gameVersion.isEmpty())
-            query.addQueryItem(QStringLiteral("game_versions"), QStringLiteral("[\"%1\"]").arg(m_gameVersion));
+        if (!m_gameVersion.isEmpty()) {
+            const QByteArray gvJson = QJsonDocument(QJsonArray{ m_gameVersion }).toJson(QJsonDocument::Compact);
+            query.addQueryItem(QStringLiteral("game_versions"), QString::fromUtf8(gvJson));
+        }
 
-        QStringList loaders;
+        QJsonArray loaderArray;
         for (const auto& loader : m_loaders) {
             const QString id = loaderFilterFor(loader);
             if (!id.isEmpty())
-                loaders.append(QStringLiteral("\"%1\"").arg(id));
+                loaderArray.append(id);
         }
-        if (!loaders.isEmpty())
-            query.addQueryItem(QStringLiteral("loaders"), QStringLiteral("[%1]").arg(loaders.join(QLatin1Char(','))));
+        if (!loaderArray.isEmpty()) {
+            const QByteArray loadersJson = QJsonDocument(loaderArray).toJson(QJsonDocument::Compact);
+            query.addQueryItem(QStringLiteral("loaders"), QString::fromUtf8(loadersJson));
+        }
         url.setQuery(query);
     }
 

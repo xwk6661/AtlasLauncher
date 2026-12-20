@@ -337,8 +337,16 @@ AgentBootstrap::ArgsResult AgentBootstrap::buildAgentArgs(const AgentSymbolTable
     const auto setScreen = table.methods.value(QStringLiteral("setScreen"));
     const auto save = table.methods.value(QStringLiteral("saveAllWorlds"));
 
+    auto escapeAgentValue = [](QString v) -> QString {
+        v.replace(QLatin1Char('%'), QStringLiteral("%25"));
+        v.replace(QLatin1Char(','), QStringLiteral("%2C"));
+        v.remove(QLatin1Char('\r'));
+        v.remove(QLatin1Char('\n'));
+        return v;
+    };
+
     QStringList parts;
-    parts << QStringLiteral("world=%1").arg(options.worldFolder);
+    parts << QStringLiteral("world=%1").arg(escapeAgentValue(options.worldFolder));
     parts << QStringLiteral("menu=%1").arg(dotted(menu.obf));
     parts << QStringLiteral("menuMethod=%1").arg(menuInit.name);
     parts << QStringLiteral("menuDesc=%1").arg(menuInit.descriptor);
@@ -373,14 +381,11 @@ AgentBootstrap::ArgsResult AgentBootstrap::buildAgentArgs(const AgentSymbolTable
     }
 
     if (!options.agentLogPath.isEmpty()) {
-        // Agent 的参数按逗号切分 —— 路径里绝不能有逗号
-        QString log = options.agentLogPath;
-        log.remove(QLatin1Char(','));
-        parts << QStringLiteral("log=%1").arg(log);
+        parts << QStringLiteral("log=%1").arg(escapeAgentValue(options.agentLogPath));
     }
 
     if (!options.quitSignalPath.isEmpty() && result.canRequestQuit) {
-        parts << QStringLiteral("quitSignal=%1").arg(options.quitSignalPath);
+        parts << QStringLiteral("quitSignal=%1").arg(escapeAgentValue(options.quitSignalPath));
         parts << QStringLiteral("quitSignalTimeout=86400000");
     }
 
@@ -410,12 +415,20 @@ QString agentArgument(const QString& jarPath, const QString& agentArgs)
 
 /// 换掉同一个 jar 的旧条目，再放新的。
 /// 直接作为 argv 元素交给 JVM：不经 JvmArgs 的字符串拼接与二次切分，也不用引号来回转义。
+bool matchesAgentJarPrefix(const QString& arg, const QString& jarPath)
+{
+    const QString jvmPrefix = QStringLiteral("-javaagent:%1=").arg(agentPathForJvm(jarPath));
+    const QString nativePrefix = QStringLiteral("-javaagent:%1=").arg(QDir::toNativeSeparators(jarPath));
+    const QString rawPrefix = QStringLiteral("-javaagent:%1=").arg(jarPath);
+    return arg.startsWith(jvmPrefix, Qt::CaseInsensitive) || arg.startsWith(nativePrefix, Qt::CaseInsensitive) ||
+           arg.startsWith(rawPrefix, Qt::CaseInsensitive);
+}
+
 void setMapAgent(MinecraftInstance* instance, const QString& jarPath, const QString& agentArgs)
 {
-    const QString prefix = QStringLiteral("-javaagent:%1=").arg(agentPathForJvm(jarPath));
     QStringList agents = instance->property(MAP_AGENT_PROPERTY).toStringList();
     for (int i = agents.size() - 1; i >= 0; --i) {
-        if (agents.at(i).startsWith(prefix))
+        if (matchesAgentJarPrefix(agents.at(i), jarPath))
             agents.removeAt(i);
     }
     agents.append(agentArgument(jarPath, agentArgs));
@@ -444,13 +457,20 @@ Result<> AgentBootstrap::injectIntroSkip(MinecraftInstance* instance, const Intr
     if (!ensureIntroSkipJar())
         return std::unexpected{ QStringLiteral("找不到 introskip.jar（resources/agents/introskip.jar）") };
 
+    auto escapeValue = [](QString v) -> QString {
+        v.replace(QLatin1Char('%'), QStringLiteral("%25"));
+        v.replace(QLatin1Char(','), QStringLiteral("%2C"));
+        v.remove(QLatin1Char('\r'));
+        v.remove(QLatin1Char('\n'));
+        return v;
+    };
     QString args = QStringLiteral("cls=%1,method=%2,desc=%3,index=%4")
-                       .arg(rule.className, rule.method, rule.descriptor)
+                       .arg(escapeValue(rule.className), escapeValue(rule.method), escapeValue(rule.descriptor))
                        .arg(rule.loadLevelSlot);
     if (rule.defer)
         args += QStringLiteral(",defer=1");
     if (!logPath.isEmpty())
-        args += QStringLiteral(",log=%1").arg(QDir::toNativeSeparators(logPath));
+        args += QStringLiteral(",log=%1").arg(escapeValue(QDir::toNativeSeparators(logPath)));
 
     setMapAgent(instance, introSkipJarTargetPath(), args);
     return {};
@@ -461,11 +481,11 @@ Result<> AgentBootstrap::clearIntroSkip(MinecraftInstance* instance)
     if (instance == nullptr)
         return {};
 
-    const QString prefix = QStringLiteral("-javaagent:%1=").arg(QDir::toNativeSeparators(introSkipJarTargetPath()));
+    const QString targetJar = introSkipJarTargetPath();
     QStringList agents = instance->property(MAP_AGENT_PROPERTY).toStringList();
     const int before = agents.size();
     for (int i = agents.size() - 1; i >= 0; --i) {
-        if (agents.at(i).startsWith(prefix))
+        if (matchesAgentJarPrefix(agents.at(i), targetJar))
             agents.removeAt(i);
     }
     if (agents.size() != before)

@@ -195,16 +195,26 @@ Result<QStringList> extractSubDir(ArchiveReader* zip, const QString& subdir, con
             auto relative_file_name = QDir::fromNativeSeparators(file_name.mid(subdir.size()));
             auto original_name = relative_file_name;
 
+            // Normalize backslash separators before path-escape checks
+            relative_file_name.replace(QLatin1Char('\\'), QLatin1Char('/'));
+
             // Fix subdirs/files ending with a / getting transformed into absolute paths
-            if (relative_file_name.startsWith('/'))
+            while (relative_file_name.startsWith('/'))
                 relative_file_name = relative_file_name.mid(1);
+
+            // Reject drive-letter or parent-traversal segments BEFORE touching the filesystem
+            const QStringList rawSegments = relative_file_name.split('/', Qt::SkipEmptyParts);
+            for (const QString& seg : rawSegments) {
+                if (seg == QLatin1String("..") || seg.contains(QLatin1Char(':'))) {
+                    return std::unexpected{ QString("Extracting %1 was cancelled, because it was effectively outside of the target path %2")
+                                                .arg(original_name, target) };
+                }
+            }
 
             // Fix weird "folders with a single file get squashed" thing
             QString sub_path;
             if (relative_file_name.contains('/') && !relative_file_name.endsWith('/')) {
                 sub_path = relative_file_name.section('/', 0, -2) + '/';
-                FS::ensureFolderPathExists(FS::PathCombine(target, sub_path));
-
                 relative_file_name = relative_file_name.split('/').last();
             }
             QString target_file_path;
@@ -216,9 +226,36 @@ Result<QStringList> extractSubDir(ArchiveReader* zip, const QString& subdir, con
                     target_file_path += '/';
             }
 
-            if (!target_top_dir.isParentOf(QUrl::fromLocalFile(target_file_path))) {
+            const QString cleanRoot = QDir::cleanPath(target_top_dir.toLocalFile());
+            const QString cleanTargetPath = QDir::cleanPath(target_file_path);
+            const QString rootPrefix = cleanRoot.endsWith(QLatin1Char('/')) ? cleanRoot : (cleanRoot + QLatin1Char('/'));
+#ifdef Q_OS_WIN
+            const bool insideRoot = (cleanTargetPath.compare(cleanRoot, Qt::CaseInsensitive) == 0) ||
+                                    cleanTargetPath.startsWith(rootPrefix, Qt::CaseInsensitive);
+#else
+            const bool insideRoot = (cleanTargetPath == cleanRoot) || cleanTargetPath.startsWith(rootPrefix, Qt::CaseSensitive);
+#endif
+            if (!insideRoot || !target_top_dir.isParentOf(QUrl::fromLocalFile(cleanTargetPath))) {
                 return std::unexpected{ QString("Extracting %1 was cancelled, because it was effectively outside of the target path %2")
                                             .arg(relative_file_name, target) };
+            }
+
+            if (!sub_path.isEmpty()) {
+                const QString subDirFull = QDir::cleanPath(FS::PathCombine(target, sub_path));
+                // Check existing ancestors for symlink/junction escape before creating dirs
+                QString probe = subDirFull;
+                while (!probe.isEmpty() && probe.compare(cleanRoot, Qt::CaseInsensitive) != 0) {
+                    const QFileInfo fi(probe);
+                    if (fi.exists() && fi.isSymLink()) {
+                        return std::unexpected{ QString("Extracting %1 was cancelled, because a symlink ancestor escapes %2")
+                                                    .arg(original_name, target) };
+                    }
+                    const QString parent = fi.path();
+                    if (parent == probe)
+                        break;
+                    probe = parent;
+                }
+                FS::ensureFolderPathExists(subDirFull);
             }
 
             TRY(f->writeFile(ext, target_file_path, target))

@@ -62,7 +62,7 @@ QString ArchiveReader::File::filename()
     return decodeLibArchivePath(m_entry, archive_entry_pathname_utf8, archive_entry_pathname);
 }
 
-Result<QByteArray> ArchiveReader::File::readAll()
+Result<QByteArray> ArchiveReader::File::readAll(qint64 maxBytes)
 {
     QByteArray data;
     const void* buff = nullptr;
@@ -71,6 +71,9 @@ Result<QByteArray> ArchiveReader::File::readAll()
 
     int status = 0;
     while ((status = archive_read_data_block(m_archive.get(), &buff, &size, &offset)) == ARCHIVE_OK) {
+        if (maxBytes >= 0 && (static_cast<qint64>(size) > maxBytes || static_cast<qint64>(data.size()) > maxBytes - static_cast<qint64>(size))) {
+            return std::unexpected{ QString("Archive entry exceeds size limit (%1 bytes)").arg(maxBytes) };
+        }
         data.append(static_cast<const char*>(buff), static_cast<qsizetype>(size));
     }
     if (status != ARCHIVE_EOF && status != ARCHIVE_OK) {
@@ -119,9 +122,9 @@ auto ArchiveReader::goToFile(const QString& filename) -> Result<std::unique_ptr<
     return std::unexpected{ "File not found" };
 }
 
-Result<QByteArray> ArchiveReader::readFile(const QString& fileName)
+Result<QByteArray> ArchiveReader::readFile(const QString& fileName, qint64 maxBytes)
 {
-    return goToFile(fileName).and_then([](const auto& v) -> Result<QByteArray> { return v->readAll(); });
+    return goToFile(fileName).and_then([maxBytes](const auto& v) -> Result<QByteArray> { return v->readAll(maxBytes); });
 }
 
 static int copy_data(struct archive* ar, struct archive* aw, bool notBlock = false)
@@ -152,13 +155,56 @@ static int copy_data(struct archive* ar, struct archive* aw, bool notBlock = fal
     }
 }
 
+static bool isPathInsideRoot(const QString& cleanRoot, const QString& candidatePath)
+{
+    const QString cleanCandidate = QDir::cleanPath(candidatePath);
+    if (cleanCandidate == cleanRoot)
+        return true;
+    const QString prefix = cleanRoot.endsWith(QLatin1Char('/')) ? cleanRoot : (cleanRoot + QLatin1Char('/'));
+#ifdef Q_OS_WIN
+    return cleanCandidate.startsWith(prefix, Qt::CaseInsensitive);
+#else
+    return cleanCandidate.startsWith(prefix, Qt::CaseSensitive);
+#endif
+}
+
+static bool hasSymlinkAncestorWithinRoot(const QString& cleanRoot, const QString& cleanTarget)
+{
+    QString current = cleanTarget;
+    while (!current.isEmpty() && current != cleanRoot) {
+        const QFileInfo fi(current);
+        if (fi.isSymLink())
+            return true;
+        const QString parent = QFileInfo(current).path();
+        if (parent == current)
+            break;
+        current = parent;
+    }
+    return false;
+}
+
 static bool willEscapeRoot(const QDir& root, archive_entry* entry)
 {
     auto entryPath = decodeLibArchivePath(entry, archive_entry_pathname_utf8, archive_entry_pathname);
     auto linkTarget = decodeLibArchivePath(entry, archive_entry_symlink_utf8, archive_entry_symlink);
     auto hardLink = decodeLibArchivePath(entry, archive_entry_hardlink_utf8, archive_entry_hardlink);
 
-    if (entryPath.isEmpty() || (linkTarget.isEmpty() && hardLink.isEmpty())) {
+    if (entryPath.isEmpty()) {
+        return false;
+    }
+
+    entryPath.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    const QString cleanRoot = QDir::cleanPath(root.absolutePath());
+    const QString cleanEntryFullPath = QDir::cleanPath(QDir::isAbsolutePath(entryPath) ? entryPath : root.filePath(entryPath));
+
+    if (!isPathInsideRoot(cleanRoot, cleanEntryFullPath)) {
+        return true;
+    }
+    if (hasSymlinkAncestorWithinRoot(cleanRoot, QFileInfo(cleanEntryFullPath).path())) {
+        return true;
+    }
+
+    if (linkTarget.isEmpty() && hardLink.isEmpty()) {
         return false;
     }
 
@@ -166,19 +212,17 @@ static bool willEscapeRoot(const QDir& root, archive_entry* entry)
     if (isHardLink = linkTarget.isEmpty(); isHardLink) {
         linkTarget = hardLink;
     }
+    linkTarget.replace(QLatin1Char('\\'), QLatin1Char('/'));
 
-    QString linkFullPath = root.filePath(entryPath);
-    auto rootDir = QUrl::fromLocalFile(root.absolutePath());
-
-    if (!rootDir.isParentOf(QUrl::fromLocalFile(linkFullPath))) {
-        return true;
-    }
-
-    QDir linkDir = QFileInfo(linkFullPath).dir();
+    const QDir linkDir = QFileInfo(cleanEntryFullPath).dir();
     if (!QDir::isAbsolutePath(linkTarget)) {
         linkTarget = (!isHardLink ? linkDir : root).filePath(linkTarget);
     }
-    return !rootDir.isParentOf(QUrl::fromLocalFile(QDir::cleanPath(linkTarget)));
+    const QString cleanLinkTarget = QDir::cleanPath(linkTarget);
+    if (!isPathInsideRoot(cleanRoot, cleanLinkTarget)) {
+        return true;
+    }
+    return hasSymlinkAncestorWithinRoot(cleanRoot, QFileInfo(cleanLinkTarget).path());
 }
 
 Result<> ArchiveReader::File::writeFile(archive* out, const QString& targetFileName, bool notBlock)

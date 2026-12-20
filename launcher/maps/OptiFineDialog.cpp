@@ -159,7 +159,7 @@ void OptiFineDialog::resolveInstance()
     const QString correctMods = modsDir();
     if (!correctMods.isEmpty() && legacyMods != correctMods && QDir(legacyMods).exists()) {
         QDir legacyDir(legacyMods);
-        const auto jars = legacyDir.entryInfoList({ QStringLiteral("*.jar") }, QDir::Files);
+        const auto jars = legacyDir.entryInfoList({ QStringLiteral("*OptiFine*.jar"), QStringLiteral("*optifine*.jar") }, QDir::Files);
         if (!jars.isEmpty()) {
             QDir().mkpath(correctMods);
             for (const auto& info : jars) {
@@ -396,9 +396,9 @@ void OptiFineDialog::onAdPage(QNetworkReply* reply, int attempt)
     setStatus(tr("官网：正在下载 %1…").arg(m_pending.filename));
     QNetworkRequest request(jarUrl);
     // 不带 Referer 官网会回 403 —— AIO 在这上面踩过
-    request.setRawHeader("Referer", QStringLiteral("%1/adloadx?f=%2")
-                                        .arg(QString::fromLatin1(OPTIFINE_HOME), m_pending.filename)
-                                        .toUtf8());
+    request.setRawHeader(
+        "Referer",
+        QByteArray(OPTIFINE_HOME) + "/adloadx?f=" + QUrl::toPercentEncoding(m_pending.filename));
     request.setTransferTimeout(300000);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 
@@ -419,12 +419,25 @@ void OptiFineDialog::onAdPage(QNetworkReply* reply, int attempt)
 void OptiFineDialog::onDownloadReply(QNetworkReply* reply, int source, int attempt)
 {
     if (reply->error() == QNetworkReply::NoError) {
-        m_payload = reply->readAll();
-        if (m_payload.size() < 10 * 1024) {
-            // 几 MB 的 jar 不可能这么小：多半是错误页 / 空文件
-            const int size = m_payload.size();
+        constexpr qint64 kMaxOptiFineJarBytes = 64 * 1024 * 1024;
+        if (reply->bytesAvailable() > kMaxOptiFineJarBytes) {
             m_payload.clear();
-            reply->setProperty("failure", tr("下载到的文件只有 %1 字节，明显不是 jar").arg(size));
+            reply->setProperty("failure", tr("下载内容超出允许大小上限（64 MB）"));
+        } else {
+            m_payload = reply->read(kMaxOptiFineJarBytes + 1);
+            if (m_payload.size() > kMaxOptiFineJarBytes) {
+                m_payload.clear();
+                reply->setProperty("failure", tr("下载内容超出允许大小上限（64 MB）"));
+            } else if (m_payload.size() < 10 * 1024) {
+                // 几 MB 的 jar 不可能这么小：多半是错误页 / 空文件
+                const int size = m_payload.size();
+                m_payload.clear();
+                reply->setProperty("failure", tr("下载到的文件只有 %1 字节，明显不是 jar").arg(size));
+            } else if (!m_payload.startsWith("PK\x03\x04")) {
+                // JAR 必须是 ZIP 格式，拒绝 HTML 错误页或被劫持的非 JAR 响应
+                m_payload.clear();
+                reply->setProperty("failure", tr("下载到的文件不是有效的 JAR/ZIP 归档"));
+            }
         }
     }
 

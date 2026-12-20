@@ -182,6 +182,7 @@ void MapQuitWatcher::onRunningChanged(bool running)
     // 新一代：上一轮排着的兜底表就此作废
     ++m_armGeneration;
     m_armed = false;
+        m_saveConfirmed = false;
     m_fired = false;
     m_killTimer->stop();
     m_armTimer->stop();
@@ -213,7 +214,9 @@ void MapQuitWatcher::onArmTimeout()
 {
     if (!m_armed || m_fired || !m_instance->isRunning())
         return;
-    qDebug() << "Map quit watcher: no save marker in time (elapsed" << m_armedAt.elapsed() << "ms), closing anyway";
+    // 未观测到明确落盘完成标记时仅尝试优雅关窗，绝不触发强制强杀（避免大型整合包写区块中途损坏存档）
+    qWarning() << "Map quit watcher: no save marker in time (elapsed" << m_armedAt.elapsed()
+               << "ms), requesting graceful close only (no force-kill)";
     fire();
 }
 
@@ -230,6 +233,7 @@ void MapQuitWatcher::onGameLogLine(const QString& line)
     // 启动器作为双保险外部守护，稍后代为关闭游戏（防止被模组安全管理器拦截）
     if (isAgentExitSafeLine(line)) {
         qDebug() << "Map quit watcher: Agent EXIT_SAFE marker seen for" << m_instance->id();
+        m_saveConfirmed = true;
         fire();
         return;
     }
@@ -248,6 +252,7 @@ void MapQuitWatcher::onGameLogLine(const QString& line)
 
     // 先看到「离开存档」，再看到「全部落盘」才动手
     if (isSavedLine(line)) {
+        m_saveConfirmed = true;
         fire();
         return;
     }
@@ -295,23 +300,31 @@ void MapQuitWatcher::closeGame()
 
     if (closed > 0) {
         qDebug() << "Map quit watcher: asked the game window to close, pid" << pid;
-        // 走游戏自己的退出流程；真的不动再强制结束
-        m_killTimer->start(FORCE_KILL_MS);
+        // 仅在确认落盘完成后才武装强杀兜底；超时未确认落盘时只发优雅关闭信号，避免损坏存档
+        if (m_saveConfirmed)
+            m_killTimer->start(FORCE_KILL_MS);
         return;
     }
 #elif defined(Q_OS_UNIX)
     if (pid > 0 && ::kill(static_cast<pid_t>(pid), SIGTERM) == 0) {
         qDebug() << "Map quit watcher: sent SIGTERM to game process, pid" << pid;
-        m_killTimer->start(FORCE_KILL_MS);
+        if (m_saveConfirmed)
+            m_killTimer->start(FORCE_KILL_MS);
         return;
     }
 #else
     Q_UNUSED(pid)
 #endif
 
-    // 找不到窗口（无边框/被包装器接管）就直接让它退；标题画面没有任何未落盘数据
-    qDebug() << "Map quit watcher: no game window found, terminating instance" << m_instance->id();
-    APPLICATION->forceKill(m_instance);
+    if (!m_saveConfirmed) {
+        qWarning() << "Map quit watcher: save marker unconfirmed and no graceful close target, skipping force-kill for"
+                   << m_instance->id();
+        return;
+    }
+
+    // 已确认落盘完成但找不到顶层窗口（无边框/被包装器接管）：延迟兜底结束，不立刻强杀
+    qDebug() << "Map quit watcher: save confirmed but no game window found, arming delayed force-kill for" << m_instance->id();
+    m_killTimer->start(FORCE_KILL_MS);
 }
 
 }  // namespace maps

@@ -49,10 +49,30 @@ constexpr auto kMarker = "archived.json";
 constexpr auto kGroupMaps = "已完成";
 constexpr auto kGroupPacks = "已归档";
 
+bool isWindowsReservedName(const QString& segment)
+{
+    const QString base = segment.section(QLatin1Char('.'), 0, 0).toUpper();
+    if (base == QLatin1String("CON") || base == QLatin1String("PRN") || base == QLatin1String("AUX") || base == QLatin1String("NUL"))
+        return true;
+    if (base.size() == 4 && (base.startsWith(QLatin1String("COM")) || base.startsWith(QLatin1String("LPT")))) {
+        const QChar d = base.at(3);
+        if (d >= QLatin1Char('1') && d <= QLatin1Char('9'))
+            return true;
+    }
+    return false;
+}
+
 bool removeTree(const QString& path, qint64* freed)
 {
-    if (path.isEmpty() || !QFileInfo::exists(path))
+    if (path.isEmpty())
         return true;
+    const QFileInfo fi(path);
+    if (!fi.exists() && !fi.isSymLink())
+        return true;
+    if (fi.isSymLink()) {
+        qWarning() << "MapProjectArchive: 跳过符号链接删除" << path;
+        return false;
+    }
 
     if (freed != nullptr)
         *freed += directoryBytes(path);
@@ -68,8 +88,19 @@ bool isSafeRelativePath(const QString& path)
 {
     if (path.isEmpty() || path.startsWith(QLatin1Char('/')) || path.startsWith(QLatin1Char('\\')))
         return false;
-    if (path.contains(QStringLiteral("..")))
+    QString normalized = path;
+    normalized.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    if (normalized.contains(QLatin1Char(':')))
         return false;
+    const QStringList segments = normalized.split(QLatin1Char('/'), Qt::KeepEmptyParts);
+    for (const QString& seg : segments) {
+        if (seg.isEmpty() || seg == QLatin1String(".") || seg == QLatin1String(".."))
+            return false;
+        if (seg.endsWith(QLatin1Char('.')) || seg.endsWith(QLatin1Char(' ')))
+            return false;
+        if (isWindowsReservedName(seg))
+            return false;
+    }
     return true;
 }
 

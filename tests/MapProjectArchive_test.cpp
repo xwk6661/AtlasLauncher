@@ -18,6 +18,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -358,6 +361,55 @@ class MapProjectArchiveTest : public QObject {
         QVERIFY(!maps::archive::isExistingFileValid(modPath, payload.size() + 1, goodSha1));
         QVERIFY(maps::archive::isExistingFileValid(modPath, payload.size(), QString()));
         QVERIFY(!maps::archive::isExistingFileValid(QDir(dir.path()).filePath(QStringLiteral("missing.jar")), payload.size(), goodSha1));
+    }
+
+    /// 模拟上次本地整合包更新中途崩溃残留 .atlas-pack-update-tx/journal.json，恢复函数应逆序还原原文件并清理新建文件
+    void localPackUpdateRecoversPendingJournal()
+    {
+        QTemporaryDir instDir;
+        QVERIFY(instDir.isValid());
+        const QString game = QDir(instDir.path()).filePath(QStringLiteral(".minecraft"));
+        const QString origMod = QDir(game).filePath(QStringLiteral("mods/orig.jar"));
+        const QString createdMod = QDir(game).filePath(QStringLiteral("mods/partial-new.jar"));
+        writeFile(origMod, "corrupted-v2");
+        writeFile(createdMod, "partial-file");
+
+        const QString txDir = QDir(instDir.path()).filePath(QStringLiteral(".atlas-pack-update-tx"));
+        const QString bakFile = QDir(txDir).filePath(QStringLiteral("bak_1"));
+        writeFile(bakFile, "intact-v1");
+
+        QJsonObject journal;
+        journal.insert(QStringLiteral("schema"), 1);
+        journal.insert(QStringLiteral("created"), QJsonArray{ createdMod });
+        QJsonObject bakEntry;
+        bakEntry.insert(QStringLiteral("originalPath"), origMod);
+        bakEntry.insert(QStringLiteral("backupPath"), bakFile);
+        journal.insert(QStringLiteral("backups"), QJsonArray{ bakEntry });
+        writeFile(QDir(txDir).filePath(QStringLiteral("journal.json")), QJsonDocument(journal).toJson(QJsonDocument::Compact));
+
+        QVERIFY(maps::localpack::recoverPendingTransaction(instDir.path()));
+        QCOMPARE(readFile(origMod), QByteArray("intact-v1"));
+        QVERIFY(!QFileInfo::exists(createdMod));
+        QVERIFY(!QFileInfo::exists(txDir));
+    }
+
+    /// 归档清单应拒绝 Windows 保留设备名、NTFS ADS 冒号与尾部点
+    void rejectsWindowsReservedNamesAndAds()
+    {
+        QTemporaryDir instDir;
+        QVERIFY(instDir.isValid());
+        const QString archivedPath = QDir(instDir.path()).filePath(QStringLiteral("archived.json"));
+        writeFile(archivedPath,
+                  QByteArray("{\"schema\":1,\"kind\":\"modpack\",\"mode\":\"full\",\"officialFiles\":["
+                             "{\"path\":\"mods/CON.jar\",\"url\":\"https://example.com/con.jar\"},"
+                             "{\"path\":\"mods/evil:ads.jar\",\"url\":\"https://example.com/ads.jar\"},"
+                             "{\"path\":\"mods/trailing..jar.\",\"url\":\"https://example.com/dot.jar\"},"
+                             "{\"path\":\"mods/valid.jar\",\"url\":\"https://example.com/valid.jar\"}]}"));
+
+        const auto info = maps::archive::readInfo(instDir.path());
+        QVERIFY(info.isValid());
+        QCOMPARE(info.officialFiles.size(), 1);
+        QCOMPARE(info.officialFiles.first().path, QStringLiteral("mods/valid.jar"));
     }
 };
 

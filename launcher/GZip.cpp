@@ -34,26 +34,30 @@
  */
 
 #include "GZip.h"
+#include <limits>
 #include <zlib.h>
 #include <QByteArray>
 #include <QDebug>
 #include <QFile>
 
-bool GZip::unzip(const QByteArray& compressedBytes, QByteArray& uncompressedBytes)
+bool GZip::unzip(const QByteArray& compressedBytes, QByteArray& uncompressedBytes, qsizetype maxOutputBytes)
 {
     if (compressedBytes.size() == 0) {
         uncompressedBytes = compressedBytes;
         return true;
     }
+    if (maxOutputBytes <= 0) {
+        return false;
+    }
 
-    unsigned uncompLength = compressedBytes.size();
+    qsizetype uncompLength = qMin(compressedBytes.size(), maxOutputBytes);
     uncompressedBytes.clear();
     uncompressedBytes.resize(uncompLength);
 
     z_stream strm;
     memset(&strm, 0, sizeof(strm));
     strm.next_in = (Bytef*)compressedBytes.data();
-    strm.avail_in = compressedBytes.size();
+    strm.avail_in = static_cast<uInt>(compressedBytes.size());
 
     bool done = false;
 
@@ -65,28 +69,36 @@ bool GZip::unzip(const QByteArray& compressedBytes, QByteArray& uncompressedByte
 
     while (!done) {
         // If our output buffer is too small
-        if (strm.total_out >= uncompLength) {
-            uncompressedBytes.resize(uncompLength * 2);
-            uncompLength *= 2;
+        if (static_cast<qsizetype>(strm.total_out) >= uncompLength) {
+            if (uncompLength >= maxOutputBytes) {
+                // Exceeded decompression limit (guard against gzip bombs / integer wraparound)
+                err = Z_BUF_ERROR;
+                break;
+            }
+            const qsizetype nextLength = (uncompLength > maxOutputBytes / 2) ? maxOutputBytes : (uncompLength * 2);
+            uncompressedBytes.resize(nextLength);
+            uncompLength = nextLength;
         }
 
-        strm.next_out = reinterpret_cast<Bytef*>((uncompressedBytes.data() + strm.total_out));
-        strm.avail_out = uncompLength - strm.total_out;
+        const qsizetype remaining = uncompLength - static_cast<qsizetype>(strm.total_out);
+        strm.next_out = reinterpret_cast<Bytef*>(uncompressedBytes.data() + strm.total_out);
+        strm.avail_out = static_cast<uInt>(qMin(remaining, static_cast<qsizetype>(std::numeric_limits<uInt>::max())));
 
         // Inflate another chunk.
         err = inflate(&strm, Z_SYNC_FLUSH);
-        if (err == Z_STREAM_END)
+        if (err == Z_STREAM_END) {
             done = true;
-        else if (err != Z_OK) {
+        } else if (err != Z_OK) {
             break;
         }
     }
 
     if (inflateEnd(&strm) != Z_OK || !done) {
+        uncompressedBytes.clear();
         return false;
     }
 
-    uncompressedBytes.resize(strm.total_out);
+    uncompressedBytes.resize(static_cast<qsizetype>(strm.total_out));
     return true;
 }
 

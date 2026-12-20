@@ -147,16 +147,23 @@ QString fromWindowsSystemProxy()
 
     // 可能是 "a=b;c=d" 的分协议写法，也可能只是 "host:port"
     const auto parts = raw.split(QLatin1Char(';'), Qt::SkipEmptyParts);
+    QString socksFallback;
     for (const auto& part : parts) {
         const QString entry = part.trimmed();
         const int eq = entry.indexOf(QLatin1Char('='));
         if (eq < 0)
             continue;
         const QString scheme = entry.left(eq).trimmed().toLower();
+        const QString value = entry.mid(eq + 1).trimmed();
         if (scheme == QLatin1String("http") || scheme == QLatin1String("https"))
-            return entry.mid(eq + 1).trimmed();
+            return value;
+        if (scheme == QLatin1String("socks") && !value.isEmpty() && socksFallback.isEmpty())
+            socksFallback = QStringLiteral("socks5://") + value;
     }
-    return parts.isEmpty() ? QString() : parts.first().trimmed();
+    if (!socksFallback.isEmpty())
+        return socksFallback;
+    const QString first = parts.isEmpty() ? QString() : parts.first().trimmed();
+    return first.contains(QLatin1Char('=')) ? QString() : first;
 #else
     return {};
 #endif
@@ -232,7 +239,11 @@ bool shouldBypassProxy(const QString& host)
         return false;
     for (const auto& raw : noProxy.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
         QString entry = raw.trimmed().toLower();
-        if (entry.startsWith(QLatin1Char('.')))
+        if (entry == QLatin1String("*"))
+            return true;
+        if (entry.startsWith(QLatin1String("*.")))
+            entry = entry.mid(2);
+        else if (entry.startsWith(QLatin1Char('.')))
             entry = entry.mid(1);
         if (entry.isEmpty())
             continue;
@@ -271,12 +282,13 @@ HallProxyInfo resolveHallProxy(const QString& host)
     auto* app = APPLICATION_DYN;
     auto* settings = app != nullptr ? app->settings() : nullptr;
     const QString mode = settings != nullptr ? settings->get("MapHallProxyMode").toString() : QStringLiteral("auto");
+    const QString manualUrl = settings != nullptr ? settings->get("MapHallProxyUrl").toString() : QString();
 
     if (mode == QLatin1String("off"))
         return remember(direct(QStringLiteral("none"), QStringLiteral("已关闭大厅代理（直连）")));
 
     if (mode == QLatin1String("manual")) {
-        const QString url = normalizeProxyUrl(settings->get("MapHallProxyUrl").toString());
+        const QString url = normalizeProxyUrl(manualUrl);
         if (url.isEmpty())
             return remember(direct(QStringLiteral("none"), QStringLiteral("手动模式但没填地址，按直连处理")));
         return remember(usingProxy(url, QStringLiteral("manual"), QStringLiteral("手动代理 %1").arg(url)));
@@ -293,7 +305,8 @@ HallProxyInfo resolveHallProxy(const QString& host)
     if (!system.isEmpty() && !candidates.contains(system))
         candidates << system;
     for (int port : kLocalProxyPorts) {
-        const QString url = QStringLiteral("http://127.0.0.1:%1").arg(port);
+        const bool isSocksPort = (port == 1080 || port == 7891 || port == 10808);
+        const QString url = QStringLiteral("%1://127.0.0.1:%2").arg(isSocksPort ? QStringLiteral("socks5") : QStringLiteral("http")).arg(port);
         if (!candidates.contains(url))
             candidates << url;
     }
@@ -318,9 +331,68 @@ void resolveHallProxyAsync(const QString& host, QObject* receiver, std::function
 {
     if (!callback)
         return;
+    // 在调用线程（GUI 线程）先读取设置快照，避免工作线程并发读取全局 SettingsObject
+    auto* app = APPLICATION_DYN;
+    auto* settings = app != nullptr ? app->settings() : nullptr;
+    const QString mode = settings != nullptr ? settings->get("MapHallProxyMode").toString() : QStringLiteral("auto");
+    const QString manualUrl = settings != nullptr ? settings->get("MapHallProxyUrl").toString() : QString();
+
     const QPointer<QObject> guard(receiver);
-    QThreadPool::globalInstance()->start([host, guard, cb = std::move(callback)]() mutable {
-        const HallProxyInfo info = resolveHallProxy(host);
+    QThreadPool::globalInstance()->start([host, mode, manualUrl, guard, cb = std::move(callback)]() mutable {
+        HallProxyInfo info;
+        if (shouldBypassProxy(host)) {
+            info = direct(QStringLiteral("bypass"), QStringLiteral("本地或免代理地址，直连"));
+        } else if (mode == QLatin1String("off")) {
+            info = direct(QStringLiteral("none"), QStringLiteral("已关闭大厅代理（直连）"));
+        } else if (mode == QLatin1String("manual")) {
+            const QString url = normalizeProxyUrl(manualUrl);
+            info = url.isEmpty() ? direct(QStringLiteral("none"), QStringLiteral("手动模式但没填地址，按直连处理"))
+                                 : usingProxy(url, QStringLiteral("manual"), QStringLiteral("手动代理 %1").arg(url));
+        } else {
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            bool hit = false;
+            {
+                QMutexLocker locker(&g_cachedMutex);
+                if (g_cachedAt > 0 && now - g_cachedAt < 10000) {
+                    info = g_cachedProxy;
+                    hit = true;
+                }
+            }
+            if (!hit) {
+                const QString env = normalizeProxyUrl(fromEnvironment());
+                const QString system = normalizeProxyUrl(fromWindowsSystemProxy());
+                QStringList candidates;
+                if (!env.isEmpty())
+                    candidates << env;
+                if (!system.isEmpty() && !candidates.contains(system))
+                    candidates << system;
+                for (int port : kLocalProxyPorts) {
+                    const bool isSocksPort = (port == 1080 || port == 7891 || port == 10808);
+                    const QString url = QStringLiteral("%1://127.0.0.1:%2")
+                                            .arg(isSocksPort ? QStringLiteral("socks5") : QStringLiteral("http"))
+                                            .arg(port);
+                    if (!candidates.contains(url))
+                        candidates << url;
+                }
+                const QString alive = firstAlive(candidates);
+                if (!alive.isEmpty()) {
+                    if (alive == env)
+                        info = usingProxy(alive, QStringLiteral("env"), QStringLiteral("环境变量代理 %1").arg(alive));
+                    else if (alive == system)
+                        info = usingProxy(alive, QStringLiteral("system"), QStringLiteral("系统代理 %1").arg(alive));
+                    else
+                        info = usingProxy(alive, QStringLiteral("local-port"), QStringLiteral("自动发现的本地代理 %1").arg(alive));
+                } else {
+                    const QString stale = env.isEmpty() ? system : env;
+                    info = direct(QStringLiteral("none"),
+                                  stale.isEmpty() ? QStringLiteral("没有检测到代理（直连）")
+                                                  : QStringLiteral("检测到 %1 但连不上它，按直连处理").arg(stale));
+                }
+                QMutexLocker locker(&g_cachedMutex);
+                g_cachedProxy = info;
+                g_cachedAt = now;
+            }
+        }
         if (guard.isNull())
             return;
         QMetaObject::invokeMethod(

@@ -58,7 +58,7 @@ class ArchiveReader {
         qint64 size();
         const char* error();
 
-        Result<QByteArray> readAll();
+        Result<QByteArray> readAll(qint64 maxBytes = -1);
         Result<> skip();
         Result<> writeFile(archive* out, const QString& targetFileName = "", bool notBlock = false);
         Result<> writeFile(archive* out, const QString& targetFileName, std::optional<QDir> root, bool notBlock = false);
@@ -73,7 +73,7 @@ class ArchiveReader {
     };
 
     Result<std::unique_ptr<File>> goToFile(const QString& filename);
-    Result<QByteArray> readFile(const QString& fileName);
+    Result<QByteArray> readFile(const QString& fileName, qint64 maxBytes = -1);
     Result<> parse(const std::function<Result<>(File*)>&);
     Result<> parse(const std::function<Result<bool>(File*)>&);
 

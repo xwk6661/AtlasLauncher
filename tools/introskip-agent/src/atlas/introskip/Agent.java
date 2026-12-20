@@ -126,18 +126,29 @@ public final class Agent {
         }
         InputStream in = null;
         try {
-            ClassLoader loader = ClassLoader.getSystemClassLoader();
-            URL url = loader.getResource("mappings/mappings.tiny");
+            ClassLoader loader = Thread.currentThread().getContextClassLoader();
+            URL url = loader != null ? loader.getResource("mappings/mappings.tiny") : null;
+            if (url == null) {
+                url = ClassLoader.getSystemClassLoader().getResource("mappings/mappings.tiny");
+            }
             if (url == null) {
                 return null;
             }
             in = url.openStream();
             BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
             String line;
-            String prefix = "CLASS\t" + official + "\t";
+            String prefixV1 = "CLASS\t" + official + "\t";
+            String prefixV2 = "c\t" + official + "\t";
             while ((line = reader.readLine()) != null) {
-                if (line.startsWith(prefix)) {
-                    String value = line.substring(prefix.length()).trim();
+                String rest = null;
+                if (line.startsWith(prefixV1)) {
+                    rest = line.substring(prefixV1.length());
+                } else if (line.startsWith(prefixV2)) {
+                    rest = line.substring(prefixV2.length());
+                }
+                if (rest != null) {
+                    int tab = rest.indexOf('\t');
+                    String value = (tab >= 0 ? rest.substring(0, tab) : rest).trim();
                     return value.isEmpty() ? null : value;
                 }
             }
@@ -187,24 +198,42 @@ public final class Agent {
             return;
         }
         log("捕获确认页弹窗，延迟派发以释放存档锁...");
-        new Thread(new Runnable() {
+        Thread worker = new Thread(new Runnable() {
             @Override
             public void run() {
                 try {
                     Thread.sleep(150);
                 } catch (InterruptedException ignored) {}
                 try {
+                    java.util.concurrent.Executor exec = null;
                     if (mc instanceof java.util.concurrent.Executor) {
-                        ((java.util.concurrent.Executor) mc).execute(r);
+                        exec = (java.util.concurrent.Executor) mc;
+                    } else if (mc != null) {
+                        for (java.lang.reflect.Field f : mc.getClass().getDeclaredFields()) {
+                            if (java.util.concurrent.Executor.class.isAssignableFrom(f.getType())) {
+                                f.setAccessible(true);
+                                Object val = f.get(mc);
+                                if (val instanceof java.util.concurrent.Executor) {
+                                    exec = (java.util.concurrent.Executor) val;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (exec != null) {
+                        exec.execute(r);
+                        log("已异步派发 loadLevel 任务至主线程 Executor");
                     } else {
+                        log("未找到主线程 Executor，回落直接执行 loadLevel");
                         r.run();
                     }
-                    log("已异步派发 loadLevel 任务");
                 } catch (Throwable t) {
                     log("派发 loadLevel 任务异常: " + t);
                 }
             }
-        }, "atlas-introskip-defer").start();
+        }, "atlas-introskip-defer");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     public static byte[] patch(byte[] original, String className, String method, String descriptor, int loadLevelSlot) {
@@ -242,6 +271,20 @@ public final class Agent {
                 boolean hit = shape != null ? shape.matcher(desc).matches()
                                             : (name.equals(method) && desc.equals(descriptor));
                 if (!hit) {
+                    return super.visitMethod(access, name, desc, signature, exceptions);
+                }
+                // 校验目标槽位确实是 java/lang/Runnable，避免签名漂移导致 JVM VerifyError
+                int curSlot = (access & Opcodes.ACC_STATIC) != 0 ? 0 : 1;
+                boolean slotIsRunnable = false;
+                for (Type argType : Type.getArgumentTypes(desc)) {
+                    if (curSlot == slot && "Ljava/lang/Runnable;".equals(argType.getDescriptor())) {
+                        slotIsRunnable = true;
+                        break;
+                    }
+                    curSlot += argType.getSize();
+                }
+                if (!slotIsRunnable) {
+                    log("跳过插桩：槽位 " + slot + " 在 " + name + desc + " 中不是 Runnable");
                     return super.visitMethod(access, name, desc, signature, exceptions);
                 }
                 found[0] = true;
@@ -333,7 +376,8 @@ public final class Agent {
             if (eq <= 0) {
                 continue;
             }
-            config.put(part.substring(0, eq).trim(), part.substring(eq + 1).trim());
+            String val = part.substring(eq + 1).trim().replace("%2C", ",").replace("%2c", ",").replace("%25", "%");
+            config.put(part.substring(0, eq).trim(), val);
         }
         return config;
     }

@@ -93,7 +93,41 @@ void PackRestoreTask::executeTask()
 
     // 清单里的 path 已经在 readInfo() 里过滤过一遍，这里再兜一道：
     // 拼出来的绝对路径必须仍在游戏目录里，否则宁可不装这个文件。
-    const QString gamePrefix = QDir(game).absolutePath() + QLatin1Char('/');
+    const QString cleanGame = QDir::cleanPath(QDir(game).absolutePath());
+    const QString gamePrefix = cleanGame.endsWith(QLatin1Char('/')) ? cleanGame : (cleanGame + QLatin1Char('/'));
+    const QString canonicalGame = QFileInfo(game).canonicalFilePath();
+    const QString canonicalGamePrefix =
+        canonicalGame.isEmpty() ? QString()
+                                : (canonicalGame.endsWith(QLatin1Char('/')) ? canonicalGame : (canonicalGame + QLatin1Char('/')));
+
+    auto isWithinGameRoot = [&](const QString& candidate) -> bool {
+        const QString cleanTarget = QDir::cleanPath(QFileInfo(candidate).absoluteFilePath());
+        if (!cleanTarget.startsWith(gamePrefix, Qt::CaseInsensitive))
+            return false;
+        if (canonicalGamePrefix.isEmpty())
+            return true;
+        // 检查目标及已存在祖先路径，防止符号链接/目录联接逃逸
+        QString probe = cleanTarget;
+        while (!probe.isEmpty() && probe.compare(cleanGame, Qt::CaseInsensitive) != 0) {
+            const QFileInfo fi(probe);
+            if (fi.isSymLink())
+                return false;
+            if (fi.exists()) {
+                const QString canon = fi.canonicalFilePath();
+                if (canon.isEmpty() ||
+                    (canon.compare(canonicalGame, Qt::CaseInsensitive) != 0 &&
+                     !canon.startsWith(canonicalGamePrefix, Qt::CaseInsensitive))) {
+                    return false;
+                }
+                break;
+            }
+            const QString parent = fi.path();
+            if (parent == probe)
+                break;
+            probe = parent;
+        }
+        return true;
+    };
 
     QList<OfficialFile> directFiles;
     QList<OfficialFile> flameFiles;
@@ -102,8 +136,8 @@ void PackRestoreTask::executeTask()
             continue;
 
         const QString target = QDir(game).filePath(file.path);
-        if (!QDir::cleanPath(QFileInfo(target).absoluteFilePath()).startsWith(gamePrefix, Qt::CaseInsensitive)) {
-            qWarning() << "PackRestoreTask: 跳过越界路径" << file.path;
+        if (!isWithinGameRoot(target)) {
+            qWarning() << "PackRestoreTask: 跳过越界或符号链接路径" << file.path;
             continue;
         }
         if (isExistingFileValid(target, file.size, file.sha1))

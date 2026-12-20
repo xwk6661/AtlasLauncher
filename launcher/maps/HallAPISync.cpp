@@ -158,26 +158,47 @@ QList<HallItem> HallAPI::filterLocal(const HallQuery& query) const
         matched.append(item);
     }
 
-    // 排序：null（空串 / -1）一律垫底，和 PostgREST 的 nullslast 对齐
-    const auto byString = [](const QString& a, const QString& b) {
-        if (a.isEmpty() != b.isEmpty())
-            return a.isEmpty() ? -1 : 1;
-        return a.compare(b);
+    // 排序：null（空串 / 负数）在升序与降序下均垫底，与 PostgREST 的 nullslast 对齐
+    const auto cmpNullsLastDouble = [](double a, double b, bool desc) {
+        const bool aNull = a < 0.0;
+        const bool bNull = b < 0.0;
+        if (aNull != bNull)
+            return !aNull;
+        if (aNull && bNull)
+            return false;
+        return desc ? (a > b) : (a < b);
+    };
+    const auto cmpNullsLastInt = [](int a, int b, bool desc) {
+        const bool aNull = a < 0;
+        const bool bNull = b < 0;
+        if (aNull != bNull)
+            return !aNull;
+        if (aNull && bNull)
+            return false;
+        return desc ? (a > b) : (a < b);
+    };
+    const auto cmpNullsLastStr = [](const QString& a, const QString& b, bool desc) {
+        const bool aNull = a.isEmpty();
+        const bool bNull = b.isEmpty();
+        if (aNull != bNull)
+            return !aNull;
+        if (aNull && bNull)
+            return false;
+        return desc ? (a > b) : (a < b);
     };
     const QString sort = query.sort;
-    std::stable_sort(matched.begin(), matched.end(), [&sort](const HallItem& a, const HallItem& b) {
+    std::stable_sort(matched.begin(), matched.end(), [&](const HallItem& a, const HallItem& b) {
         if (sort == QLatin1String("release_asc"))
-            return a.releaseDate < b.releaseDate;
+            return cmpNullsLastStr(a.releaseDate, b.releaseDate, false);
         if (sort == QLatin1String("rating_desc") || sort == QLatin1String("rating_asc"))
-            return sort.endsWith(QLatin1String("_desc")) ? a.rating > b.rating : a.rating < b.rating;
+            return cmpNullsLastDouble(a.rating, b.rating, sort.endsWith(QLatin1String("_desc")));
         if (sort.startsWith(QLatin1String("popularity")))
-            return sort.endsWith(QLatin1String("_desc")) ? a.plays > b.plays : a.plays < b.plays;
+            return cmpNullsLastInt(a.plays, b.plays, sort.endsWith(QLatin1String("_desc")));
         if (sort.startsWith(QLatin1String("playtime")))
-            return sort.endsWith(QLatin1String("_desc")) ? a.minutes > b.minutes : a.minutes < b.minutes;
+            return cmpNullsLastInt(a.minutes, b.minutes, sort.endsWith(QLatin1String("_desc")));
         // release_desc（默认）
-        return a.releaseDate > b.releaseDate;
+        return cmpNullsLastStr(a.releaseDate, b.releaseDate, true);
     });
-    Q_UNUSED(byString)
 
     const int limit = std::clamp(query.limit <= 0 ? 20 : query.limit, 1, 200);
     const int offset = std::max(0, query.offset);
@@ -248,7 +269,7 @@ void HallAPI::startSyncStep(int step)
                 applySnapshot(m_pending);
                 finishSync(ok, ok ? tr("已更新：%1 张地图、%2 条评论（缓存 %3 MB）")
                                         .arg(m_items.size())
-                                        .arg(m_reviewRowsByMap.size())
+                                        .arg(m_snapshot.reviewRows.size())
                                         .arg(HallCache::sizeBytes() / 1024.0 / 1024.0, 0, 'f', 1)
                                   : tr("数据已取到，但写入缓存失败：%1").arg(error));
             }
@@ -282,8 +303,10 @@ void HallAPI::handlePostgrestError(const QJsonObject& object, const QByteArray& 
 {
     const QString message = tr("地图站点返回了错误：%1").arg(object.value(QStringLiteral("message")).toString());
     if (isSyncRequest()) {
-        // 同步阶段某一步失败：只要列表已经拿到了，就用已有数据落盘
-        if (!m_pending.listRows.isEmpty()) {
+        // 同步阶段某一步失败：仅当不会用残缺数据覆盖已有完整详情缓存时才落盘
+        const bool wouldDegradeExistingCache =
+            !m_snapshot.detailRows.isEmpty() && m_pending.detailRows.isEmpty();
+        if (!m_pending.listRows.isEmpty() && !wouldDegradeExistingCache) {
             startSyncStep(4);
             return;
         }
@@ -439,10 +462,12 @@ void HallAPI::handleReviews(const QJsonDocument& document, const QByteArray& con
         for (const auto& row : rawRows) {
             const QString id = textOf(row.value(QStringLiteral("ledger_uuid")));
             bool exists = false;
-            for (const auto& known : bucket) {
-                if (textOf(known.value(QStringLiteral("ledger_uuid"))) == id) {
-                    exists = true;
-                    break;
+            if (!id.isEmpty()) {
+                for (const auto& known : bucket) {
+                    if (textOf(known.value(QStringLiteral("ledger_uuid"))) == id) {
+                        exists = true;
+                        break;
+                    }
                 }
             }
             if (!exists)
@@ -590,8 +615,9 @@ void HallAPI::reviews(const QString& mapUuid, int limit, int offset)
             m_reply = nullptr;
             // 窗口被截断时 rows.size() 只是"能看到几条"，不是总数
             const bool totalKnown = !capped;
+            const int clampedOffset = m_reviewOffset;
             QMetaObject::invokeMethod(
-                this, [this, page, total, totalKnown, offset] { emit reviewsDone(page, total, totalKnown, offset); },
+                this, [this, page, total, totalKnown, clampedOffset] { emit reviewsDone(page, total, totalKnown, clampedOffset); },
                 Qt::QueuedConnection);
             return;
         }
