@@ -1286,8 +1286,9 @@ void MainWindow::fetchIconFromCtmmaps()
 
     auto* ctx = new QObject(this);
     auto canceled = std::make_shared<bool>(false);  // 取消后信号可能才到，别再弹窗
-    connect(dialog, &QProgressDialog::canceled, ctx, [progress, canceled] {
+    connect(dialog, &QProgressDialog::canceled, ctx, [ctx, progress, canceled] {
         *canceled = true;
+        ctx->deleteLater();
         if (progress)
             progress->close();
     });

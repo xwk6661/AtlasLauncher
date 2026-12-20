@@ -339,14 +339,14 @@ public final class Hook {
             }
         } catch (Throwable ignored) {}
 
-        // 2. 尝试调用 Minecraft 客户端实例的 shutdown 方法
+        // 2. 仅尝试调用明确的非混淆 Minecraft shutdown 方法，避免盲调混淆单字母方法误触发其他逻辑
         try {
             Object mc = cachedMinecraft;
             if (mc != null) {
-                for (String mName : new String[] { "shutdown", "func_71400_g", "n", "m", "c" }) {
+                for (String mName : new String[] { "shutdown", "func_71400_g", "stop" }) {
                     try {
                         Method m = mc.getClass().getMethod(mName);
-                        m.setAccessible(true);
+                        if (m.getReturnType() != void.class) continue;
                         m.invoke(mc);
                         break;
                     } catch (NoSuchMethodException ignored) {}
@@ -359,14 +359,7 @@ public final class Hook {
             System.exit(status);
         } catch (Throwable ignored) {}
 
-        // 4. 若 System.exit 被 SecurityManager 拦截，再回落到 Runtime.halt
-        try {
-            Method haltMethod = Runtime.class.getMethod("halt", int.class);
-            haltMethod.setAccessible(true);
-            haltMethod.invoke(Runtime.getRuntime(), status);
-        } catch (Throwable ignored) {}
-
-        // 5. 直接 Runtime.halt 最终兜底
+        // 4. 若 System.exit 被 SecurityManager 拦截，回落到 Runtime.halt 兜底
         try {
             Runtime.getRuntime().halt(status);
         } catch (Throwable ignored) {}

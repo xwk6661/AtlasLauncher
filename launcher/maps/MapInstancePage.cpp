@@ -188,7 +188,12 @@ MapInstancePage::MapInstancePage(MinecraftInstance* instance, QWidget* parent) :
     // 预览：按 Markdown 渲染，和编辑框互斥显示（高度一致，切换不跳）。
     // 落盘永远是编辑框里的原始 Markdown，预览只读。
     m_notePreview = new QTextBrowser(minePage);
-    m_notePreview->setOpenExternalLinks(true);
+    m_notePreview->setOpenExternalLinks(false);
+    connect(m_notePreview, &QTextBrowser::anchorClicked, this, [](const QUrl& url) {
+        const QString scheme = url.scheme().toLower();
+        if (url.isValid() && (scheme == QLatin1String("http") || scheme == QLatin1String("https")))
+            QDesktopServices::openUrl(url);
+    });
     m_notePreview->setMinimumHeight(88);
     m_notePreview->setMaximumHeight(130);
     m_notePreview->setPlaceholderText(tr("还没有内容"));

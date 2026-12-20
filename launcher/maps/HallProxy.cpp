@@ -17,6 +17,7 @@
  */
 #include "HallProxy.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
@@ -186,6 +187,7 @@ QNetworkProxy makeProxy(const QString& url)
 
 /// 解析结果缓存：探活要建 TCP，不能每个请求都跑（AIO 的 INFO_TTL 也是 10s）
 HallProxyInfo g_cachedProxy;
+QString g_cachedKey;
 qint64 g_cachedAt = 0;
 /// 缓存是进程级的全局状态，解析函数可能被多个对象调用（大厅页 / 详情对话框）：
 /// 读写都要过这把锁，否则解析结果可能被写到一半读走
@@ -257,6 +259,7 @@ void invalidateHallProxyCache()
 {
     QMutexLocker locker(&g_cachedMutex);
     g_cachedAt = 0;
+    g_cachedKey.clear();
 }
 
 HallProxyInfo resolveHallProxy(const QString& host)
@@ -265,24 +268,26 @@ HallProxyInfo resolveHallProxy(const QString& host)
     if (shouldBypassProxy(host))
         return direct(QStringLiteral("none"), QStringLiteral("本机/内网地址，不走代理"));
 
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    {
-        QMutexLocker locker(&g_cachedMutex);
-        if (g_cachedAt != 0 && now - g_cachedAt < 10000)
-            return g_cachedProxy;
-    }
-
-    const auto remember = [now](const HallProxyInfo& info) {
-        QMutexLocker locker(&g_cachedMutex);
-        g_cachedProxy = info;
-        g_cachedAt = now;
-        return info;
-    };
-
     auto* app = APPLICATION_DYN;
     auto* settings = app != nullptr ? app->settings() : nullptr;
     const QString mode = settings != nullptr ? settings->get("MapHallProxyMode").toString() : QStringLiteral("auto");
     const QString manualUrl = settings != nullptr ? settings->get("MapHallProxyUrl").toString() : QString();
+    const QString cacheKey = mode + QLatin1Char('|') + manualUrl;
+
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    {
+        QMutexLocker locker(&g_cachedMutex);
+        if (g_cachedAt != 0 && now - g_cachedAt < 10000 && g_cachedKey == cacheKey)
+            return g_cachedProxy;
+    }
+
+    const auto remember = [now, &cacheKey](const HallProxyInfo& info) {
+        QMutexLocker locker(&g_cachedMutex);
+        g_cachedProxy = info;
+        g_cachedKey = cacheKey;
+        g_cachedAt = now;
+        return info;
+    };
 
     if (mode == QLatin1String("off"))
         return remember(direct(QStringLiteral("none"), QStringLiteral("已关闭大厅代理（直连）")));
@@ -351,9 +356,10 @@ void resolveHallProxyAsync(const QString& host, QObject* receiver, std::function
         } else {
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
             bool hit = false;
+            const QString cacheKey = mode + QLatin1Char('|') + manualUrl;
             {
                 QMutexLocker locker(&g_cachedMutex);
-                if (g_cachedAt > 0 && now - g_cachedAt < 10000) {
+                if (g_cachedAt > 0 && now - g_cachedAt < 10000 && g_cachedKey == cacheKey) {
                     info = g_cachedProxy;
                     hit = true;
                 }
@@ -390,18 +396,20 @@ void resolveHallProxyAsync(const QString& host, QObject* receiver, std::function
                 }
                 QMutexLocker locker(&g_cachedMutex);
                 g_cachedProxy = info;
+                g_cachedKey = cacheKey;
                 g_cachedAt = now;
             }
         }
-        if (guard.isNull())
-            return;
-        QMetaObject::invokeMethod(
-            guard.data(),
-            [guard, cb = std::move(cb), info]() mutable {
-                if (!guard.isNull())
-                    cb(info);
-            },
-            Qt::QueuedConnection);
+        // 通过主线程 QCoreApplication 派发，再在主线程检查 QPointer，避免工作线程解引用已析构对象
+        if (auto* appObj = QCoreApplication::instance()) {
+            QMetaObject::invokeMethod(
+                appObj,
+                [guard, cb = std::move(cb), info]() mutable {
+                    if (!guard.isNull())
+                        cb(info);
+                },
+                Qt::QueuedConnection);
+        }
     });
 }
 

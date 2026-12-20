@@ -53,14 +53,31 @@ QString normalizeRelPath(const QString& raw)
 
 bool isSafeRelativePath(const QString& relPath)
 {
-    if (relPath.isEmpty() || relPath.startsWith(QLatin1Char('/')) || relPath.startsWith(QLatin1Char('\\')))
+    if (relPath.isEmpty() || relPath.startsWith(QLatin1Char('/')) || relPath.startsWith(QLatin1Char('\\')) ||
+        relPath.contains(QLatin1Char(':')) || relPath.contains(QLatin1Char('\\'))) {
         return false;
+    }
     const QStringList parts = relPath.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    if (parts.isEmpty())
+        return false;
+    static const QSet<QString> kReservedNames = {
+        QStringLiteral("CON"),  QStringLiteral("PRN"),  QStringLiteral("AUX"),  QStringLiteral("NUL"),
+        QStringLiteral("COM1"), QStringLiteral("COM2"), QStringLiteral("COM3"), QStringLiteral("COM4"),
+        QStringLiteral("COM5"), QStringLiteral("COM6"), QStringLiteral("COM7"), QStringLiteral("COM8"),
+        QStringLiteral("COM9"), QStringLiteral("LPT1"), QStringLiteral("LPT2"), QStringLiteral("LPT3"),
+        QStringLiteral("LPT4"), QStringLiteral("LPT5"), QStringLiteral("LPT6"), QStringLiteral("LPT7"),
+        QStringLiteral("LPT8"), QStringLiteral("LPT9"),
+    };
     for (const QString& part : parts) {
-        if (part == QLatin1String(".."))
+        if (part == QLatin1String(".") || part == QLatin1String(".."))
+            return false;
+        if (part.endsWith(QLatin1Char('.')) || part.endsWith(QLatin1Char(' ')))
+            return false;
+        const QString base = part.section(QLatin1Char('.'), 0, 0).toUpper();
+        if (kReservedNames.contains(base))
             return false;
     }
-    return !parts.isEmpty();
+    return true;
 }
 
 bool isConfigPath(const QString& relPath)
@@ -103,9 +120,14 @@ bool isWithinCanonicalRoot(const QString& targetPath, const QString& rootCanonic
     const QString ancestorCanonical = QFileInfo(probe.absolutePath()).canonicalFilePath();
     if (ancestorCanonical.isEmpty())
         return false;
-    if (ancestorCanonical.compare(rootCanonical, Qt::CaseInsensitive) == 0)
+#ifdef Q_OS_WIN
+    constexpr Qt::CaseSensitivity kFsCase = Qt::CaseInsensitive;
+#else
+    constexpr Qt::CaseSensitivity kFsCase = Qt::CaseSensitive;
+#endif
+    if (ancestorCanonical.compare(rootCanonical, kFsCase) == 0)
         return true;
-    return ancestorCanonical.startsWith(rootPrefix, Qt::CaseInsensitive);
+    return ancestorCanonical.startsWith(rootPrefix, kFsCase);
 }
 
 struct PackLayout {
@@ -242,8 +264,12 @@ class UpdateTransaction {
     {
         m_txDir = FS::PathCombine(instanceRoot, QString::fromLatin1(kTxDirName));
         if (QFileInfo::exists(m_txDir)) {
-            // 若上次更新中途崩溃留下未提交事务，先尝试回滚再清理
-            rollbackFromJournal(m_txDir);
+            // 若上次更新中途崩溃留下未提交事务，先尝试回滚；回滚失败时必须保留现场，绝不直接删除备份
+            if (!rollbackFromJournal(m_txDir)) {
+                if (error != nullptr)
+                    *error = QStringLiteral("上次更新中断后的回滚未完成，已保留回滚备份目录：%1").arg(m_txDir);
+                return false;
+            }
             FS::deletePath(m_txDir);
         }
         if (!FS::ensureFolderPathExists(m_txDir)) {

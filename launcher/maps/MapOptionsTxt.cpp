@@ -319,6 +319,10 @@ RepairResult repairOptionsTxt(const QString& path, const QString& mcVersion, int
     in.close();
 
     QStringList lines = text.split(QLatin1Char('\n'));
+    for (QString& line : lines) {
+        if (line.endsWith(QLatin1Char('\r')))
+            line.chop(1);
+    }
     while (!lines.isEmpty() && lines.last().trimmed().isEmpty())
         lines.removeLast();
 

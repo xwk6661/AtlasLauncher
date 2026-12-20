@@ -535,8 +535,12 @@ void MapHallPage::buildDetailActions(QWidget* detail, QVBoxLayout* detailLayout)
             QDesktopServices::openUrl(QUrl(QStringLiteral("https://www.ctmmaps.com")));
             return;
         }
+        const QUrl targetUrl(url);
+        const QString scheme = targetUrl.scheme().toLower();
+        if (!targetUrl.isValid() || (scheme != QLatin1String("http") && scheme != QLatin1String("https")))
+            return;
         m_status->setText(tr("已打开下载页；下载完点「选择已下载的文件…」"));
-        QDesktopServices::openUrl(QUrl(url));
+        QDesktopServices::openUrl(targetUrl);
     });
     connect(pickButton, &QPushButton::clicked, this, &MapHallPage::pickLocalArchive);
     connect(m_localImport, &QPushButton::clicked, this, &MapHallPage::onImportLocalClicked);

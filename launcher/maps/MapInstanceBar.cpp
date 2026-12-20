@@ -29,6 +29,8 @@
 #include <QResizeEvent>
 #include <QScrollBar>
 #include <QTextBrowser>
+#include <QDesktopServices>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -285,7 +287,12 @@ void MapInstanceBar::buildUi()
     m_note = new QTextBrowser(this);
     m_note->setObjectName(QStringLiteral("mapNotePreview"));
     m_note->setReadOnly(true);
-    m_note->setOpenExternalLinks(true);
+    m_note->setOpenExternalLinks(false);
+    connect(m_note, &QTextBrowser::anchorClicked, this, [](const QUrl& url) {
+        const QString scheme = url.scheme().toLower();
+        if (url.isValid() && (scheme == QLatin1String("http") || scheme == QLatin1String("https")))
+            QDesktopServices::openUrl(url);
+    });
     m_note->setFrameShape(QFrame::NoFrame);
     m_note->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_note->viewport()->setAutoFillBackground(false);

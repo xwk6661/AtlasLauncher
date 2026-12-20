@@ -374,7 +374,7 @@ void HallAPI::handleSyncDetails(const QJsonDocument& document)
         return true;
     }();
 
-    if (!coversAll && page.size() >= 1000 && m_syncDetailOffset < 3000) {
+    if (!coversAll && page.size() >= 1000 && m_syncDetailOffset < 5000) {
         startSyncStep(1);  // 同一步再翻一页
         return;
     }
@@ -552,10 +552,9 @@ void HallAPI::handlePayload(const QByteArray& payload, const QByteArray& content
 
 void HallAPI::search(const HallQuery& query)
 {
-    m_kind = Request::Search;
     m_lastQuery = query;
 
-    // 有本地快照：筛选/排序/翻页全在内存里，几毫秒出结果
+    // 有本地快照：筛选/排序/翻页全在内存里，几毫秒出结果（绝不覆盖进行中的后台同步 m_kind）
     if (m_snapshot.isValid()) {
         const QList<HallItem> items = filterLocal(query);
         QMetaObject::invokeMethod(
@@ -570,13 +569,17 @@ void HallAPI::search(const HallQuery& query)
         return;
     }
 
+    const bool wasSyncing = (m_kind == Request::SyncList || m_kind == Request::SyncDetails ||
+                             m_kind == Request::SyncUsers || m_kind == Request::SyncReviews) &&
+                            (m_reply != nullptr || m_browserBusy);
+    if (wasSyncing)
+        finishSync(false, QStringLiteral("sync preempted by search"));
+    m_kind = Request::Search;
     get(HallQueryBuilder::search(m_endpoint, query));
 }
 
 void HallAPI::detail(const QString& slug)
 {
-    m_kind = Request::Detail;
-
     /**
      * 先查本地快照。同步只拉了前 1000 张图的详情，老图可能没有 ——
      * 这种情况仍然回落网络，别让"没有简介"冒充"这张图没写简介"。
@@ -587,41 +590,46 @@ void HallAPI::detail(const QString& slug)
         return;
     }
 
+    const bool wasSyncing = (m_kind == Request::SyncList || m_kind == Request::SyncDetails ||
+                             m_kind == Request::SyncUsers || m_kind == Request::SyncReviews) &&
+                            (m_reply != nullptr || m_browserBusy);
+    if (wasSyncing)
+        finishSync(false, QStringLiteral("sync preempted by detail"));
+    m_kind = Request::Detail;
     get(HallQueryBuilder::detail(m_endpoint, slug));
 }
 
 void HallAPI::reviews(const QString& mapUuid, int limit, int offset)
 {
-    m_kind = Request::Reviews;
     const int lim = std::clamp(limit, 1, 30);
-    m_reviewOffset = std::max(0, offset);
+    const int clampedOffset = std::max(0, offset);
 
     /**
-     * 本地快照里有这张图的评论 → 直接分页返回，不再发请求。
-     *
-     * 之前的判据是"快照的评论总数 < 1000 才算完整"，可本机的快照正好拉满 1000 条，
-     * 于是**每一张图**的评论都走网络；网络一断，页面就被顶成"连接被掐断"（2026-11-22 反馈）。
-     * 现在改成：只要有这张图的行就用缓存（哪怕窗口外还有更老的评论），
-     * 只有"缓存里一行都没有、而且快照被 1000 截断"这种确实说不准的情况才联网问一次。
+     * 本地快照里有这张图的评论 → 直接分页返回，不再发请求（绝不干扰正在进行的后台同步 m_kind / m_reply）。
      */
     if (m_snapshot.isValid()) {
         const auto rows = m_reviewRowsByMap.value(mapUuid);
         const bool capped = m_snapshot.reviewRows.size() >= 1000;
         if (!rows.isEmpty() || !capped) {
             QList<HallReview> page;
-            for (int i = m_reviewOffset; i < rows.size() && page.size() < lim; ++i)
+            for (int i = clampedOffset; i < rows.size() && page.size() < lim; ++i)
                 page.append(HallJsonParser::reviewFromRow(rows.at(i), m_userById));
             const int total = rows.size();
-            m_reply = nullptr;
-            // 窗口被截断时 rows.size() 只是"能看到几条"，不是总数
             const bool totalKnown = !capped;
-            const int clampedOffset = m_reviewOffset;
             QMetaObject::invokeMethod(
                 this, [this, page, total, totalKnown, clampedOffset] { emit reviewsDone(page, total, totalKnown, clampedOffset); },
                 Qt::QueuedConnection);
             return;
         }
     }
+
+    const bool wasSyncing = (m_kind == Request::SyncList || m_kind == Request::SyncDetails ||
+                             m_kind == Request::SyncUsers || m_kind == Request::SyncReviews) &&
+                            (m_reply != nullptr || m_browserBusy);
+    if (wasSyncing)
+        finishSync(false, QStringLiteral("sync preempted by reviews"));
+    m_kind = Request::Reviews;
+    m_reviewOffset = clampedOffset;
 
     QUrl url = HallQueryBuilder::reviews(m_endpoint, mapUuid, lim, m_reviewOffset);
 

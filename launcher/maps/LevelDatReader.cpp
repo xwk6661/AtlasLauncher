@@ -27,6 +27,7 @@
 #include <tag_primitive.h>
 #include <tag_string.h>
 
+#include <limits>
 #include <sstream>
 
 #include "GZip.h"
@@ -56,10 +57,6 @@ std::optional<qint64> asInt64(const nbt::value& value)
             return static_cast<qint64>(value.as<nbt::tag_int>().get());
         case nbt::tag_type::Long:
             return value.as<nbt::tag_long>().get();
-        case nbt::tag_type::Float:
-            return static_cast<qint64>(value.as<nbt::tag_float>().get());
-        case nbt::tag_type::Double:
-            return static_cast<qint64>(value.as<nbt::tag_double>().get());
         default:
             return std::nullopt;
     }
@@ -100,7 +97,7 @@ std::optional<int> childInt(const nbt::tag_compound& parent, const char* key)
     if (tag == nullptr)
         return std::nullopt;
     const auto number = asInt64(*tag);
-    if (!number)
+    if (!number || *number < std::numeric_limits<int>::min() || *number > std::numeric_limits<int>::max())
         return std::nullopt;
     return static_cast<int>(*number);
 }

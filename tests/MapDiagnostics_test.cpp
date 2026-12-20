@@ -377,6 +377,46 @@ class MapDiagnosticsTest : public QObject {
         QVERIFY(logText.contains(QStringLiteral("<user>")));
         QVERIFY(logText.contains(QStringLiteral("<redacted>")));
     }
+
+    /// JSON 引号键凭据、含空格密码、Cookie、裸 JWT 与 CLI 玩家标识均须脱敏
+    void attachmentsRedactJsonSecretsJwtAndPlayerFlags()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString logDir = QDir(root.path()).filePath(QStringLiteral("logs"));
+        QVERIFY(QDir().mkpath(logDir));
+        QFile logFile(QDir(logDir).filePath(QStringLiteral("Atlas-0.log")));
+        QVERIFY(logFile.open(QIODevice::WriteOnly));
+        logFile.write(
+            "{\"accessToken\": \"json_tok_abc\", \"password\": \"my \\\"escaped\\\" secret\"}\n"
+            "{'refresh_token': 'single_quoted_tok'}\n"
+            "Cookie: session=cookie_val_xyz\n"
+            "JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMTIzIn0.sig_secret_999\n"
+            "Args: --username StevePlayer --uuid=1234567890abcdef\n");
+        logFile.close();
+
+        maps::MapDiagnostics::Input input;
+        input.dataRoot = root.path();
+
+        const auto plan = maps::MapDiagnostics::plan(input);
+        QByteArray logPayload;
+        for (const auto& entry : plan.entries) {
+            if (entry.zipPath == QStringLiteral("logs/Atlas-0.log")) {
+                logPayload = entry.data;
+                break;
+            }
+        }
+        const QString logText = QString::fromUtf8(logPayload);
+        QVERIFY(!logText.contains(QStringLiteral("json_tok_abc")));
+        QVERIFY(!logText.contains(QStringLiteral("escaped")));
+        QVERIFY(!logText.contains(QStringLiteral("single_quoted_tok")));
+        QVERIFY(!logText.contains(QStringLiteral("cookie_val_xyz")));
+        QVERIFY(!logText.contains(QStringLiteral("sig_secret_999")));
+        QVERIFY(!logText.contains(QStringLiteral("StevePlayer")));
+        QVERIFY(!logText.contains(QStringLiteral("1234567890abcdef")));
+        QVERIFY(logText.contains(QStringLiteral("<redacted>")));
+        QVERIFY(logText.contains(QStringLiteral("<redacted-jwt>")));
+    }
 };
 
 QTEST_GUILESS_MAIN(MapDiagnosticsTest)

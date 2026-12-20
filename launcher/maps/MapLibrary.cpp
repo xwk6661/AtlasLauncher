@@ -299,13 +299,25 @@ bool writeIndexObjectUnlocked(const QString& path, const QJsonObject& root)
 
 }  // namespace
 
-QJsonObject readIndexObject(const QString& path)
+QJsonObject readIndexObjectWithStatus(const QString& path, bool* lockedOk)
 {
     QMutexLocker lock(&g_indexFileMutex);
     QLockFile fileLock(path + QStringLiteral(".lock"));
     fileLock.setStaleLockTime(30000);
-    fileLock.tryLock(5000);
+    if (!fileLock.tryLock(5000)) {
+        qWarning() << "MapLibrary: 获取跨进程索引读锁超时:" << path;
+        if (lockedOk != nullptr)
+            *lockedOk = false;
+        return {};
+    }
+    if (lockedOk != nullptr)
+        *lockedOk = true;
     return readIndexObjectUnlocked(path);
+}
+
+QJsonObject readIndexObject(const QString& path)
+{
+    return readIndexObjectWithStatus(path, nullptr);
 }
 
 bool writeIndexObject(const QString& path, const QJsonObject& root)
@@ -352,9 +364,26 @@ using library_detail::writeIndexObject;
 
 void MapLibrary::reload()
 {
+    bool lockedOk = false;
+    const QJsonObject nextRoot = library_detail::readIndexObjectWithStatus(indexPath(), &lockedOk);
+    if (!lockedOk)
+        return;  // 读锁超时时保留现有内存视图，避免界面误变空
+
     const QString dir = libraryDir();
     m_items.clear();
-    m_root = readIndexObject(indexPath());
+    m_root = nextRoot;
+    m_loadedFiles.clear();
+    m_loadedCategories.clear();
+    for (const auto& val : m_root.value("entries").toArray()) {
+        const QString fileKey = val.toObject().value("file").toString();
+        if (!fileKey.isEmpty())
+            m_loadedFiles.insert(fileKey);
+    }
+    for (const auto& val : m_root.value("categories").toArray()) {
+        const QString catId = val.toObject().value("id").toString().trimmed().toLower();
+        if (!catId.isEmpty())
+            m_loadedCategories.insert(catId);
+    }
 
     m_categories.clear();
     if (m_root.contains("categories") && m_root.value("categories").isArray()) {
@@ -833,21 +862,44 @@ bool MapLibrary::saveIndex()
             const auto object = value.toObject();
             previous.insert(object.value("file").toString(), object);
         }
+        QList<QJsonObject> diskEntries;
         for (const auto& value : diskRoot.value("entries").toArray()) {
             const auto object = value.toObject();
             previous.insert(object.value("file").toString(), object);
+            diskEntries.append(object);
         }
 
         QJsonArray entries;
-        for (const auto& item : m_items)
+        QSet<QString> writtenFiles;
+        for (const auto& item : m_items) {
             entries.append(itemToJson(item, previous.value(item.file)));
+            writtenFiles.insert(item.file);
+        }
+        // 保留其他进程/路径在上次加载后新增的磁盘条目（不纳入 m_loadedFiles，连续多次保存也不会被误删）
+        for (const auto& diskObj : diskEntries) {
+            const QString fileKey = diskObj.value("file").toString();
+            if (!fileKey.isEmpty() && !writtenFiles.contains(fileKey) && !m_loadedFiles.contains(fileKey)) {
+                entries.append(diskObj);
+                writtenFiles.insert(fileKey);
+            }
+        }
 
         QJsonArray categoriesArray;
+        QSet<QString> writtenCats;
         for (const auto& cat : m_categories) {
             QJsonObject catObj;
             catObj.insert("id", cat.id);
             catObj.insert("name", cat.name);
             categoriesArray.append(catObj);
+            writtenCats.insert(cat.id);
+        }
+        for (const auto& value : diskRoot.value("categories").toArray()) {
+            const auto catObj = value.toObject();
+            const QString id = catObj.value("id").toString().trimmed().toLower();
+            if (!id.isEmpty() && !writtenCats.contains(id) && !m_loadedCategories.contains(id)) {
+                categoriesArray.append(catObj);
+                writtenCats.insert(id);
+            }
         }
 
         diskRoot.insert("schema", 1);
@@ -857,8 +909,19 @@ bool MapLibrary::saveIndex()
         updatedRoot = diskRoot;
         return true;
     });
-    if (ok)
+    if (ok) {
         m_root = updatedRoot;
+        m_loadedFiles.clear();
+        for (const auto& item : m_items) {
+            if (!item.file.isEmpty())
+                m_loadedFiles.insert(item.file);
+        }
+        m_loadedCategories.clear();
+        for (const auto& cat : m_categories) {
+            if (!cat.id.isEmpty())
+                m_loadedCategories.insert(cat.id);
+        }
+    }
     return ok;
 }
 

@@ -367,18 +367,29 @@ auto FileSink::finalize(QNetworkReply& reply) -> Result<>
             return result;
         }
 
-        if (!QFile::remove(m_filename) && QFile::exists(m_filename)) {
-            const auto error = QString("Could not replace %1").arg(m_filename);
-            qCCritical(taskNetLogC) << error;
-            abort();
-            return std::unexpected(error);
+        const QString backupPath = m_filename + QStringLiteral(".bak");
+        bool backedUp = false;
+        if (QFile::exists(m_filename)) {
+            QFile::remove(backupPath);
+            if (QFile::rename(m_filename, backupPath)) {
+                backedUp = true;
+            } else if (!QFile::remove(m_filename) && QFile::exists(m_filename)) {
+                const auto error = QString("Could not replace %1").arg(m_filename);
+                qCCritical(taskNetLogC) << error;
+                abort();
+                return std::unexpected(error);
+            }
         }
         if (!QFile::rename(m_partPath, m_filename)) {
+            if (backedUp)
+                QFile::rename(backupPath, m_filename);
             const auto error = QString("Could not move %1 to %2").arg(m_partPath, m_filename);
             qCCritical(taskNetLogC) << error;
             abort();
             return std::unexpected(error);
         }
+        if (backedUp)
+            QFile::remove(backupPath);
         m_partPath.clear();
         releasePart();
         m_parallel = false;
@@ -421,18 +432,29 @@ auto FileSink::finalize(QNetworkReply& reply) -> Result<>
         return valid;
     }
 
-    if (!QFile::remove(m_filename) && QFile::exists(m_filename)) {
-        const auto error = QString("Could not replace %1").arg(m_filename);
-        qCCritical(taskNetLogC) << error;
-        abort();
-        return std::unexpected(error);
+    const QString backupPath = m_filename + QStringLiteral(".bak");
+    bool backedUp = false;
+    if (QFile::exists(m_filename)) {
+        QFile::remove(backupPath);
+        if (QFile::rename(m_filename, backupPath)) {
+            backedUp = true;
+        } else if (!QFile::remove(m_filename) && QFile::exists(m_filename)) {
+            const auto error = QString("Could not replace %1").arg(m_filename);
+            qCCritical(taskNetLogC) << error;
+            abort();
+            return std::unexpected(error);
+        }
     }
     if (!QFile::rename(m_partPath, m_filename)) {
+        if (backedUp)
+            QFile::rename(backupPath, m_filename);
         const auto error = QString("Could not move %1 to %2").arg(m_partPath, m_filename);
         qCCritical(taskNetLogC) << error;
         abort();
         return std::unexpected(error);
     }
+    if (backedUp)
+        QFile::remove(backupPath);
 
     m_partPath.clear();
     releasePart();

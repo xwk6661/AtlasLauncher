@@ -240,10 +240,10 @@
       "rc": 0
     },
     "MapDiagnostics": {
-      "passed": 13,
+      "passed": 14,
       "failed": 0,
       "skipped": 0,
-      "total": 13,
+      "total": 14,
       "rc": 0
     },
     "MapProjectArchive": {
@@ -282,10 +282,10 @@
       "rc": 0
     },
     "HallProxy": {
-      "passed": 6,
+      "passed": 7,
       "failed": 0,
       "skipped": 0,
-      "total": 6,
+      "total": 7,
       "rc": 0
     },
     "ResourceStore": {
@@ -298,9 +298,9 @@
   },
   "totals": {
     "suites": 42,
-    "passed": 524,
+    "passed": 526,
     "failed": 0,
     "skipped": 11,
-    "total": 535
+    "total": 537
   }
 }

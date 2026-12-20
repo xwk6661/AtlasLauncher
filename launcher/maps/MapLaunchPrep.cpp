@@ -465,13 +465,19 @@ QString MapLaunchPrep::detectExitStatus(const QString& instanceRoot)
     log.seek(std::max<qint64>(0, log.size() - keep));
     const QString tail = QString::fromUtf8(log.readAll());
 
-    // 以**最后出现的那条**标记为准：同一次运行里可能先超时、后落盘成功，
-    // 只判断「包含」会把结论写反。
-    const qsizetype safeAt = tail.lastIndexOf(QLatin1String("EXIT_SAFE"));
-    const qsizetype unsafeAt = tail.lastIndexOf(QLatin1String("EXIT_UNSAFE_TIMEOUT"));
-    if (safeAt < 0 && unsafeAt < 0)
-        return QStringLiteral("unknown");
-    return safeAt > unsafeAt ? QStringLiteral("safe") : QStringLiteral("crash");
+    // 以**最后出现的那条** [mcml-agent] 标记为准：同一次运行里可能先超时、后落盘成功，
+    // 按行锚定避免无关日志或聊天内容误触发。
+    QString lastStatus = QStringLiteral("unknown");
+    for (const QString& rawLine : tail.split(QLatin1Char('\n'))) {
+        const QString line = rawLine.trimmed();
+        if (!line.startsWith(QLatin1String("[mcml-agent]")))
+            continue;
+        if (line.contains(QLatin1String("EXIT_UNSAFE_TIMEOUT")))
+            lastStatus = QStringLiteral("crash");
+        else if (line.contains(QLatin1String("EXIT_SAFE")))
+            lastStatus = QStringLiteral("safe");
+    }
+    return lastStatus;
 }
 
 QString MapLaunchPrep::resolveExitStatus(const QString& instanceRoot, bool crashed)

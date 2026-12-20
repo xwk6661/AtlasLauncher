@@ -134,11 +134,11 @@ MapLayoutFacts readStructure(const QList<Entry>& entries, const QString& rootPat
     const auto index = indexFor(entries, rootPath);
     MapLayoutFacts facts;
 
-    QSet<QString> dimensionNames;
+    QSet<QString> dimensionPrefixes;
     for (const auto& dir : index.dirs) {
         const auto parts = dir.split(QLatin1Char('/'));
-        if (parts.size() >= 3 && parts[0] == QLatin1String("dimensions"))
-            dimensionNames.insert(parts[2]);
+        if (parts.size() >= 3 && parts[0] == QLatin1String("dimensions") && !parts[1].isEmpty() && !parts[2].isEmpty())
+            dimensionPrefixes.insert(QStringLiteral("dimensions/%1/%2/").arg(parts[1], parts[2]));
     }
 
     const bool hasPlayersProfiles =
@@ -146,11 +146,10 @@ MapLayoutFacts readStructure(const QList<Entry>& entries, const QString& rootPat
         index.dirs.contains(QStringLiteral("players/stats"));
     facts.hasPlayerProfilesDir = hasPlayersProfiles;
 
-    // 旧布局看 <world>/entities；新布局实体数据下沉到维度目录下
+    // 旧布局看 <world>/entities；新布局实体数据下沉到维度目录下（支持任意命名空间，不仅限 minecraft）
     bool hasEntities = index.dirs.contains(QStringLiteral("entities"));
     bool hasDimensionRegion = false;
-    for (const auto& dimension : dimensionNames) {
-        const QString dimensionPrefix = QStringLiteral("dimensions/minecraft/%1/").arg(dimension);
+    for (const auto& dimensionPrefix : dimensionPrefixes) {
         if (index.dirs.contains(dimensionPrefix + QStringLiteral("entities")))
             hasEntities = true;
         if (index.dirs.contains(dimensionPrefix + QStringLiteral("region")))
@@ -274,7 +273,11 @@ struct ScanContext {
 Result<> collectEntries(ScanContext& ctx)
 {
     MMCZip::ArchiveReader reader(ctx.result.archivePath);
-    const auto parsed = reader.parse([&ctx](MMCZip::ArchiveReader::File* file) -> Result<bool> {
+    constexpr int kMaxLevelDatCount = 64;
+    constexpr qint64 kMaxTotalLevelDatBytes = 64 * 1024 * 1024;
+    int levelDatCount = 0;
+    qint64 levelDatTotalBytes = 0;
+    const auto parsed = reader.parse([&ctx, &levelDatCount, &levelDatTotalBytes](MMCZip::ArchiveReader::File* file) -> Result<bool> {
         Entry entry;
         entry.path = file->filename();
         // 有些打包工具会给每条加 "./" 或 "/" / "\" 前缀（zip -r . / 7-Zip 的某些设置）。
@@ -294,9 +297,15 @@ Result<> collectEntries(ScanContext& ctx)
 
         if (!entry.isDir && lower == QLatin1String("level.dat")) {
             constexpr qint64 kMaxLevelDatBytes = 32 * 1024 * 1024;
-            auto data = file->readAll(kMaxLevelDatBytes);
-            if (data)
-                ctx.fileBytes.insert(lowerPath, *data);
+            if (levelDatCount < kMaxLevelDatCount && levelDatTotalBytes < kMaxTotalLevelDatBytes) {
+                const qint64 remaining = std::min(kMaxLevelDatBytes, kMaxTotalLevelDatBytes - levelDatTotalBytes);
+                auto data = file->readAll(remaining);
+                if (data) {
+                    ++levelDatCount;
+                    levelDatTotalBytes += data->size();
+                    ctx.fileBytes.insert(lowerPath, *data);
+                }
+            }
             ctx.entries.append(entry);
             return false;
         }

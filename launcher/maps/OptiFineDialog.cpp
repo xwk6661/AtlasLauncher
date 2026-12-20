@@ -21,6 +21,8 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QSet>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -205,7 +207,8 @@ void OptiFineDialog::fetchList(int attempt)
     setBusy(true);
     setStatus(tr("正在获取 OptiFine %1 的版本列表…").arg(m_mcVersion));
 
-    const QUrl url(QStringLiteral("%1/optifine/%2").arg(QString::fromLatin1(BMCL_BASE), m_mcVersion));
+    const QString encodedMc = QString::fromUtf8(QUrl::toPercentEncoding(m_mcVersion));
+    const QUrl url(QStringLiteral("%1/optifine/%2").arg(QString::fromLatin1(BMCL_BASE), encodedMc));
     QNetworkRequest request(url);
     request.setTransferTimeout(20000);
 
@@ -252,9 +255,34 @@ void OptiFineDialog::onListReply(QNetworkReply* reply, int attempt)
         Build build;
         build.type = object.value(QStringLiteral("type")).toString();
         build.patch = object.value(QStringLiteral("patch")).toString();
-        build.filename = object.value(QStringLiteral("filename")).toString();
+        build.filename = object.value(QStringLiteral("filename")).toString().trimmed();
         if (build.filename.isEmpty())
             continue;
+        // 安全校验：只接受纯文件名，拒绝路径分隔符、目录穿越、盘符/ADS、控制字符与 Windows 保留设备名
+        static const QSet<QString> kReservedNames = {
+            QStringLiteral("CON"),  QStringLiteral("PRN"),  QStringLiteral("AUX"),  QStringLiteral("NUL"),
+            QStringLiteral("COM1"), QStringLiteral("COM2"), QStringLiteral("COM3"), QStringLiteral("COM4"),
+            QStringLiteral("COM5"), QStringLiteral("COM6"), QStringLiteral("COM7"), QStringLiteral("COM8"),
+            QStringLiteral("COM9"), QStringLiteral("LPT1"), QStringLiteral("LPT2"), QStringLiteral("LPT3"),
+            QStringLiteral("LPT4"), QStringLiteral("LPT5"), QStringLiteral("LPT6"), QStringLiteral("LPT7"),
+            QStringLiteral("LPT8"), QStringLiteral("LPT9"),
+        };
+        bool hasControlChar = false;
+        for (const QChar ch : build.filename) {
+            if (ch.unicode() < 0x20 || ch.unicode() == 0x7F) {
+                hasControlChar = true;
+                break;
+            }
+        }
+        const QString stemUpper = build.filename.section(QLatin1Char('.'), 0, 0).toUpper();
+        if (hasControlChar || kReservedNames.contains(stemUpper) ||
+            build.filename.contains(QLatin1Char('/')) || build.filename.contains(QLatin1Char('\\')) ||
+            build.filename.contains(QLatin1Char(':')) || build.filename.contains(QLatin1String("..")) ||
+            build.filename.endsWith(QLatin1Char('.')) || build.filename.endsWith(QLatin1Char(' ')) ||
+            !(build.filename.endsWith(QLatin1String(".jar"), Qt::CaseInsensitive) ||
+              build.filename.endsWith(QLatin1String(".zip"), Qt::CaseInsensitive))) {
+            continue;
+        }
         // 预览版（`preview_...`）的 type 里还嵌着版本号（HD_U_J1 + pre10），
         // 既排不了序也没法拼下载地址 —— 稳定版已经够用，直接滤掉
         if (build.filename.startsWith(QLatin1String("preview_")))
@@ -324,8 +352,11 @@ void OptiFineDialog::trySource(int source, int attempt)
 
     if (source == 0) {
         setStatus(tr("第 %1/2 次尝试：BMCLAPI 下载 %2…").arg(attempt).arg(m_pending.filename));
+        const QString encodedMc = QString::fromUtf8(QUrl::toPercentEncoding(m_mcVersion));
+        const QString encodedType = QString::fromUtf8(QUrl::toPercentEncoding(m_pending.type));
+        const QString encodedPatch = QString::fromUtf8(QUrl::toPercentEncoding(m_pending.patch));
         const QUrl url(QStringLiteral("%1/optifine/%2/%3/%4")
-                           .arg(QString::fromLatin1(BMCL_BASE), m_mcVersion, m_pending.type, m_pending.patch));
+                           .arg(QString::fromLatin1(BMCL_BASE), encodedMc, encodedType, encodedPatch));
         QNetworkRequest request(url);
         // 90 秒：BMCLAPI 会 302 到一个常常连不上的下载节点（实测 sakura.sld.tw 直接 reset），
         // 5 分钟的默认值会让"失败"看起来像"卡住"
@@ -468,7 +499,25 @@ void OptiFineDialog::onDownloadReply(QNetworkReply* reply, int source, int attem
         fail(tr("建不出 mods 目录：%1").arg(dir));
         return;
     }
-    const QString target = FS::PathCombine(dir, m_pending.filename);
+    const QString safeName = QFileInfo(m_pending.filename).fileName();
+    if (safeName.isEmpty() || safeName != m_pending.filename || safeName.contains(QLatin1Char('/')) ||
+        safeName.contains(QLatin1Char('\\')) || safeName.contains(QLatin1Char(':')) ||
+        safeName.contains(QLatin1String(".."))) {
+        fail(tr("写不进 %1：%2").arg(m_pending.filename, QStringLiteral("invalid filename")));
+        return;
+    }
+    const QString cleanDir = QDir::cleanPath(QDir(dir).absolutePath());
+    const QString target = QDir::cleanPath(FS::PathCombine(cleanDir, safeName));
+    const QString dirPrefix = cleanDir.endsWith(QLatin1Char('/')) ? cleanDir : (cleanDir + QLatin1Char('/'));
+#ifdef Q_OS_WIN
+    const bool insideMods = target.startsWith(dirPrefix, Qt::CaseInsensitive);
+#else
+    const bool insideMods = target.startsWith(dirPrefix, Qt::CaseSensitive);
+#endif
+    if (!insideMods || QFileInfo(target).isSymLink()) {
+        fail(tr("写不进 %1：%2").arg(target, QStringLiteral("target path escapes mods directory")));
+        return;
+    }
     const QString temp = target + QStringLiteral(".part");
 
     QFile file(temp);
@@ -477,18 +526,36 @@ void OptiFineDialog::onDownloadReply(QNetworkReply* reply, int source, int attem
         return;
     }
     const qint64 written = file.write(m_payload);
+    const bool flushed = file.flush();
     file.close();
-    if (written != m_payload.size()) {
+    if (written != m_payload.size() || !flushed) {
         QFile::remove(temp);
         fail(tr("写入不完整（%1 / %2 字节），已删除半成品。").arg(written).arg(m_payload.size()));
         return;
     }
-    QFile::remove(target);
+
+    // 保留旧文件备份，rename 失败时回滚，避免新旧双失
+    const QString backup = target + QStringLiteral(".bak");
+    bool backedUp = false;
+    if (QFile::exists(target)) {
+        QFile::remove(backup);
+        if (QFile::rename(target, backup)) {
+            backedUp = true;
+        } else if (!QFile::remove(target)) {
+            QFile::remove(temp);
+            fail(tr("改名失败：%1").arg(target));
+            return;
+        }
+    }
     if (!QFile::rename(temp, target)) {
         QFile::remove(temp);
+        if (backedUp)
+            QFile::rename(backup, target);
         fail(tr("改名失败：%1").arg(target));
         return;
     }
+    if (backedUp)
+        QFile::remove(backup);
 
     finishOk(QStringLiteral("%1_%2").arg(m_pending.type, m_pending.patch),
              source == 0 ? QStringLiteral("BMCLAPI") : tr("官网"));

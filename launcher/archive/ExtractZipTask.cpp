@@ -16,6 +16,7 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "ExtractZipTask.h"
+#include <QFileInfo>
 #include <QtConcurrent>
 #include "FileSystem.h"
 #include "archive/ArchiveReader.h"
@@ -51,7 +52,15 @@ auto ExtractZipTask::extractZip() -> Result<>
     setStatus("Extracting files...");
     setProgress(0, m_input.getFiles().count());
     auto fileName = m_input.getZipName();
-    if (const auto result = m_input.parse([this, &target, &target_top_dir, ext, &extracted](ArchiveReader::File* f) -> Result<> {
+    constexpr qint64 kMaxTotalExtractBytes = 16LL * 1024 * 1024 * 1024;  // 16 GiB
+    constexpr int kMaxExtractEntries = 200000;
+    qint64 cumulativeBytes = 0;
+    int entryCount = 0;
+    const QString cleanRoot = QDir::cleanPath(target_top_dir.toLocalFile());
+    const QString rootPrefix = cleanRoot.endsWith(QLatin1Char('/')) ? cleanRoot : (cleanRoot + QLatin1Char('/'));
+
+    if (const auto result = m_input.parse([this, &target, &target_top_dir, &cleanRoot, &rootPrefix, ext, &extracted,
+                                           &cumulativeBytes, &entryCount](ArchiveReader::File* f) -> Result<> {
             if (m_zipFuture.isCanceled())
                 return std::unexpected{ "Cancelled" };
             setProgress(m_progress + 1, m_progressTotal);
@@ -60,13 +69,32 @@ auto ExtractZipTask::extractZip() -> Result<>
                 return f->skip();
             }
 
+            if (++entryCount > kMaxExtractEntries) {
+                return std::unexpected(QStringLiteral("Archive exceeds maximum allowed entry count (%1)").arg(kMaxExtractEntries));
+            }
+            if (cumulativeBytes >= kMaxTotalExtractBytes) {
+                return std::unexpected(QStringLiteral("Archive exceeds maximum allowed extracted size"));
+            }
+
             auto relative_file_name = QDir::fromNativeSeparators(file_name.mid(m_subdirectory.size()));
             auto original_name = relative_file_name;
             setStatus("Unpacking: " + relative_file_name);
 
+            // Normalize backslash separators before path-escape checks on all platforms
+            relative_file_name.replace(QLatin1Char('\\'), QLatin1Char('/'));
+
             // Fix subdirs/files ending with a / getting transformed into absolute paths
-            if (relative_file_name.startsWith('/'))
+            while (relative_file_name.startsWith('/'))
                 relative_file_name = relative_file_name.mid(1);
+
+            // Reject drive-letter/ADS or parent-traversal segments BEFORE touching the filesystem
+            const QStringList rawSegments = relative_file_name.split('/', Qt::SkipEmptyParts);
+            for (const QString& seg : rawSegments) {
+                if (seg == QLatin1String("..") || seg.contains(QLatin1Char(':'))) {
+                    return std::unexpected(tr("Extracting %1 was cancelled, because it was effectively outside of the target path %2")
+                                               .arg(original_name, target));
+                }
+            }
 
             // Fix weird "folders with a single file get squashed" thing
             QString sub_path;
@@ -85,17 +113,42 @@ auto ExtractZipTask::extractZip() -> Result<>
                     target_file_path += '/';
             }
 
-            if (!target_top_dir.isParentOf(QUrl::fromLocalFile(target_file_path))) {
+            const QString cleanTargetPath = QDir::cleanPath(target_file_path);
+#ifdef Q_OS_WIN
+            constexpr Qt::CaseSensitivity kFsCase = Qt::CaseInsensitive;
+#else
+            constexpr Qt::CaseSensitivity kFsCase = Qt::CaseSensitive;
+#endif
+            const bool isRootEntry = (cleanTargetPath.compare(cleanRoot, kFsCase) == 0);
+            const bool insideRoot = isRootEntry || cleanTargetPath.startsWith(rootPrefix, kFsCase);
+            if (!insideRoot || (!isRootEntry && !target_top_dir.isParentOf(QUrl::fromLocalFile(cleanTargetPath)))) {
                 return std::unexpected(tr("Extracting %1 was cancelled, because it was effectively outside of the target path %2")
                                            .arg(relative_file_name, target));
             }
+
+            // Probe leaf target and existing ancestor directories for symlinks before creating directories
+            QString probe = cleanTargetPath;
+            while (!probe.isEmpty() && probe.compare(cleanRoot, kFsCase) != 0) {
+                const QFileInfo fi(probe);
+                if (fi.isSymLink()) {
+                    return std::unexpected(tr("Extracting %1 was cancelled, because it was effectively outside of the target path %2")
+                                               .arg(original_name, target));
+                }
+                const QString parent = fi.path();
+                if (parent == probe)
+                    break;
+                probe = parent;
+            }
+
+            const bool existedBefore = QFileInfo::exists(target_file_path);
             // only create the folder if is not outside
             FS::ensureFilePathExists(target_file_path);
 
-            if (const auto writeResult = f->writeFile(ext, target_file_path, target); !writeResult) {
+            if (const auto writeResult = f->writeFile(ext, target_file_path, target, false, &cumulativeBytes, kMaxTotalExtractBytes); !writeResult) {
                 return std::unexpected(tr("Failed to extract file %1 to %2: %3").arg(original_name, target_file_path, writeResult.error()));
             }
-            extracted.append(target_file_path);
+            if (!existedBefore)
+                extracted.append(target_file_path);
 
             qDebug() << "Extracted file" << relative_file_name << "to" << target_file_path;
             return {};
