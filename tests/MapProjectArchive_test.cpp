@@ -22,7 +22,11 @@
 #include <QTest>
 
 #include "maps/LocalPackUpdateTask.h"
+#include <QCryptographicHash>
+#include <atomic>
+
 #include "maps/MapProjectArchive.h"
+#include "maps/MapProjectRestoreTask.h"
 
 /// 归档标记、多平台整合包清单与自打包整合包增量更新：只测纯磁盘逻辑，不碰实例对象
 class MapProjectArchiveTest : public QObject {
@@ -311,6 +315,49 @@ class MapProjectArchiveTest : public QObject {
 
         QCOMPARE(maps::archive::directoryBytes(dir.path()), qint64(8));
         QCOMPARE(maps::archive::directoryBytes(QDir(dir.path()).filePath(QStringLiteral("missing"))), qint64(0));
+    }
+
+    /// 增量更新中途取消时必须回滚已写改动，不留半旧半新损坏态
+    void localPackUpdateRollsBackOnAbort()
+    {
+        QTemporaryDir instDir;
+        QTemporaryDir packDir;
+        QVERIFY(instDir.isValid());
+        QVERIFY(packDir.isValid());
+
+        const QString game = QDir(instDir.path()).filePath(QStringLiteral(".minecraft"));
+        writeFile(QDir(game).filePath(QStringLiteral("mods/existing.jar")), "v1-original");
+        writeFile(QDir(packDir.path()).filePath(QStringLiteral(".minecraft/mods/existing.jar")), "v2-new");
+        writeFile(QDir(packDir.path()).filePath(QStringLiteral(".minecraft/mods/added.jar")), "added");
+
+        std::atomic_bool aborted{ true };
+        maps::localpack::Options opts;
+        const auto res = maps::localpack::applyExtractedPackDir(instDir.path(), game, packDir.path(),
+                                                                QStringLiteral("Pack-2.0.zip"), opts, &aborted);
+        QVERIFY(!res.has_value());
+        QCOMPARE(readFile(QDir(game).filePath(QStringLiteral("mods/existing.jar"))), QByteArray("v1-original"));
+        QVERIFY(!QFileInfo::exists(QDir(game).filePath(QStringLiteral("mods/added.jar"))));
+        QVERIFY(!maps::localpack::readManifest(instDir.path()).isValid());
+    }
+
+    /// 归档恢复跳过已有文件时必须校验 SHA-1，避免同大小损坏文件被误跳过
+    void packRestoreExistingFileValidatesSha1()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        const QString modPath = QDir(dir.path()).filePath(QStringLiteral("mod.jar"));
+        const QByteArray payload("hello-world-mod");
+        writeFile(modPath, payload);
+
+        const QString goodSha1 = QString::fromLatin1(QCryptographicHash::hash(payload, QCryptographicHash::Sha1).toHex());
+        const QString badSha1 = QStringLiteral("0000000000000000000000000000000000000000");
+
+        QVERIFY(maps::archive::isExistingFileValid(modPath, payload.size(), goodSha1));
+        QVERIFY(!maps::archive::isExistingFileValid(modPath, payload.size(), badSha1));
+        QVERIFY(!maps::archive::isExistingFileValid(modPath, payload.size() + 1, goodSha1));
+        QVERIFY(maps::archive::isExistingFileValid(modPath, payload.size(), QString()));
+        QVERIFY(!maps::archive::isExistingFileValid(QDir(dir.path()).filePath(QStringLiteral("missing.jar")), payload.size(), goodSha1));
     }
 };
 

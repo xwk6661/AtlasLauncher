@@ -20,6 +20,7 @@
 #include <QElapsedTimer>
 #include <QObject>
 #include <QPointer>
+#include <QString>
 
 class QTimer;
 class LaunchTask;
@@ -34,9 +35,10 @@ namespace maps {
  * 这里补上这一环 —— **不改游戏、不注入 jar**，只读游戏自己的日志：
  *   · 看到「Stopping singleplayer server as player logged out」= 玩家离开了存档；
  *   · 再看到「All dimensions are saved」= 区块真的落盘了（这一行之后才敢关）；
- *   · 超时没等到落盘标记也会关（存档卡住时不能把玩家永久晾在标题画面）。
+ *   · 若存档正在持续写盘（Saving chunks / Saving worlds / Saving players），自动顺延超时，
+ *     避免大型世界保存耗时较长时被提前强杀；静默超时后才兜底关闭。
  *
- * 关闭方式是给游戏窗口发 `WM_CLOSE`（等同点右上角 ×，走游戏自己的退出流程），
+ * 关闭方式：Windows 发 `WM_CLOSE`，Unix 发 `SIGTERM`（走游戏自己的退出流程），
  * 8 秒还没退才回退到启动器的强制结束。
  *
  * 为什么不用 Agent 判断：Agent 靠每版混淆符号表，而符号表只覆盖到 1.19.4（59 张）；
@@ -49,17 +51,29 @@ class MapQuitWatcher : public QObject {
     /// 只在「自动进图 + 退出即关」都开着时由 Application::launch 调用；重复调用无副作用
     static void attach(MinecraftInstance* instance);
 
+    /// 精确匹配 quickboot-agent 输出的 EXIT_SAFE 标记，拒绝游戏内聊天或无关模组日志伪造
+    static bool isAgentExitSafeLine(const QString& line);
+    /// 匹配 1.20+ 集成服务端开始关闭的日志行
+    static bool isLeaveWorldLine(const QString& line);
+    /// 匹配全部维度落盘完成的日志行
+    static bool isSavedLine(const QString& line);
+    /// 匹配存档仍在持续落盘的活动日志行（用于顺延兜底超时）
+    static bool isSaveActivityLine(const QString& line);
+
    private:
     explicit MapQuitWatcher(MinecraftInstance* instance);
 
     void hookTask();
     void onRunningChanged(bool running);
     void onGameLogLine(const QString& line);
+    void armFallbackTimer();
+    void onArmTimeout();
     void fire();
     void closeGame();
 
     MinecraftInstance* m_instance = nullptr;
     QTimer* m_killTimer = nullptr;
+    QTimer* m_armTimer = nullptr;
     /// 定期核对「现在连的还是不是实例当前的 LaunchTask」。
     /// 不能只在 runningStatusChanged 时连一次 —— 那个信号发得太早：
     /// LaunchTask::create() 里 init() 先 setRunning(true)，而 LaunchController
@@ -67,7 +81,8 @@ class MapQuitWatcher : public QObject {
     /// 那个已经结束的任务（第一次启动时是 nullptr，所以靠重试躲过去了，第二次就静默失效）。
     QTimer* m_recheckTimer = nullptr;
     QElapsedTimer m_armedAt;
-    /// 「离图」轮次。兜底表与 fire 都只认自己那一代，防止 10 秒内重启再离图时被上一轮的表误关
+    QElapsedTimer m_lastSaveActivityAt;
+    /// 「离图」轮次。兜底表与 fire 都只认自己那一代，防止短时间内重启再离图时被上一轮的表误关
     int m_armGeneration = 0;
     /// 当前连着的任务；任务销毁后 QPointer 自动变空，下次核对就会重连
     QPointer<LaunchTask> m_hookedTask;

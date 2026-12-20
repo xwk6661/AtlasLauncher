@@ -129,18 +129,28 @@ void MapCoverLoader::shutdown()
     if (m_browserKiller != nullptr)
         m_browserKiller->stop();
 
+    const QString profileToClean = std::move(m_browserProfile);
+    m_browserProfile.clear();
+
     if (m_browser != nullptr) {
-        m_browser->disconnect(this);
-        if (m_browser->state() != QProcess::NotRunning) {
-            m_browser->kill();
-            m_browser->waitForFinished(2000);
-        }
-        m_browser->deleteLater();
+        QProcess* dying = m_browser;
         m_browser = nullptr;
-    }
-    if (!m_browserProfile.isEmpty()) {
-        QDir(m_browserProfile).removeRecursively();
-        m_browserProfile.clear();
+        dying->disconnect(this);
+        if (dying->state() != QProcess::NotRunning) {
+            QObject::connect(dying, &QProcess::finished, dying, [dying, profileToClean] {
+                if (!profileToClean.isEmpty())
+                    QDir(profileToClean).removeRecursively();
+                dying->deleteLater();
+            });
+            dying->kill();
+            QTimer::singleShot(3000, dying, &QObject::deleteLater);
+        } else {
+            dying->deleteLater();
+            if (!profileToClean.isEmpty())
+                QDir(profileToClean).removeRecursively();
+        }
+    } else if (!profileToClean.isEmpty()) {
+        QDir(profileToClean).removeRecursively();
     }
 }
 

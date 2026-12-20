@@ -20,6 +20,7 @@
 #include <QCryptographicHash>
 #include <QDebug>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QStringList>
 
@@ -32,6 +33,28 @@
 #include "net/Request.h"
 
 namespace maps::archive {
+
+bool isExistingFileValid(const QString& filePath, qint64 expectedSize, const QString& expectedSha1)
+{
+    const QFileInfo existing(filePath);
+    if (!existing.isFile())
+        return false;
+    if (expectedSize > 0 && existing.size() != expectedSize)
+        return false;
+
+    const QString trimmedSha1 = expectedSha1.trimmed();
+    if (!trimmedSha1.isEmpty()) {
+        QFile file(filePath);
+        if (!file.open(QIODevice::ReadOnly))
+            return false;
+        QCryptographicHash hash(QCryptographicHash::Sha1);
+        if (!hash.addData(&file))
+            return false;
+        return QString::fromLatin1(hash.result().toHex()).compare(trimmedSha1, Qt::CaseInsensitive) == 0;
+    }
+
+    return expectedSize > 0 && existing.size() == expectedSize;
+}
 
 PackRestoreTask::PackRestoreTask(QString instanceRoot, Info info, QObject* parent)
     : Task(), m_instanceRoot(std::move(instanceRoot)), m_info(std::move(info))
@@ -54,6 +77,7 @@ void PackRestoreTask::executeTask()
     setAbortable(true);
     setAbortButtonText(tr("取消"));
     setStatus(tr("正在检查整合包文件…"));
+    m_blockedEntries.clear();
 
     if (m_info.officialFiles.isEmpty()) {
         // limited 归档只清了日志；内容还在，等于已经装好
@@ -82,8 +106,7 @@ void PackRestoreTask::executeTask()
             qWarning() << "PackRestoreTask: 跳过越界路径" << file.path;
             continue;
         }
-        const QFileInfo existing(target);
-        if (existing.isFile() && file.size > 0 && existing.size() == file.size)
+        if (isExistingFileValid(target, file.size, file.sha1))
             continue;
 
         if (!file.url.isEmpty()) {
@@ -121,11 +144,18 @@ void PackRestoreTask::executeTask()
         m_flameResolver.reset();
 
         QList<OfficialFile> allFiles = directFiles;
-        QStringList blocked;
+        m_blockedEntries.clear();
         for (OfficialFile file : flameFiles) {
             const auto it = resolved.constFind(file.fileId);
             if (it == resolved.constEnd() || it->version.downloadUrl.isEmpty()) {
-                blocked.append(file.path);
+                if (file.projectId > 0 && file.fileId > 0) {
+                    m_blockedEntries.append(QStringLiteral("%1 (https://www.curseforge.com/projects/%2/files/%3)")
+                                                .arg(file.path)
+                                                .arg(file.projectId)
+                                                .arg(file.fileId));
+                } else {
+                    m_blockedEntries.append(file.path);
+                }
                 continue;
             }
             file.url = it->version.downloadUrl;
@@ -134,11 +164,13 @@ void PackRestoreTask::executeTask()
             allFiles.append(file);
         }
 
-        if (!blocked.isEmpty()) {
-            emitFailed(tr("以下 CurseForge 模组禁止第三方启动器直接下载，无法自动重装：\n%1").arg(blocked.join(QLatin1Char('\n'))));
+        if (allFiles.isEmpty() && !m_blockedEntries.isEmpty()) {
+            emitFailed(tr("以下 CurseForge 模组禁止第三方启动器直接下载，无法自动重装：\n%1")
+                           .arg(m_blockedEntries.join(QLatin1Char('\n'))));
             return;
         }
 
+        // 先恢复全部可自动下载的模组，再在收尾时汇报需手动下载的禁下条目
         startDownloads(game, allFiles);
     });
     connect(m_flameResolver.get(), &Task::failed, this, [this](const QString& reason) {
@@ -155,6 +187,11 @@ void PackRestoreTask::executeTask()
 void PackRestoreTask::startDownloads(const QString& game, const QList<OfficialFile>& files)
 {
     if (files.isEmpty()) {
+        if (!m_blockedEntries.isEmpty()) {
+            emitFailed(tr("以下 CurseForge 模组禁止第三方启动器直接下载，无法自动重装：\n%1")
+                           .arg(m_blockedEntries.join(QLatin1Char('\n'))));
+            return;
+        }
         emitSucceeded();
         return;
     }
@@ -188,7 +225,14 @@ void PackRestoreTask::startDownloads(const QString& game, const QList<OfficialFi
     }
 
     m_job = job;
-    connect(job, &Task::succeeded, this, [this] { emitSucceeded(); });
+    connect(job, &Task::succeeded, this, [this] {
+        if (!m_blockedEntries.isEmpty()) {
+            emitFailed(tr("其余模组已恢复，但以下 CurseForge 模组禁止第三方启动器直接下载，请手动下载后放入 mods 目录：\n%1")
+                           .arg(m_blockedEntries.join(QLatin1Char('\n'))));
+            return;
+        }
+        emitSucceeded();
+    });
     connect(job, &Task::failed, this, [this](const QString& reason) {
         emitFailed(reason.isEmpty() ? tr("整合包文件下载失败，请检查网络后重试。") : reason);
     });

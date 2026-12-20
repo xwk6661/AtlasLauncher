@@ -33,6 +33,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <functional>
 
 #include "Application.h"
 #include "BaseInstance.h"
@@ -255,9 +256,10 @@ QMutex g_indexFileMutex;
 
 namespace library_detail {
 
-QJsonObject readIndexObject(const QString& path)
+namespace {
+
+QJsonObject readIndexObjectUnlocked(const QString& path)
 {
-    QMutexLocker lock(&g_indexFileMutex);
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return {};
@@ -270,9 +272,8 @@ QJsonObject readIndexObject(const QString& path)
     return document.object();
 }
 
-bool writeIndexObject(const QString& path, const QJsonObject& root)
+bool writeIndexObjectUnlocked(const QString& path, const QJsonObject& root)
 {
-    QMutexLocker lock(&g_indexFileMutex);
     if (!FS::ensureFolderPathExists(QFileInfo(path).absolutePath()))
         return false;
     // 原子写：先写临时文件再改名，中途被杀不会留下半截索引
@@ -281,6 +282,30 @@ bool writeIndexObject(const QString& path, const QJsonObject& root)
         return false;
     file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
     return file.commit();
+}
+
+}  // namespace
+
+QJsonObject readIndexObject(const QString& path)
+{
+    QMutexLocker lock(&g_indexFileMutex);
+    return readIndexObjectUnlocked(path);
+}
+
+bool writeIndexObject(const QString& path, const QJsonObject& root)
+{
+    QMutexLocker lock(&g_indexFileMutex);
+    return writeIndexObjectUnlocked(path, root);
+}
+
+/// 进程内原子「读-改-写」：同一把锁覆盖整轮事务，避免多线程持旧快照互相覆盖
+bool updateIndexObject(const QString& path, const std::function<bool(QJsonObject&)>& mutator)
+{
+    QMutexLocker lock(&g_indexFileMutex);
+    QJsonObject root = readIndexObjectUnlocked(path);
+    if (!mutator(root))
+        return false;
+    return writeIndexObjectUnlocked(path, root);
 }
 
 }  // namespace library_detail

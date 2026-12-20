@@ -20,6 +20,10 @@
 #include <QNetworkProxy>
 #include <QString>
 
+#include <functional>
+
+class QObject;
+
 namespace maps {
 
 /**
@@ -58,6 +62,9 @@ HallProxyInfo resolveHallProxy(const QString& host = {});
  * 本地服务根本不需要出网。顺带认 `NO_PROXY` 的逗号分隔项（只做后缀匹配，够用）。
  */
 bool shouldBypassProxy(const QString& host);
+
+/// 异步解析一次出口（在线程池内完成 TCP 探活，通过 QueuedConnection 回到 receiver 所在线程）
+void resolveHallProxyAsync(const QString& host, QObject* receiver, std::function<void(const HallProxyInfo&)> callback);
 
 /// 设置改完 / 用户点「重试」时调用，让下一次解析重新探活
 void invalidateHallProxyCache();

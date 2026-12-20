@@ -33,6 +33,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <functional>
 
 #include "Application.h"
 #include "BaseInstance.h"
@@ -47,10 +48,10 @@ namespace maps {
 namespace library_detail {
 QJsonObject readIndexObject(const QString& path);
 bool writeIndexObject(const QString& path, const QJsonObject& root);
+bool updateIndexObject(const QString& path, const std::function<bool(QJsonObject&)>& mutator);
 }  // namespace library_detail
 
-using library_detail::readIndexObject;
-using library_detail::writeIndexObject;
+using library_detail::updateIndexObject;
 
 int MapLibrary::applyHallLinkEdits(const QList<HallLinkEdit>& edits, QString* error)
 {
@@ -65,49 +66,59 @@ int MapLibrary::applyHallLinkEdits(const QList<HallLinkEdit>& edits, QString* er
     if (byFile.isEmpty())
         return 0;
 
-    // 一次读、一次写：十几条逐条 setHallLink() 会读改写索引十几遍，中途关掉只落一半
-    QJsonObject root = readIndexObject(indexPath());
-    if (!root.contains(QStringLiteral("entries")) && !m_items.isEmpty()) {
-        // 读不出来（被占用 / 损坏）时宁可不动：写回去会把 categories 与未知字段整段丢掉
+    // 同一把锁覆盖整轮「读-改-写」，防止并发持旧快照覆盖
+    int touched = 0;
+    bool unreadable = false;
+    const bool written = updateIndexObject(indexPath(), [&](QJsonObject& root) {
+        if (!root.contains(QStringLiteral("entries")) && !m_items.isEmpty()) {
+            // 读不出来（被占用 / 损坏）时宁可不动：写回去会把 categories 与未知字段整段丢掉
+            unreadable = true;
+            return false;
+        }
+        auto entries = root.value("entries").toArray();
+
+        for (int i = 0; i < entries.size(); ++i) {
+            auto object = entries.at(i).toObject();
+            const QString file = object.value("file").toString();
+            const auto it = byFile.constFind(file);
+            if (it == byFile.constEnd())
+                continue;
+
+            const QString slug = it->hallSlug.trimmed();
+            // 解除关联时 verified 一并清掉，与 setHallLink() 保持同一语义
+            const bool verified = !slug.isEmpty() && it->verified;
+            const auto oldHall = object.value("hall").toObject();
+            if (oldHall.value("slug").toString() == slug && oldHall.value("verified").toBool() == verified)
+                continue;  // 值没变就不算改动，避免无谓写盘
+
+            if (slug.isEmpty()) {
+                object.remove("hall");
+            } else {
+                QJsonObject hall;
+                hall.insert("slug", slug);
+                hall.insert("verified", verified);
+                object.insert("hall", hall);
+            }
+            entries.replace(i, object);
+            ++touched;
+        }
+
+        if (touched == 0)
+            return false;
+
+        root.insert("entries", entries);
+        root.insert("updatedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+        return true;
+    });
+
+    if (unreadable) {
         if (error != nullptr)
             *error = tr("索引读不出来，未写入任何改动：%1").arg(indexPath());
         return 0;
     }
-    auto entries = root.value("entries").toArray();
-
-    int touched = 0;
-    for (int i = 0; i < entries.size(); ++i) {
-        auto object = entries.at(i).toObject();
-        const QString file = object.value("file").toString();
-        const auto it = byFile.constFind(file);
-        if (it == byFile.constEnd())
-            continue;
-
-        const QString slug = it->hallSlug.trimmed();
-        // 解除关联时 verified 一并清掉，与 setHallLink() 保持同一语义
-        const bool verified = !slug.isEmpty() && it->verified;
-        const auto oldHall = object.value("hall").toObject();
-        if (oldHall.value("slug").toString() == slug && oldHall.value("verified").toBool() == verified)
-            continue;  // 值没变就不算改动，避免无谓写盘
-
-        if (slug.isEmpty()) {
-            object.remove("hall");
-        } else {
-            QJsonObject hall;
-            hall.insert("slug", slug);
-            hall.insert("verified", verified);
-            object.insert("hall", hall);
-        }
-        entries.replace(i, object);
-        ++touched;
-    }
-
     if (touched == 0)
         return 0;
-
-    root.insert("entries", entries);
-    root.insert("updatedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
-    if (!writeIndexObject(indexPath(), root)) {
+    if (!written) {
         if (error != nullptr)
             *error = tr("索引写入失败：%1").arg(indexPath());
         return 0;
@@ -145,58 +156,60 @@ void MapLibrary::rememberImported(const QString& archivePath, const QString& mcV
     if (file.isEmpty())
         return;
 
-    QJsonObject root = readIndexObject(indexPath());
-    auto entries = root.value("entries").toArray();
+    const bool ok = updateIndexObject(indexPath(), [&](QJsonObject& root) {
+        auto entries = root.value("entries").toArray();
 
-    // 导入时玩家明确选过的关联/语言，优先级高于已有值（但分类与中文名仍然只在空时补）
-    const auto writeIdentity = [&](QJsonObject& object) {
-        if (!hallSlug.isEmpty()) {
-            QJsonObject hall;
-            hall.insert("slug", hallSlug);
-            // 预选 ≠ 确认：自动候选只写 false，交给「待确认关联」核（01 §10）
-            hall.insert("verified", hallVerified);
-            object.insert("hall", hall);
+        // 导入时玩家明确选过的关联/语言，优先级高于已有值（但分类与中文名仍然只在空时补）
+        const auto writeIdentity = [&](QJsonObject& object) {
+            if (!hallSlug.isEmpty()) {
+                QJsonObject hall;
+                hall.insert("slug", hallSlug);
+                // 预选 ≠ 确认：自动候选只写 false，交给「待确认关联」核（01 §10）
+                hall.insert("verified", hallVerified);
+                object.insert("hall", hall);
+            }
+            if (!info.isEmpty())
+                object.insert("variant", info.toJson());
+        };
+
+        bool found = false;
+        for (int i = 0; i < entries.size(); ++i) {
+            auto object = entries.at(i).toObject();
+            if (object.value("file").toString() != file)
+                continue;
+            found = true;
+            // 只补空字段：玩家手改过的分类/中文名不能被导入流程覆盖
+            if (object.value("mcVersion").toString().isEmpty() && !mcVersion.isEmpty())
+                object.insert("mcVersion", mcVersion);
+            if (object.value("englishName").toString().isEmpty() && !englishName.isEmpty())
+                object.insert("englishName", englishName);
+            if (object.value("chineseName").toString().isEmpty() && !chineseName.isEmpty())
+                object.insert("chineseName", chineseName);
+            writeIdentity(object);
+            entries.replace(i, object);
+            break;
         }
-        if (!info.isEmpty())
-            object.insert("variant", info.toJson());
-    };
-
-    bool found = false;
-    for (int i = 0; i < entries.size(); ++i) {
-        auto object = entries.at(i).toObject();
-        if (object.value("file").toString() != file)
-            continue;
-        found = true;
-        // 只补空字段：玩家手改过的分类/中文名不能被导入流程覆盖
-        if (object.value("mcVersion").toString().isEmpty() && !mcVersion.isEmpty())
+        if (!found) {
+            QJsonObject object;
+            object.insert("file", file);
+            object.insert("category", categoryId(MapCategory::Other));
             object.insert("mcVersion", mcVersion);
-        if (object.value("englishName").toString().isEmpty() && !englishName.isEmpty())
             object.insert("englishName", englishName);
-        if (object.value("chineseName").toString().isEmpty() && !chineseName.isEmpty())
             object.insert("chineseName", chineseName);
-        writeIdentity(object);
-        entries.replace(i, object);
-        break;
-    }
-    if (!found) {
-        QJsonObject object;
-        object.insert("file", file);
-        object.insert("category", categoryId(MapCategory::Other));
-        object.insert("mcVersion", mcVersion);
-        object.insert("englishName", englishName);
-        object.insert("chineseName", chineseName);
-        object.insert("mapVersion", QString());
-        object.insert("note", QString());
-        object.insert("bytes", static_cast<double>(QFileInfo(archivePath).size()));
-        object.insert("addedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
-        writeIdentity(object);
-        entries.append(object);
-    }
+            object.insert("mapVersion", QString());
+            object.insert("note", QString());
+            object.insert("bytes", static_cast<double>(QFileInfo(archivePath).size()));
+            object.insert("addedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+            writeIdentity(object);
+            entries.append(object);
+        }
 
-    root.insert("schema", 1);
-    root.insert("entries", entries);
-    root.insert("updatedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
-    if (!writeIndexObject(indexPath(), root))
+        root.insert("schema", 1);
+        root.insert("entries", entries);
+        root.insert("updatedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+        return true;
+    });
+    if (!ok)
         qWarning() << "MapLibrary: 写索引失败" << indexPath();
 }
 

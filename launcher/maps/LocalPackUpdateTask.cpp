@@ -24,6 +24,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QList>
 #include <QSaveFile>
 #include <QSet>
 #include <QTemporaryDir>
@@ -80,6 +81,31 @@ bool isCleanableManagedPath(const QString& relPath)
             return true;
     }
     return false;
+}
+
+/// 防止目标路径通过已有符号链接/目录联接逃逸出根目录
+bool isWithinCanonicalRoot(const QString& targetPath, const QString& rootCanonical)
+{
+    if (rootCanonical.isEmpty())
+        return false;
+    const QString rootPrefix = rootCanonical.endsWith(QLatin1Char('/')) ? rootCanonical : rootCanonical + QLatin1Char('/');
+    const QFileInfo targetInfo(targetPath);
+    if (targetInfo.isSymLink())
+        return false;
+
+    // 向上找到最近的已存在祖先目录，校验其真实路径仍在根目录下
+    QDir probe(targetInfo.absolutePath());
+    while (!probe.exists()) {
+        const QString current = probe.absolutePath();
+        if (!probe.cdUp() || probe.absolutePath() == current)
+            return false;
+    }
+    const QString ancestorCanonical = QFileInfo(probe.absolutePath()).canonicalFilePath();
+    if (ancestorCanonical.isEmpty())
+        return false;
+    if (ancestorCanonical.compare(rootCanonical, Qt::CaseInsensitive) == 0)
+        return true;
+    return ancestorCanonical.startsWith(rootPrefix, Qt::CaseInsensitive);
 }
 
 struct PackLayout {
@@ -149,25 +175,135 @@ PackLayout detectPackLayout(const QString& extractedRoot)
     return layout;
 }
 
-bool copyFileOverwrite(const QString& src, const QString& dst, QString* error)
-{
-    if (!FS::ensureFolderPathExists(QFileInfo(dst).absolutePath())) {
-        if (error != nullptr)
-            *error = QStringLiteral("无法创建目标目录：%1").arg(QFileInfo(dst).absolutePath());
-        return false;
+/**
+ * 增量更新事务守卫：
+ * 所有文件覆盖与旧文件删除前都先在临时目录留存备份，写入新文件时先写同目录临时文件再改名替换。
+ * 只要中途出现错误或用户取消，析构时自动逆序回滚全部改动，避免实例停留在半旧半新的损坏状态。
+ */
+class UpdateTransaction {
+   public:
+    bool init(QString* error)
+    {
+        if (!m_backupDir.isValid()) {
+            if (error != nullptr)
+                *error = QStringLiteral("无法创建更新回滚备份目录");
+            return false;
+        }
+        return true;
     }
-    if (QFileInfo::exists(dst) && !QFile::remove(dst)) {
-        if (error != nullptr)
-            *error = QStringLiteral("无法替换目标文件：%1").arg(dst);
-        return false;
+
+    ~UpdateTransaction()
+    {
+        if (!m_committed)
+            rollback();
     }
-    if (!QFile::copy(src, dst)) {
-        if (error != nullptr)
-            *error = QStringLiteral("无法复制文件到：%1").arg(dst);
-        return false;
+
+    bool replaceFile(const QString& src, const QString& dst, QString* error)
+    {
+        const QString parentDir = QFileInfo(dst).absolutePath();
+        if (!FS::ensureFolderPathExists(parentDir)) {
+            if (error != nullptr)
+                *error = QStringLiteral("无法创建目标目录：%1").arg(parentDir);
+            return false;
+        }
+
+        // 先写到目标同级临时文件，确保磁盘空间与读源成功，绝不在复制前删掉旧文件
+        const QString tmpPath =
+            FS::PathCombine(parentDir, QStringLiteral(".atlas-tmp-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces)));
+        if (!QFile::copy(src, tmpPath)) {
+            QFile::remove(tmpPath);
+            if (error != nullptr)
+                *error = QStringLiteral("无法写入临时文件：%1").arg(dst);
+            return false;
+        }
+
+        const bool existed = QFileInfo::exists(dst);
+        QString backupPath;
+        if (existed) {
+            if (!backupExisting(dst, &backupPath, error)) {
+                QFile::remove(tmpPath);
+                return false;
+            }
+            if (!QFile::remove(dst)) {
+                QFile::remove(tmpPath);
+                if (error != nullptr)
+                    *error = QStringLiteral("无法替换目标文件（可能正被占用）：%1").arg(dst);
+                return false;
+            }
+        }
+
+        if (!QFile::rename(tmpPath, dst)) {
+            QFile::remove(tmpPath);
+            if (existed && !backupPath.isEmpty())
+                QFile::copy(backupPath, dst);
+            if (error != nullptr)
+                *error = QStringLiteral("无法提交替换文件：%1").arg(dst);
+            return false;
+        }
+
+        if (existed) {
+            m_backups.append({ dst, backupPath });
+        } else {
+            m_created.append(dst);
+        }
+        return true;
     }
-    return true;
-}
+
+    bool removeFile(const QString& path, QString* error)
+    {
+        if (!QFileInfo(path).isFile() || QFileInfo(path).isSymLink())
+            return false;
+        QString backupPath;
+        if (!backupExisting(path, &backupPath, error))
+            return false;
+        if (!QFile::remove(path))
+            return false;
+        m_backups.append({ path, backupPath });
+        return true;
+    }
+
+    void commit() { m_committed = true; }
+
+    void rollback()
+    {
+        for (int i = m_created.size() - 1; i >= 0; --i)
+            QFile::remove(m_created.at(i));
+        m_created.clear();
+
+        for (int i = m_backups.size() - 1; i >= 0; --i) {
+            const auto& entry = m_backups.at(i);
+            FS::ensureFolderPathExists(QFileInfo(entry.originalPath).absolutePath());
+            QFile::remove(entry.originalPath);
+            QFile::copy(entry.backupPath, entry.originalPath);
+        }
+        m_backups.clear();
+    }
+
+   private:
+    struct BackupEntry {
+        QString originalPath;
+        QString backupPath;
+    };
+
+    bool backupExisting(const QString& path, QString* outBackupPath, QString* error)
+    {
+        const QString backupPath = m_backupDir.filePath(QStringLiteral("bak_%1").arg(++m_seq));
+        if (!QFile::copy(path, backupPath)) {
+            if (error != nullptr)
+                *error = QStringLiteral("无法备份原文件以便回滚：%1").arg(path);
+            return false;
+        }
+        if (outBackupPath != nullptr)
+            *outBackupPath = backupPath;
+        return true;
+    }
+
+    QTemporaryDir m_backupDir;
+    QStringList m_created;
+    QList<BackupEntry> m_backups;
+    int m_seq = 0;
+    bool m_committed = false;
+};
 
 }  // namespace
 
@@ -291,9 +427,19 @@ Result<Stats> applyExtractedPackDir(const QString& instanceRoot,
     if (layout.sourceGameDir.isEmpty() && layout.mmcPackJson.isEmpty())
         return std::unexpected{ QStringLiteral("压缩包里没有识别到整合包内容（缺少 .minecraft / minecraft / overrides / mods 目录或 mmc-pack.json）") };
 
-    const Manifest prevManifest = readManifest(instanceRoot);
+    if (!FS::ensureFolderPathExists(gameRoot))
+        return std::unexpected{ QStringLiteral("无法创建目标游戏目录：%1").arg(gameRoot) };
+
+    const QString targetGameCanonical = QFileInfo(gameRoot).canonicalFilePath();
     const QString targetGameAbs = QDir(gameRoot).absolutePath();
     const QString targetGamePrefix = targetGameAbs + QLatin1Char('/');
+
+    UpdateTransaction tx;
+    QString txError;
+    if (!tx.init(&txError))
+        return std::unexpected{ txError };
+
+    const Manifest prevManifest = readManifest(instanceRoot);
 
     Stats stats;
     QStringList newManagedFiles;
@@ -313,7 +459,7 @@ Result<Stats> applyExtractedPackDir(const QString& instanceRoot,
 
             const QString dstPath = QDir(gameRoot).filePath(rel);
             const QString dstClean = QDir::cleanPath(QFileInfo(dstPath).absoluteFilePath());
-            if (!dstClean.startsWith(targetGamePrefix, Qt::CaseInsensitive))
+            if (!dstClean.startsWith(targetGamePrefix, Qt::CaseInsensitive) || !isWithinCanonicalRoot(dstPath, targetGameCanonical))
                 continue;
 
             const QString lowerKey = rel.toLower();
@@ -328,7 +474,7 @@ Result<Stats> applyExtractedPackDir(const QString& instanceRoot,
             }
 
             QString copyError;
-            if (!copyFileOverwrite(srcPath, dstPath, &copyError))
+            if (!tx.replaceFile(srcPath, dstPath, &copyError))
                 return std::unexpected{ copyError };
             ++stats.copiedFiles;
         }
@@ -346,25 +492,31 @@ Result<Stats> applyExtractedPackDir(const QString& instanceRoot,
 
             const QString oldPath = QDir(gameRoot).filePath(oldRel);
             const QString oldClean = QDir::cleanPath(QFileInfo(oldPath).absoluteFilePath());
-            if (!oldClean.startsWith(targetGamePrefix, Qt::CaseInsensitive))
+            if (!oldClean.startsWith(targetGamePrefix, Qt::CaseInsensitive) || !isWithinCanonicalRoot(oldPath, targetGameCanonical))
                 continue;
-            if (QFileInfo(oldPath).isFile() && QFile::remove(oldPath))
+            if (tx.removeFile(oldPath, nullptr))
                 ++stats.removedStaleFiles;
         }
     }
 
     if (options.updateComponents && !layout.mmcPackJson.isEmpty()) {
+        if (aborted != nullptr && aborted->load())
+            return std::unexpected{ QStringLiteral("更新已取消") };
+
         const QString targetPackJson = FS::PathCombine(instanceRoot, QStringLiteral("mmc-pack.json"));
         if (QFileInfo(targetPackJson).isFile()) {
             const QString backupPackJson = FS::PathCombine(instanceRoot, QStringLiteral("mmc-pack.json.bak"));
-            QFile::remove(backupPackJson);
-            QFile::copy(targetPackJson, backupPackJson);
+            QString bakError;
+            tx.replaceFile(targetPackJson, backupPackJson, &bakError);
         }
         QString copyError;
-        if (!copyFileOverwrite(layout.mmcPackJson, targetPackJson, &copyError))
+        if (!tx.replaceFile(layout.mmcPackJson, targetPackJson, &copyError))
             return std::unexpected{ copyError };
         stats.updatedComponents = true;
     }
+
+    if (aborted != nullptr && aborted->load())
+        return std::unexpected{ QStringLiteral("更新已取消") };
 
     Manifest nextManifest;
     nextManifest.valid = true;
@@ -379,6 +531,7 @@ Result<Stats> applyExtractedPackDir(const QString& instanceRoot,
     if (!writeManifest(instanceRoot, nextManifest, &writeError))
         return std::unexpected{ writeError };
 
+    tx.commit();
     return stats;
 }
 
@@ -397,6 +550,11 @@ LocalPackUpdateTask::~LocalPackUpdateTask()
 {
     if (m_aborted)
         m_aborted->store(true);
+    if (m_watcher != nullptr) {
+        m_watcher->disconnect(this);
+        if (m_watcher->isRunning())
+            m_watcher->waitForFinished();
+    }
 }
 
 void LocalPackUpdateTask::executeTask()

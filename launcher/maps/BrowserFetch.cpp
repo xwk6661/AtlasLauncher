@@ -206,11 +206,12 @@ void BrowserFetch::abort()
     cleanup();
 }
 
-void BrowserFetch::get(const QUrl& url, int attempts)
+void BrowserFetch::get(const QUrl& url, int attempts, const QMap<QString, QString>& headers)
 {
     purgeStaleProfilesOnce();
     cleanup();
     m_url = url;
+    m_headers = headers;
     m_attempts = std::max(1, attempts);
 
     m_candidates.clear();
@@ -259,16 +260,23 @@ void BrowserFetch::attemptOnce(int remaining)
      * 注意**不能**加 `?_r=N` 之类的防缓存参数：PostgREST 对未知查询参数直接
      * 返回 `PGRST100 / unexpected param`（400），重试反而全灭。
      */
-    // URL 以 JSON 字符串字面量塞进页面（顺带处理引号/反斜杠）；"</" 转义防止截断脚本
+    // URL 与请求头均以 JSON 字面量塞进页面（顺带处理引号/反斜杠）；"</" 转义防止截断脚本
     auto urlLiteral = QString::fromUtf8(QJsonDocument(QJsonArray{ m_url.toString() }).toJson(QJsonDocument::Compact));
     urlLiteral = urlLiteral.mid(1, urlLiteral.size() - 2);
     urlLiteral.replace(QLatin1String("</"), QLatin1String("<\\/"));
+
+    QJsonObject headersObj;
+    for (auto it = m_headers.constBegin(); it != m_headers.constEnd(); ++it)
+        headersObj.insert(it.key(), it.value());
+    auto headersLiteral = QString::fromUtf8(QJsonDocument(headersObj).toJson(QJsonDocument::Compact));
+    headersLiteral.replace(QLatin1String("</"), QLatin1String("<\\/"));
 
     QString page = QStringLiteral(R"(<!doctype html>
 <html><head><meta charset="utf-8"><title>Atlas fetch</title></head>
 <body><pre id="bf">pending</pre>
 <script>
 const URL = %1;
+const HEADERS = %2;
 const MAX = 3;
 let tries = 0;
 function finish(o) { document.getElementById('bf').textContent = JSON.stringify(o); }
@@ -276,6 +284,7 @@ function go() {
   tries++;
   const x = new XMLHttpRequest();
   x.open('GET', URL);
+  for (const [k, v] of Object.entries(HEADERS)) { x.setRequestHeader(k, v); }
   x.timeout = 20000;
   x.onload = function () {
     const body = x.responseText || '';
@@ -294,7 +303,7 @@ function go() {
 }
 go();
 </script></body></html>)")
-                       .arg(urlLiteral);
+                       .arg(urlLiteral, headersLiteral);
 
     const QString pagePath = QDir(profileDir).filePath(QStringLiteral("fetch.html"));
     QFile pageFile(pagePath);
