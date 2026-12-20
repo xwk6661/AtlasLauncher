@@ -36,6 +36,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QTimer>
+#include <QUrlQuery>
 #include <QVBoxLayout>
 
 #include <algorithm>
