@@ -259,8 +259,9 @@ QList<ModPreset> ModPresets::load()
     const auto document = QJsonDocument::fromJson(file.readAll(), &parseError);
     file.close();
     if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
-        qWarning() << "ModPresets: 预设文件 JSON 损坏，已备份后回退内置预设:" << path << parseError.errorString();
-        QFile::copy(path, path + QStringLiteral(".corrupt"));
+        const QString filePath = file.fileName();
+        qWarning() << "ModPresets: 预设文件 JSON 损坏，已备份后回退内置预设:" << filePath << parseError.errorString();
+        QFile::copy(filePath, filePath + QStringLiteral(".corrupt"));
         return builtin();
     }
 
