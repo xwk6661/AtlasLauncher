@@ -144,6 +144,8 @@ auto HttpMetaCache::resolveEntry(QString base, QString resource_path, QString ex
 
 auto HttpMetaCache::updateEntry(MetaEntryPtr stale_entry) -> bool
 {
+    if (!stale_entry)
+        return false;
     if (!m_entries.contains(stale_entry->m_baseId)) {
         qCCritical(taskHttpMetaCacheLogC) << "Cannot add entry with unknown base:" << stale_entry->m_baseId.toLocal8Bit();
         return false;
@@ -179,7 +181,7 @@ auto HttpMetaCache::evictAll() -> bool
         qCDebug(taskHttpMetaCacheLogC) << "Evicting base" << base;
         for (MetaEntryPtr entry : map.entry_list) {
             if (!evictEntry(entry))
-                qCWarning(taskHttpMetaCacheLogC) << "Unexpected missing cache entry" << entry->m_basePath;
+                qCWarning(taskHttpMetaCacheLogC) << "Unexpected missing cache entry in base" << base;
         }
         map.entry_list.clear();
         // AND all return codes together so the result is true iff all runs of deletePath() are true

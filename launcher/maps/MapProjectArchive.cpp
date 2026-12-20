@@ -267,13 +267,22 @@ ArchiveCacheState& archiveCache()
 
 constexpr qint64 kArchiveCacheTtlMs = 1500;
 
+QString normalizeArchiveCacheKey(const QString& instanceRoot)
+{
+    QString key = QDir::cleanPath(instanceRoot);
+#ifdef Q_OS_WIN
+    key = key.toLower();
+#endif
+    return key;
+}
+
 void updateArchiveCache(const QString& instanceRoot, bool archived)
 {
     if (instanceRoot.isEmpty())
         return;
     auto& state = archiveCache();
     QMutexLocker lock(&state.mutex);
-    state.entries.insert(instanceRoot, { archived, state.clock.elapsed() });
+    state.entries.insert(normalizeArchiveCacheKey(instanceRoot), { archived, state.clock.elapsed() });
 }
 
 }  // namespace
@@ -295,7 +304,7 @@ bool isArchivedCached(const QString& instanceRoot)
     auto& state = archiveCache();
     {
         QMutexLocker lock(&state.mutex);
-        const auto it = state.entries.constFind(instanceRoot);
+        const auto it = state.entries.constFind(normalizeArchiveCacheKey(instanceRoot));
         if (it != state.entries.constEnd() && (state.clock.elapsed() - it->timestampMs) < kArchiveCacheTtlMs)
             return it->archived;
     }
@@ -309,7 +318,7 @@ void invalidateArchiveCache(const QString& instanceRoot)
     if (instanceRoot.isEmpty())
         state.entries.clear();
     else
-        state.entries.remove(instanceRoot);
+        state.entries.remove(normalizeArchiveCacheKey(instanceRoot));
 }
 
 Info readInfo(const QString& instanceRoot)

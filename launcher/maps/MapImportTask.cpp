@@ -23,7 +23,10 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QPointer>
+#include <QSaveFile>
 #include <QMetaObject>
 #include <QRegularExpression>
 #include <QThreadPool>
@@ -448,7 +451,9 @@ Result<> MapImportTask::applyOptionsDefaults()
     {
         QFile existing(path);
         if (existing.open(QIODevice::ReadOnly)) {
-            const QString text = QString::fromUtf8(existing.readAll());
+            QString text = QString::fromUtf8(existing.readAll());
+            text.replace(QLatin1String("\r\n"), QLatin1String("\n"));
+            text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
             lines = text.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
         }
     }
@@ -457,10 +462,12 @@ Result<> MapImportTask::applyOptionsDefaults()
 
     // ── 1. 随包材质包：除了这一行，玩家的其余设置原样保留 ──
     if (!packs.isEmpty()) {
-        QStringList wanted{ QStringLiteral("vanilla") };
+        QJsonArray wanted;
+        wanted.append(QStringLiteral("vanilla"));
         for (const auto& pack : packs)
             wanted.append(QStringLiteral("file/%1").arg(baseNameOf(pack)));
-        const QString value = QStringLiteral("resourcePacks:[\"%1\"]").arg(wanted.join(QStringLiteral("\",\"")));
+        const QString value = QStringLiteral("resourcePacks:%1")
+                                  .arg(QString::fromUtf8(QJsonDocument(wanted).toJson(QJsonDocument::Compact)));
 
         bool replaced = false;
         for (auto& line : lines) {
@@ -497,11 +504,12 @@ Result<> MapImportTask::applyOptionsDefaults()
     if (!touched)
         return {};
 
-    QFile out(path);
+    QSaveFile out(path);
     if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
         return std::unexpected{ tr("无法写入 options.txt：%1").arg(out.errorString()) };
-    out.write(lines.join(QLatin1Char('\n')).toUtf8());
-    out.write("\n");
+    const QByteArray payload = (lines.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8();
+    if (out.write(payload) != payload.size() || !out.commit())
+        return std::unexpected{ tr("无法写入 options.txt：%1").arg(out.errorString()) };
     return {};
 }
 
@@ -747,7 +755,8 @@ Result<> MapImportTask::reinstallWorlds(const QString& instanceRoot, const MapMe
             // 与 MapArchiveScanner 一致：世界根为空时图标就在归档根上
             const QString entry =
                 world.sourceRoot.isEmpty() ? QStringLiteral("icon.png") : world.sourceRoot + QStringLiteral("/icon.png");
-            const auto data = reader.readFile(entry);
+            constexpr qint64 kMaxIconBytes = 16 * 1024 * 1024;
+            const auto data = reader.readFile(entry, kMaxIconBytes);
             if (!data)
                 continue;
             QFile out(iconTarget);
@@ -793,10 +802,11 @@ void MapReinstallTask::executeTask()
     const QString instanceRoot = m_instanceRoot;
     const MapMeta meta = m_meta;
     const bool backupExisting = m_backupExisting;
+    const QString archivePath = m_archivePath;
     const auto aborted = m_abortRequested;
     const QPointer<MapReinstallTask> self(this);
 
-    auto future = QtConcurrent::run(QThreadPool::globalInstance(), [instanceRoot, meta, backupExisting, aborted, self]() -> Result<> {
+    auto future = QtConcurrent::run(QThreadPool::globalInstance(), [instanceRoot, meta, backupExisting, archivePath, aborted, self]() -> Result<> {
         return MapImportTask::reinstallWorlds(instanceRoot, meta, backupExisting, [aborted, self](qint64 done, qint64 total) {
             if (aborted->load() || self.isNull())
                 return false;
@@ -810,7 +820,7 @@ void MapReinstallTask::executeTask()
                 },
                 Qt::QueuedConnection);
             return true;
-        });
+        }, archivePath);
     });
 
     m_watcher.setFuture(future);

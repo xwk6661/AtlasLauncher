@@ -299,7 +299,7 @@ bool writeIndexObjectUnlocked(const QString& path, const QJsonObject& root)
 
 }  // namespace
 
-QJsonObject readIndexObjectWithStatus(const QString& path, bool* lockedOk)
+QJsonObject readIndexObjectWithStatus(const QString& path, bool* lockedOk, bool* corrupted = nullptr)
 {
     QMutexLocker lock(&g_indexFileMutex);
     QLockFile fileLock(path + QStringLiteral(".lock"));
@@ -312,7 +312,7 @@ QJsonObject readIndexObjectWithStatus(const QString& path, bool* lockedOk)
     }
     if (lockedOk != nullptr)
         *lockedOk = true;
-    return readIndexObjectUnlocked(path);
+    return readIndexObjectUnlocked(path, corrupted);
 }
 
 QJsonObject readIndexObject(const QString& path)
@@ -365,9 +365,10 @@ using library_detail::writeIndexObject;
 void MapLibrary::reload()
 {
     bool lockedOk = false;
-    const QJsonObject nextRoot = library_detail::readIndexObjectWithStatus(indexPath(), &lockedOk);
-    if (!lockedOk)
-        return;  // 读锁超时时保留现有内存视图，避免界面误变空
+    bool corrupted = false;
+    const QJsonObject nextRoot = library_detail::readIndexObjectWithStatus(indexPath(), &lockedOk, &corrupted);
+    if (!lockedOk || corrupted)
+        return;  // 读锁超时或索引损坏时保留现有内存视图，避免界面误变空
 
     const QString dir = libraryDir();
     m_items.clear();
@@ -921,6 +922,9 @@ bool MapLibrary::saveIndex()
             if (!cat.id.isEmpty())
                 m_loadedCategories.insert(cat.id);
         }
+    } else {
+        // 保存失败（锁超时/磁盘满/索引损坏拒写）时重新与磁盘同步，避免内存与磁盘长期分叉
+        reload();
     }
     return ok;
 }

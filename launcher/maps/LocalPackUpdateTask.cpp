@@ -339,7 +339,11 @@ class UpdateTransaction {
         if (!QFile::rename(tmpPath, dst)) {
             QFile::remove(tmpPath);
             if (existed && !backupPath.isEmpty()) {
-                if (!QFile::copy(backupPath, dst)) {
+                if (QFile::copy(backupPath, dst)) {
+                    if (!m_backups.isEmpty() && m_backups.last().originalPath == dst)
+                        m_backups.removeLast();
+                    persistJournal(nullptr);
+                } else {
                     qWarning() << "LocalPackUpdateTask: rename 失败后恢复备份失败:" << dst;
                 }
             }
@@ -383,35 +387,43 @@ class UpdateTransaction {
     bool rollback()
     {
         bool allOk = true;
+        QStringList remainingCreated;
         for (int i = m_created.size() - 1; i >= 0; --i) {
             const QString& path = m_created.at(i);
             if (QFileInfo::exists(path) && !QFile::remove(path)) {
                 qWarning() << "LocalPackUpdateTask: 回滚删除新建文件失败:" << path;
+                remainingCreated.prepend(path);
                 allOk = false;
             }
         }
-        m_created.clear();
+        m_created = std::move(remainingCreated);
 
+        QList<BackupEntry> remainingBackups;
         for (int i = m_backups.size() - 1; i >= 0; --i) {
             const auto& entry = m_backups.at(i);
             if (!FS::ensureFolderPathExists(QFileInfo(entry.originalPath).absolutePath())) {
                 qWarning() << "LocalPackUpdateTask: 回滚重建目录失败:" << entry.originalPath;
+                remainingBackups.prepend(entry);
                 allOk = false;
                 continue;
             }
             if (QFileInfo::exists(entry.originalPath) && !QFile::remove(entry.originalPath)) {
                 qWarning() << "LocalPackUpdateTask: 回滚移除目标文件失败:" << entry.originalPath;
+                remainingBackups.prepend(entry);
                 allOk = false;
                 continue;
             }
             if (!QFile::copy(entry.backupPath, entry.originalPath)) {
                 qWarning() << "LocalPackUpdateTask: 回滚恢复备份文件失败:" << entry.originalPath;
+                remainingBackups.prepend(entry);
                 allOk = false;
             }
         }
-        m_backups.clear();
+        m_backups = std::move(remainingBackups);
         if (allOk && !m_txDir.isEmpty())
             FS::deletePath(m_txDir);
+        else if (!allOk)
+            persistJournal(nullptr);
         return allOk;
     }
 
