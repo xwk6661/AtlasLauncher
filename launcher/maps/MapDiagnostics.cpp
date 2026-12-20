@@ -150,16 +150,40 @@ QString maskUserPath(const QString& path)
     static const QRegularExpression authHeader(
         QStringLiteral("((?:Authorization|Proxy-Authorization)\\s*[:=]\\s*(?:Bearer|Basic)\\s+)([^\\s\"',;]+)"),
         QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression tokenKv(
-        QStringLiteral("((?:--)?(?:accessToken|refresh_token|access_token|apikey|api_key|password|passwd|secret|client_secret)\\s*[:=\\s]+)\"?([^\\s\"',;&]+)\"?"),
+    // JSON / KV / CLI 凭据：支持带引号的 JSON 键名与含空格的引号值
+    static const QRegularExpression tokenQuotedKv(
+        QStringLiteral("(\"?(?:--)?(?:accessToken|refresh_token|access_token|apikey|api_key|x-auth-token|password|passwd|secret|client_secret)\"?\\s*[:=\\s]+)\"([^\"]*)\""),
         QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression tokenStrictQuotedKv(
+        QStringLiteral("(\"?token\"?\\s*[:=]\\s*)\"([^\"]*)\""),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression tokenKv(
+        QStringLiteral("(\"?(?:--)?(?:accessToken|refresh_token|access_token|apikey|api_key|x-auth-token|password|passwd|secret|client_secret)\"?\\s*[:=\\s]+)([^\\s\"',;&\\]\\}]+)"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression tokenStrictKv(
+        QStringLiteral("(\"?token\"?\\s*[:=]\\s*)([^\\s\"',;&\\]\\}]+)"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression cookieHeader(
+        QStringLiteral("((?:Set-)?Cookie\\s*:\\s*)([^\\r\\n]+)"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression playerCliFlag(
+        QStringLiteral("(--(?:username|uuid)\\s+)(?:\"([^\"]*)\"|([^\\s\"',;&]+))"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression bareJwt(
+        QStringLiteral("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b"));
 
     QString masked = path;
     masked.replace(winUsers, QStringLiteral("\\1\\2\\3<user>"));
     masked.replace(posixHome, QStringLiteral("\\1\\2\\3<user>"));
     masked.replace(proxyAuth, QStringLiteral("\\1<redacted>@"));
     masked.replace(authHeader, QStringLiteral("\\1<redacted>"));
+    masked.replace(cookieHeader, QStringLiteral("\\1<redacted>"));
+    masked.replace(tokenQuotedKv, QStringLiteral("\\1\"<redacted>\""));
+    masked.replace(tokenStrictQuotedKv, QStringLiteral("\\1\"<redacted>\""));
     masked.replace(tokenKv, QStringLiteral("\\1<redacted>"));
+    masked.replace(tokenStrictKv, QStringLiteral("\\1<redacted>"));
+    masked.replace(playerCliFlag, QStringLiteral("\\1<redacted>"));
+    masked.replace(bareJwt, QStringLiteral("<redacted-jwt>"));
     return masked;
 }
 

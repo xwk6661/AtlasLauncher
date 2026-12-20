@@ -356,13 +356,17 @@ Result<> MapImportTask::extractWorlds()
 
 Result<> MapImportTask::extractEntry(const QString& entryPath, const QString& targetPath)
 {
+    constexpr qint64 kMaxBundledResourceBytes = 512LL * 1024 * 1024;  // 512 MiB cap to avoid OOM
     MMCZip::ArchiveReader reader(m_archivePath);
-    const auto data = reader.readFile(entryPath);
+    const auto data = reader.readFile(entryPath, kMaxBundledResourceBytes);
     if (!data)
         return std::unexpected{ tr("无法读取压缩包内的 %1：%2").arg(entryPath, data.error()) };
 
     if (!FS::ensureFolderPathExists(QFileInfo(targetPath).absolutePath()))
         return std::unexpected{ tr("无法创建目录：%1").arg(QFileInfo(targetPath).absolutePath()) };
+
+    if (QFileInfo(targetPath).isSymLink())
+        return std::unexpected{ tr("无法写入 %1：%2").arg(targetPath, QStringLiteral("target is a symbolic link")) };
 
     QFile out(targetPath);
     if (!out.open(QIODevice::WriteOnly))
@@ -706,6 +710,7 @@ Result<> MapImportTask::reinstallWorlds(const QString& instanceRoot, const MapMe
         }
 
         // 解压确认成功后再处置旧存档，保证解压失败时不损坏现有存档
+        QString movedBackupDir;
         if (QFile::exists(FS::PathCombine(finalDir, "level.dat"))) {
             if (backupExisting) {
                 if (!FS::ensureFolderPathExists(backupRoot)) {
@@ -718,6 +723,7 @@ Result<> MapImportTask::reinstallWorlds(const QString& instanceRoot, const MapMe
                     FS::deletePath(tempDir);
                     return std::unexpected{ tr("无法把旧存档移动到备份目录：%1").arg(backupDir) };
                 }
+                movedBackupDir = backupDir;
             } else {
                 FS::deletePath(finalDir);
             }
@@ -727,6 +733,8 @@ Result<> MapImportTask::reinstallWorlds(const QString& instanceRoot, const MapMe
 
         if (!FS::move(tempDir, finalDir)) {
             FS::deletePath(tempDir);
+            if (!movedBackupDir.isEmpty())
+                FS::move(movedBackupDir, finalDir);
             return std::unexpected{ tr("无法把解压结果移动到 %1").arg(finalDir) };
         }
     }

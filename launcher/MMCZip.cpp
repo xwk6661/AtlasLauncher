@@ -191,6 +191,10 @@ Result<QStringList> extractSubDir(ArchiveReader* zip, const QString& subdir, con
             if (!file_name.startsWith(subdir)) {
                 return f->skip();
             }
+            constexpr int kMaxExtractEntries = 200000;
+            if (extracted.size() >= kMaxExtractEntries) {
+                return std::unexpected{ QStringLiteral("Archive exceeds maximum allowed entry count (%1)").arg(kMaxExtractEntries) };
+            }
 
             auto relative_file_name = QDir::fromNativeSeparators(file_name.mid(subdir.size()));
             auto original_name = relative_file_name;

@@ -129,10 +129,12 @@ Result<QByteArray> ArchiveReader::readFile(const QString& fileName, qint64 maxBy
 
 static int copy_data(struct archive* ar, struct archive* aw, bool notBlock = false)
 {
+    constexpr qint64 kMaxSingleEntryBytes = 4LL * 1024 * 1024 * 1024;  // 4 GiB guard against zip bombs
     int r = 0;
     const void* buff = nullptr;
     size_t size = 0;
     la_int64_t offset = 0;
+    qint64 totalWritten = 0;
 
     for (;;) {
         r = archive_read_data_block(ar, &buff, &size, &offset);
@@ -143,6 +145,11 @@ static int copy_data(struct archive* ar, struct archive* aw, bool notBlock = fal
             qCritical() << "Failed reading data block:" << archive_error_string(ar);
             return (r);
         }
+        if (static_cast<qint64>(size) > kMaxSingleEntryBytes - totalWritten) {
+            qCritical() << "Archive entry exceeded maximum allowed decompressed size:" << kMaxSingleEntryBytes;
+            return ARCHIVE_FATAL;
+        }
+        totalWritten += static_cast<qint64>(size);
         if (notBlock) {
             r = archive_write_data(aw, buff, size);
         } else {
