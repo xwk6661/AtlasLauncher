@@ -40,6 +40,7 @@
 #include "Request.h"
 
 #include <QDateTime>
+#include <QTimeZone>
 #include <QFileInfo>
 #include <QHash>
 #include <QHttpMultiPart>
@@ -474,11 +475,12 @@ void Request::downloadError(QNetworkReply::NetworkError error)
         const int baseDelay = m_options.testFlag(Option::AutoRetry) ? 10 : 2;
         auto delay = static_cast<int64_t>(baseDelay * std::pow(2, m_retryCount));
         if (m_reply->hasRawHeader("Retry-After")) {
-            auto retryAfter = m_reply->rawHeader("Retry-After");
-            if (retryAfter.trimmed().endsWith("GMT")) /* HTTP Date format */ {
-                auto afterTimestamp = QDateTime::fromString(QString::fromUtf8(retryAfter.trimmed()), "ddd, dd MMM yyyy HH:mm:ss 'GMT'");
+            auto retryAfter = m_reply->rawHeader("Retry-After").trimmed();
+            if (retryAfter.endsWith("GMT")) /* HTTP Date format */ {
+                auto afterTimestamp = QDateTime::fromString(QString::fromUtf8(retryAfter), "ddd, dd MMM yyyy HH:mm:ss 'GMT'");
                 if (afterTimestamp.isValid()) {
-                    auto seconds = QDateTime::currentDateTime().secsTo(afterTimestamp);
+                    afterTimestamp.setTimeZone(QTimeZone::utc());
+                    auto seconds = QDateTime::currentDateTimeUtc().secsTo(afterTimestamp);
                     if (seconds > 0) {
                         delay = seconds;
                     }
@@ -1415,9 +1417,43 @@ void Request::onChunkFinished(int index, QNetworkReply* reply)
         return;
     }
 
-    // 429 说明触发了域名限流：立刻放弃并发分片并降级为单连接，避免各片继续 6 次重试放大限流
+    // 429 说明触发了域名限流：立刻放弃并发分片、拉低同域名并发上限并按 Retry-After 退避，
+    // 避免后续文件继续以满并发段数撞向限流窗口
     if (status == 429) {
         qCWarning(m_logCat) << getUid().toString() << "Chunk hit HTTP 429, disabling parallel chunking:" << m_url.toString();
+        const int fallbackUsed = m_chunks.isEmpty() ? (m_chunkCountOverride > 0 ? m_chunkCountOverride : parallelChunks())
+                                                    : m_chunks.size();
+        const int used = m_peakActiveChunks > 0 ? m_peakActiveChunks : fallbackUsed;
+        const int wantedForCap = m_parallelWanted > 0 ? m_parallelWanted : parallelChunks();
+        recordHostParallelFailure(m_url.host(), used, wantedForCap);
+
+        int retryDelayMs = 2000;
+        if (reply->hasRawHeader("Retry-After")) {
+            const auto retryAfter = reply->rawHeader("Retry-After").trimmed();
+            int64_t secs = 0;
+            if (retryAfter.endsWith("GMT")) {
+                auto dt = QDateTime::fromString(QString::fromUtf8(retryAfter), "ddd, dd MMM yyyy HH:mm:ss 'GMT'");
+                if (dt.isValid()) {
+                    dt.setTimeZone(QTimeZone::utc());
+                    secs = QDateTime::currentDateTimeUtc().secsTo(dt);
+                }
+            } else {
+                bool ok = false;
+                const auto parsed = retryAfter.toLongLong(&ok);
+                if (ok)
+                    secs = parsed;
+            }
+            if (secs > 0)
+                retryDelayMs = static_cast<int>(qBound<int64_t>(1, secs, 60) * 1000);
+        }
+        m_parallelRetries = MAX_PARALLEL_RETRIES;
+        failParallelAndFallBack(retryDelayMs);
+        return;
+    }
+
+    // 本地写盘失败（如磁盘满/权限错误）不应按网络故障反复重试分片，直接降级/中止
+    if (m_chunkFailed) {
+        qCWarning(m_logCat) << getUid().toString() << "Chunk local write failed, falling back from parallel:" << m_url.toString();
         m_parallelRetries = MAX_PARALLEL_RETRIES;
         failParallelAndFallBack();
         return;
@@ -1551,7 +1587,7 @@ auto Request::maybeFinishParallel() -> bool
     return true;
 }
 
-void Request::failParallelAndFallBack()
+void Request::failParallelAndFallBack(int retryDelayMs)
 {
     // 先把这个标志关掉再 abort：abort 会同步触发各分片的 finished，
     // 那时若还认为自己在并行，会再次走进这个函数（曾经的递归崩溃点）。
@@ -1608,7 +1644,7 @@ void Request::failParallelAndFallBack()
 
     // 现在还在某个 QNetworkReply 的信号里，交给事件循环再重开
     m_networkRetryTimer.setSingleShot(true);
-    m_networkRetryTimer.start(300);
+    m_networkRetryTimer.start(qMax(0, retryDelayMs));
 }
 
 void Request::abortParallel()
@@ -1654,6 +1690,10 @@ void Request::downloadFinished()
         return;
     }
     if (m_state == State::Failed) {
+        // handleAutoRetry() 在 429 超限时可能已经在 downloadError() 里调用过 emitFailed()，
+        // 这里不可重复发射 failed/finished 终态信号
+        if (isFinished())
+            return;
         if (tryNetworkRetry(m_reply->error()))
             return;
         qCDebug(m_logCat) << getUid().toString() << "Request failed in previous step:" << m_url.toString();

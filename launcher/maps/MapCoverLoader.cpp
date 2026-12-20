@@ -23,6 +23,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -275,17 +276,29 @@ void MapCoverLoader::cancelInFlight()
     }
     m_directReplies.clear();
     m_pendingReplies = 0;
-    if (m_browser != nullptr) {
-        m_browser->disconnect(this);
-        m_browser->kill();
-        m_browser->deleteLater();
-        m_browser = nullptr;
-    }
     if (m_browserKiller != nullptr)
         m_browserKiller->stop();
+    if (m_browser != nullptr) {
+        QProcess* dying = m_browser;
+        m_browser = nullptr;
+        dying->disconnect(this);
+        if (dying->state() != QProcess::NotRunning) {
+            QObject::connect(dying, &QProcess::finished, dying, &QObject::deleteLater);
+#ifdef Q_OS_WIN
+            const qint64 pid = dying->processId();
+            if (pid > 0)
+                QProcess::startDetached(QStringLiteral("taskkill"), { QStringLiteral("/F"), QStringLiteral("/T"), QStringLiteral("/PID"), QString::number(pid) });
+#endif
+            dying->kill();
+            QTimer::singleShot(5000, dying, &QObject::deleteLater);
+        } else {
+            dying->deleteLater();
+        }
+    }
     if (!m_browserProfile.isEmpty()) {
-        QDir(m_browserProfile).removeRecursively();
+        const QString profileToClean = std::move(m_browserProfile);
         m_browserProfile.clear();
+        QTimer::singleShot(600, qApp, [profileToClean] { QDir(profileToClean).removeRecursively(); });
     }
     m_directQueue.clear();
     m_browserQueue.clear();
@@ -330,9 +343,11 @@ QImage MapCoverLoader::loadFromDisk(const QString& url) const
 void MapCoverLoader::saveToDisk(const QString& url, const QByteArray& jpeg)
 {
     QDir().mkpath(cacheDir());
-    QFile file(cachePath(url));
-    if (file.open(QIODevice::WriteOnly))
+    QSaveFile file(cachePath(url));
+    if (file.open(QIODevice::WriteOnly)) {
         file.write(jpeg);
+        file.commit();
+    }
 }
 
 QImage MapCoverLoader::cached(const QString& url)
@@ -592,8 +607,8 @@ function loadOne(i, attempt) {
     finishOne();
     if (next < URLS.length) loadOne(next++, 1);
   };
-  const sep = URLS[i].includes('?') ? '&' : '?';
-  img.src = attempt === 1 ? URLS[i] : URLS[i] + sep + 'retry=' + attempt;
+  // 不向 URL 追加查询参数，避免破坏带签名的 CDN URL
+  img.src = URLS[i];
 }
 for (let i = 0; i < Math.min(LIMIT, URLS.length); ++i) loadOne(next++, 1);
 </script>
@@ -605,6 +620,13 @@ for (let i = 0; i < Math.min(LIMIT, URLS.length); ++i) loadOne(next++, 1);
 
 void MapCoverLoader::startBrowser()
 {
+    // 仅允许 http/https 封面进入 --disable-web-security 的无头浏览器页面
+    for (int i = m_browserQueue.size() - 1; i >= 0; --i) {
+        const QUrl u(m_browserQueue.at(i));
+        const QString scheme = u.scheme().toLower();
+        if (!u.isValid() || (scheme != QLatin1String("http") && scheme != QLatin1String("https")))
+            m_browserQueue.removeAt(i);
+    }
     if (m_browserQueue.isEmpty()) {
         finishBatch();
         return;
@@ -804,14 +826,26 @@ void MapCoverLoader::finishBatch()
     if (m_browserKiller != nullptr)
         m_browserKiller->stop();
     if (m_browser != nullptr) {
-        m_browser->disconnect(this);
-        m_browser->kill();
-        m_browser->deleteLater();
+        QProcess* dying = m_browser;
         m_browser = nullptr;
+        dying->disconnect(this);
+        if (dying->state() != QProcess::NotRunning) {
+            QObject::connect(dying, &QProcess::finished, dying, &QObject::deleteLater);
+#ifdef Q_OS_WIN
+            const qint64 pid = dying->processId();
+            if (pid > 0)
+                QProcess::startDetached(QStringLiteral("taskkill"), { QStringLiteral("/F"), QStringLiteral("/T"), QStringLiteral("/PID"), QString::number(pid) });
+#endif
+            dying->kill();
+            QTimer::singleShot(5000, dying, &QObject::deleteLater);
+        } else {
+            dying->deleteLater();
+        }
     }
     if (!m_browserProfile.isEmpty()) {
-        QDir(m_browserProfile).removeRecursively();
+        const QString profileToClean = std::move(m_browserProfile);
         m_browserProfile.clear();
+        QTimer::singleShot(600, qApp, [profileToClean] { QDir(profileToClean).removeRecursively(); });
     }
 
     m_busy = false;

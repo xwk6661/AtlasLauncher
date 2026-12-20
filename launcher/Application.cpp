@@ -1727,7 +1727,7 @@ bool Application::launch(MinecraftInstance* instance,
             maps::armGameWindowFocus(instance);
 
         auto& controller = extras.controller;
-        controller = std::make_unique<LaunchController>();
+        controller = std::make_shared<LaunchController>();
         controller->setInstance(instance);
         controller->setLaunchMode(mode);
         controller->setProfiler(profilers().value(instance->settings()->get("Profiler").toString(), nullptr).get());
@@ -1771,8 +1771,8 @@ bool Application::killInstance(BaseInstance* instance, bool askUser)
     }
     QMutexLocker locker(&m_instanceExtrasMutex);
     auto& extras = m_instanceExtras[instance->id()];
-    // NOTE: copy of the shared pointer keeps it alive
-    auto& controller = extras.controller;
+    // Copy the shared pointer while holding the mutex so controller stays alive after unlock
+    auto controller = extras.controller;
     locker.unlock();
     if (controller) {
         return askUser ? controller->abort() : controller->forceAbort();

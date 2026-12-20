@@ -221,11 +221,11 @@ void HallAPI::probe()
         m_proxyNote = info.note;
         m_proxyActive = !info.url.isEmpty();
         m_proxyResolved = true;
-        sendProbe(m_proxyActive, startedAt, false);
+        sendProbe(m_proxyActive, startedAt, info.url, false);
     });
 }
 
-void HallAPI::sendProbe(bool useProxy, qint64 startedAt, bool fromProxyFallback)
+void HallAPI::sendProbe(bool useProxy, qint64 startedAt, const QString& proxyUrl, bool fromProxyFallback)
 {
     // 用真查询而不是 /rest/v1/ 根路径：能同时证明"连得上"和"anon key + RLS 还能读"
     QNetworkRequest request(HallQueryBuilder::probe(m_endpoint));
@@ -244,7 +244,7 @@ void HallAPI::sendProbe(bool useProxy, qint64 startedAt, bool fromProxyFallback)
     }
 
     auto* reply = nam->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, useProxy, startedAt, fromProxyFallback] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, useProxy, startedAt, proxyUrl, fromProxyFallback] {
         const int elapsed = static_cast<int>(QDateTime::currentMSecsSinceEpoch() - startedAt);
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const bool ok = reply->error() == QNetworkReply::NoError;
@@ -252,7 +252,7 @@ void HallAPI::sendProbe(bool useProxy, qint64 startedAt, bool fromProxyFallback)
         // 代理这条路不通就换直连再试：诊断要回答"到底哪条通"，不是"第一条通不通"
         if (!ok && useProxy) {
             reply->deleteLater();
-            sendProbe(false, startedAt, true);
+            sendProbe(false, startedAt, proxyUrl, true);
             return;
         }
 
@@ -262,9 +262,8 @@ void HallAPI::sendProbe(bool useProxy, qint64 startedAt, bool fromProxyFallback)
         else
             detail = reply->errorString() + (status > 0 ? QStringLiteral("（HTTP %1）").arg(status) : QString());
 
-        const auto info = resolveHallProxy(QUrl(m_endpoint).host());
         detail += QCoreApplication::translate("maps", " · 出口：%1")
-                      .arg(info.url.isEmpty() ? QCoreApplication::translate("maps", "直连") : info.url);
+                      .arg(proxyUrl.isEmpty() ? QCoreApplication::translate("maps", "直连") : proxyUrl);
         if (fromProxyFallback) {
             detail += ok ? QCoreApplication::translate("maps", "（代理不通，已自动回落直连）")
                          : QCoreApplication::translate("maps", "（代理不通，换直连也不行）");
@@ -480,7 +479,10 @@ void HallAPI::finish(QNetworkReply* reply)
              * 同步阶段某一步失败：只要列表已经拿到了，就别整批作废 —— 用已有数据落盘，
              * 缺的详情/评论按需回落网络。四步里任何一步都失败时才报告失败。
              */
-            if (!m_pending.listRows.isEmpty()) {
+            // 若本地已有更完整的详情/评论缓存而本次中途失败，不覆盖已有完整缓存，直接报错保留旧快照
+            const bool wouldDegradeExistingCache =
+                !m_snapshot.detailRows.isEmpty() && m_pending.detailRows.isEmpty();
+            if (!m_pending.listRows.isEmpty() && !wouldDegradeExistingCache) {
                 startSyncStep(4);
                 return;
             }

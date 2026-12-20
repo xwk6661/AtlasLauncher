@@ -89,6 +89,8 @@ class MapQuitWatcher : public QObject {
     QMetaObject::Connection m_logConnection;
     /// 已经看到「离开存档」
     bool m_armed = false;
+    /// 已经看到明确的落盘完成 / Agent EXIT_SAFE 标记
+    bool m_saveConfirmed = false;
     /// 已经决定要关（避免日志里反复出现的标记重复触发）
     bool m_fired = false;
 };

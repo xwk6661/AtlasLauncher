@@ -97,6 +97,7 @@ class BrowserFetch : public QObject {
     QStringList m_candidates;
     int m_candidateIndex = 0;
     QString m_profileDir;
+    bool m_timedOut = false;
 };
 
 }  // namespace maps

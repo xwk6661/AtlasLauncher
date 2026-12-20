@@ -28,6 +28,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSpinBox>
@@ -230,6 +231,12 @@ void MapSettingsWidget::startJavaScan(bool forceReload)
     connect(task.get(), &Task::finished, this, [this] {
         m_javaScanPending = false;
         refreshJavaChoices();
+    });
+    connect(task.get(), &QObject::destroyed, this, [this] {
+        if (m_javaScanPending) {
+            m_javaScanPending = false;
+            refreshJavaChoices();
+        }
     });
 }
 
@@ -587,19 +594,32 @@ void MapSettingsWidget::buildDiagnosticsGroup(QWidget* parent, QVBoxLayout* layo
 
         exportButton->setEnabled(false);
         diagResult->setText(tr("正在打包…"));
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-        const auto plan = MapDiagnostics::plan(input);
-        const auto written = MapDiagnostics::write(plan, outPath);
-        QApplication::restoreOverrideCursor();
-        exportButton->setEnabled(true);
-
-        if (!written.has_value()) {
-            diagResult->setText(tr("导出失败：%1").arg(written.error()));
-            return;
-        }
-        diagResult->setText(tr("已导出 %1 个文件（%2 KB）：%3")
-                                .arg(*written)
-                                .arg(QString::number(QFileInfo(outPath).size() / 1024.0, 'f', 1), outPath));
+        const QPointer<MapSettingsWidget> guard(this);
+        const QPointer<QPushButton> btnGuard(exportButton);
+        const QPointer<QLabel> labelGuard(diagResult);
+        QThreadPool::globalInstance()->start([input, outPath, guard, btnGuard, labelGuard]() {
+            const auto plan = MapDiagnostics::plan(input);
+            const auto written = MapDiagnostics::write(plan, outPath);
+            const qint64 outBytes = written.has_value() ? QFileInfo(outPath).size() : 0;
+            if (guard.isNull())
+                return;
+            QMetaObject::invokeMethod(
+                guard.data(),
+                [btnGuard, labelGuard, written, outBytes, outPath]() {
+                    if (!btnGuard.isNull())
+                        btnGuard->setEnabled(true);
+                    if (labelGuard.isNull())
+                        return;
+                    if (!written.has_value()) {
+                        labelGuard->setText(MapSettingsWidget::tr("导出失败：%1").arg(written.error()));
+                        return;
+                    }
+                    labelGuard->setText(MapSettingsWidget::tr("已导出 %1 个文件（%2 KB）：%3")
+                                            .arg(*written)
+                                            .arg(QString::number(outBytes / 1024.0, 'f', 1), outPath));
+                },
+                Qt::QueuedConnection);
+        });
     });
 }
 

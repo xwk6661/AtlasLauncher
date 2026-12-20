@@ -155,7 +155,7 @@ class HallAPI : public QObject {
     /// 发一次请求；allowProxy=false 时走"直连"那份 NAM（代理失败后的第二次尝试）
     QNetworkReply* send(const QUrl& url, bool allowProxy);
     /// 诊断的第二跳：走代理失败后换直连再来一次（照 AIO probe 的兜底）
-    void sendProbe(bool useProxy, qint64 startedAt, bool fromProxyFallback = false);
+    void sendProbe(bool useProxy, qint64 startedAt, const QString& proxyUrl, bool fromProxyFallback = false);
     /// 按当前 endpoint 的主机名重新解析出口（内网 / NO_PROXY 会强制直连）
     void applyProxy();
 

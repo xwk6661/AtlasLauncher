@@ -101,7 +101,12 @@ int managedRuntimeMajor(const QString& name)
 
 QString normalizedPath(const QString& path)
 {
-    return QDir::cleanPath(QFileInfo(path).absoluteFilePath()).toLower();
+    const QString cleaned = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+#ifdef Q_OS_WIN
+    return cleaned.toLower();
+#else
+    return cleaned;
+#endif
 }
 
 }  // namespace

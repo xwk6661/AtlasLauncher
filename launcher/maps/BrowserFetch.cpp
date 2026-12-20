@@ -155,8 +155,15 @@ BrowserFetch::BrowserFetch(QObject* parent) : QObject(parent)
     // 只有一张表：到点只杀「此刻挂在这个对象上的那个进程」。谁来起表、谁负责停表 ——
     // cleanup() 与 finished/errorOccurred 都会停，所以不会误杀下一次尝试的进程。
     connect(m_killTimer, &QTimer::timeout, this, [this] {
-        if (m_proc != nullptr && m_proc->state() != QProcess::NotRunning)
+        if (m_proc != nullptr && m_proc->state() != QProcess::NotRunning) {
+            m_timedOut = true;
+#ifdef Q_OS_WIN
+            const qint64 pid = m_proc->processId();
+            if (pid > 0)
+                QProcess::startDetached(QStringLiteral("taskkill"), { QStringLiteral("/F"), QStringLiteral("/T"), QStringLiteral("/PID"), QString::number(pid) });
+#endif
             m_proc->kill();  // 触发 finished，交给统一收尾
+        }
     });
 }
 
@@ -188,6 +195,11 @@ void BrowserFetch::cleanup()
 
         if (dying->state() != QProcess::NotRunning) {
             QObject::connect(dying, &QProcess::finished, dying, &QObject::deleteLater);
+#ifdef Q_OS_WIN
+            const qint64 pid = dying->processId();
+            if (pid > 0)
+                QProcess::startDetached(QStringLiteral("taskkill"), { QStringLiteral("/F"), QStringLiteral("/T"), QStringLiteral("/PID"), QString::number(pid) });
+#endif
             dying->kill();
             // 兜底：kill 之后正常情况下一定有 finished；卡在不可中断状态时 5 秒后自己删。
             // 以 dying 作为 context，进程对象先被删时这张表会自动取消，不会二次 delete。
@@ -210,6 +222,13 @@ void BrowserFetch::get(const QUrl& url, int attempts, const QMap<QString, QStrin
 {
     purgeStaleProfilesOnce();
     cleanup();
+    m_timedOut = false;
+    const QString scheme = url.scheme().toLower();
+    if (!url.isValid() || (scheme != QLatin1String("http") && scheme != QLatin1String("https"))) {
+        QMetaObject::invokeMethod(
+            this, [this] { emit finished(false, {}, tr("拒绝访问非 HTTP/HTTPS 协议地址")); }, Qt::QueuedConnection);
+        return;
+    }
     m_url = url;
     m_headers = headers;
     m_attempts = std::max(1, attempts);
@@ -441,7 +460,9 @@ go();
         if (!tail.isEmpty())
             reason += QStringLiteral("｜%1").arg(tail);
 
-        if (remaining > 1) {
+        const bool wasTimeout = m_timedOut;
+        m_timedOut = false;
+        if (remaining > 1 && !wasTimeout) {
             QTimer::singleShot(400, this, [this, remaining] { attemptOnce(remaining - 1); });
             return;
         }

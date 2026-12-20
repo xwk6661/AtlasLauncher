@@ -380,7 +380,7 @@ class Request : public Task {
     void updateParallelProgress();
     auto allChunksDone() const -> bool;
     auto maybeFinishParallel() -> bool;
-    void failParallelAndFallBack();
+    void failParallelAndFallBack(int retryDelayMs = 300);
     void abortParallel();
 
     virtual QNetworkReply* getReply(QNetworkRequest&);

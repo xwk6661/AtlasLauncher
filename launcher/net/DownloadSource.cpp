@@ -21,6 +21,7 @@
 #include <QCoreApplication>
 #include <QNetworkProxy>
 #include <array>
+#include <atomic>
 
 #include "Application.h"
 // Application.h 只前置声明了 SettingsObject，这里要调 settings()->get()
@@ -160,10 +161,9 @@ QNetworkAccessManager* DownloadSource::directNetwork()
         }
         return created;
     }();
-    static int next = 0;
-    auto* mgr = pool[static_cast<size_t>(next % kDirectPoolSize)];
-    next = (next + 1) % kDirectPoolSize;
-    return mgr;
+    static std::atomic<uint32_t> next{ 0 };
+    const uint32_t idx = next.fetch_add(1, std::memory_order_relaxed) % static_cast<uint32_t>(kDirectPoolSize);
+    return pool[static_cast<size_t>(idx)];
 }
 
 }  // namespace Net
