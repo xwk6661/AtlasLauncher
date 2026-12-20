@@ -110,7 +110,7 @@ QUrl HallQueryBuilder::search(const QString& endpoint, const HallQuery& query)
     const QString text = query.text.trimmed();
     if (!text.isEmpty()) {
         QString pattern = text;
-        for (const auto* forbidden : { "%", ",", "(", ")", "*" })
+        for (const auto* forbidden : { "%", ",", "(", ")", "*", "\\", "\"" })
             pattern.remove(QLatin1String(forbidden));
         const QString like = QStringLiteral("*%1*").arg(pattern);
         params.addQueryItem(QStringLiteral("or"),
@@ -184,10 +184,11 @@ QUrl HallQueryBuilder::userNames(const QString& endpoint, const QStringList& uui
 {
     QStringList escaped;
     for (auto uuid : uuids) {
-        uuid.remove(QLatin1Char('('));
-        uuid.remove(QLatin1Char(')'));
-        uuid.remove(QLatin1Char(','));
-        escaped.append(uuid);
+        for (const char ch : { '(', ')', ',', '"', '\\', '*', '%' })
+            uuid.remove(QLatin1Char(ch));
+        uuid = uuid.trimmed();
+        if (!uuid.isEmpty())
+            escaped.append(uuid);
     }
 
     QUrlQuery params;
