@@ -44,8 +44,22 @@ jobs:
       - name: 06 索引是否最新
         run: python tools/changelog_index.py --check
 
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 缓存 ASM 依赖（供 Agent 源码编译校验）
+        uses: actions/cache@v4
+        with:
+          path: .tmp-asm
+          key: asm-9.7.1
+
       - name: 符号表 / introskip / 随包 jar 结构
         run: python tools/validate_agents.py
+
+      - name: Java Agent 源码编译与随包 JAR 一致性校验
+        run: python tools/verify_agents_build.py --asm-dir .tmp-asm
 
       - name: 界面词表是否齐
         # 会在仓库根写 .tmp-i18n/strings.json（已 gitignore），所以这里不断言工作区干净
