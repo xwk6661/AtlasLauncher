@@ -1,10 +1,10 @@
 #!/bin/sh
 # 构建 introskip.jar（提交到仓库的是产物，源码留在这里以便复现）。
 #
-# 依赖：JDK 8+（javac/jar）、ASM 9.7 的 core / tree / commons 三个 jar
-#   https://repo1.maven.org/maven2/org/ow2/asm/asm/9.7/asm-9.7.jar
-#   https://repo1.maven.org/maven2/org/ow2/asm/asm-tree/9.7/asm-tree-9.7.jar
-#   https://repo1.maven.org/maven2/org/ow2/asm/asm-commons/9.7/asm-commons-9.7.jar
+# 依赖：JDK 8+（javac/jar）、ASM 9.7.1 的 core / tree / commons 三个 jar
+#   https://repo1.maven.org/maven2/org/ow2/asm/asm/9.7.1/asm-9.7.1.jar
+#   https://repo1.maven.org/maven2/org/ow2/asm/asm-tree/9.7.1/asm-tree-9.7.1.jar
+#   https://repo1.maven.org/maven2/org/ow2/asm/asm-commons/9.7.1/asm-commons-9.7.1.jar
 #
 # 用法：./build.sh <asm-core.jar> <asm-tree.jar> <asm-commons.jar>
 set -e

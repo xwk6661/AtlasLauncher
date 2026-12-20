@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import shutil
 import subprocess
@@ -24,8 +25,22 @@ ROOT = Path(__file__).resolve().parent.parent
 AGENTS_DIR = ROOT / "launcher" / "resources" / "agents"
 ASM_VERSION = "9.7.1"
 ASM_ARTIFACTS = ("asm", "asm-tree", "asm-commons", "asm-analysis")
+ASM_SHA256 = {
+    "asm": "8cadd43ac5eb6d09de05faecca38b917a040bb9139c7edeb4cc81c740b713281",
+    "asm-tree": "9929881f59eb6b840e86d54570c77b59ce721d104e6dfd7a40978991c2d3b41f",
+    "asm-commons": "9a579b54d292ad9be171d4313fd4739c635592c2b5ac3a459bbd1049cddec6a0",
+    "asm-analysis": "85b29371884ba31bb76edf22323c2c24e172c3267a67152eba3d1ccc2e041ef2",
+}
 MAVEN_BASE = "https://repo1.maven.org/maven2/org/ow2/asm"
 USER_AGENT = "Mozilla/5.0 (compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)"
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def run(cmd: list[str], cwd: Path | None = None) -> None:
@@ -45,12 +60,23 @@ def ensure_asm_jars(cache_dir: Path) -> dict[str, Path]:
     for artifact in ASM_ARTIFACTS:
         jar_name = f"{artifact}-{ASM_VERSION}.jar"
         dest = cache_dir / jar_name
-        if not dest.is_file() or dest.stat().st_size == 0:
-            url = f"{MAVEN_BASE}/{artifact}/{ASM_VERSION}/{jar_name}"
-            print(f"[download] {url}")
-            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=30) as resp, dest.open("wb") as out:
-                shutil.copyfileobj(resp, out)
+        expected_sha = ASM_SHA256[artifact]
+        if dest.is_file() and dest.stat().st_size > 0 and sha256_file(dest) == expected_sha:
+            result[artifact] = dest
+            continue
+        url = f"{MAVEN_BASE}/{artifact}/{ASM_VERSION}/{jar_name}"
+        print(f"[download] {url}")
+        tmp_dest = cache_dir / f"{jar_name}.part"
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=30) as resp, tmp_dest.open("wb") as out:
+            shutil.copyfileobj(resp, out)
+        actual_sha = sha256_file(tmp_dest)
+        if actual_sha != expected_sha:
+            tmp_dest.unlink(missing_ok=True)
+            raise SystemExit(
+                f"[FAIL] SHA-256 mismatch for {jar_name}: expected {expected_sha}, got {actual_sha}"
+            )
+        tmp_dest.replace(dest)
         result[artifact] = dest
     return result
 
@@ -185,18 +211,17 @@ def compare_with_bundled(name: str, built: Path, bundled: Path) -> None:
 
     built_classes = jar_class_set(built)
     bundled_classes = jar_class_set(bundled)
-    # 对比 Agent 自身类清单完全一致（ASM 版本升级可能增删内部辅助类，单独检查命名空间存在即可）
+    # 对比全量类清单（含 shaded ASM 类），防止随包 JAR 内部任意类漂移或被篡改
+    if built_classes != bundled_classes:
+        missing = sorted(built_classes - bundled_classes)
+        extra = sorted(bundled_classes - built_classes)
+        raise SystemExit(
+            f"[FAIL] {name} full class set drift detected!\n"
+            f"  in source but not bundled ({len(missing)}): {missing[:10]}\n"
+            f"  in bundled but not source ({len(extra)}): {extra[:10]}"
+        )
     prefix = "mcml/agent/" if name == "quickboot.jar" else "atlas/introskip/"
     built_own = {c for c in built_classes if c.startswith(prefix)}
-    bundled_own = {c for c in bundled_classes if c.startswith(prefix)}
-    if built_own != bundled_own:
-        missing = sorted(built_own - bundled_own)
-        extra = sorted(bundled_own - built_own)
-        raise SystemExit(
-            f"[FAIL] {name} class drift detected!\n"
-            f"  in source but not bundled: {missing}\n"
-            f"  in bundled but not source: {extra}"
-        )
 
     built_mf = jar_manifest_map(built)
     bundled_mf = jar_manifest_map(bundled)
@@ -208,7 +233,9 @@ def compare_with_bundled(name: str, built: Path, bundled: Path) -> None:
             )
 
     # 对比每个 Agent 类的字节码反汇编（javap -p -c），防止源码与随包 JAR 内容漂移
-    if shutil.which("javap"):
+    if not shutil.which("javap"):
+        raise SystemExit("[FAIL] javap not found in PATH; cannot verify agent bytecode equivalence")
+    if True:
         for cls in sorted(built_own):
             class_name = cls[:-len(".class")].replace("/", ".")
             built_dis = subprocess.run(
@@ -231,7 +258,7 @@ def compare_with_bundled(name: str, built: Path, bundled: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify Java agent source builds and matches bundled JARs.")
     parser.add_argument("--asm-dir", type=Path, default=ROOT / ".tmp-asm", help="Directory to cache ASM jars")
-    parser.add_argument("--update-bundled", action="store_true", help="Copy freshly built agent JARs into launcher/resources/maps/agents/")
+    parser.add_argument("--update-bundled", action="store_true", help="Copy freshly built agent JARs into launcher/resources/agents/")
     args = parser.parse_args()
 
     if not shutil.which("javac") or not shutil.which("jar"):

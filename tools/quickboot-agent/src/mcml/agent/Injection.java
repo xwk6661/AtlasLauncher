@@ -285,12 +285,13 @@ final class Injection implements ClassFileTransformer {
                                                  String signature, String[] exceptions) {
                     MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions);
 
+                    boolean hasExplicitSave = saveMethod != null && !saveMethod.isEmpty();
                     boolean matchSave = withSave && (
-                        (name.equals(saveMethod) && desc.equals(saveDesc))
+                        (hasExplicitSave && name.equals(saveMethod) && desc.equals(saveDesc))
                         || (name.equals("func_71267_a") && desc.equals("(Z)V"))
                         || (name.equals("saveAllWorlds") && desc.equals("(Z)V"))
                         || (name.equals("saveAllChunks") && desc.equals(saveDesc))
-                        || (desc.equals("(Z)V") && name.equals("a"))
+                        || (!hasExplicitSave && desc.equals("(Z)V") && name.equals("a"))
                     );
                     if (matchSave) {
                         savePatched[0] = true;
@@ -305,11 +306,12 @@ final class Injection implements ClassFileTransformer {
                         };
                     }
 
+                    boolean hasExplicitStop = stopMethod != null && !stopMethod.isEmpty();
                     boolean matchStop = withStop && (
-                        (name.equals(stopMethod) && desc.equals(stopDesc))
+                        (hasExplicitStop && name.equals(stopMethod) && desc.equals(stopDesc))
                         || (name.equals("func_71260_j") && desc.equals("()V"))
                         || (name.equals("stopServer") && desc.equals("()V"))
-                        || (desc.equals("()V") && (name.equals("u") || name.equals("t")))
+                        || (!hasExplicitStop && desc.equals("()V") && (name.equals("u") || name.equals("t")))
                     );
                     if (matchStop) {
                         stopPatched[0] = true;

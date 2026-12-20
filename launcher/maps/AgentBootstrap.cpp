@@ -18,8 +18,10 @@
 #include "AgentBootstrap.h"
 
 #include <QDebug>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -148,11 +150,14 @@ bool copyBundledJar(const QString& resource, const QString& target)
             return true;
     }
 
-    QFile out(target);
+    QSaveFile out(target);
     if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
         return false;
-    out.write(bundledBytes);
-    return true;
+    if (out.write(bundledBytes) != bundledBytes.size()) {
+        out.cancelWriting();
+        return false;
+    }
+    return out.commit();
 }
 
 bool ensureAgentJar()
@@ -460,6 +465,7 @@ Result<> AgentBootstrap::injectIntroSkip(MinecraftInstance* instance, const Intr
     auto escapeValue = [](QString v) -> QString {
         v.replace(QLatin1Char('%'), QStringLiteral("%25"));
         v.replace(QLatin1Char(','), QStringLiteral("%2C"));
+        v.replace(QLatin1Char('='), QStringLiteral("%3D"));
         v.remove(QLatin1Char('\r'));
         v.remove(QLatin1Char('\n'));
         return v;
@@ -497,8 +503,9 @@ QString AgentBootstrap::introSkipLogPath(MinecraftInstance* instance)
 {
     if (instance == nullptr)
         return {};
-    // 用实例 id 的哈希做文件名：目录名可能是中文/希腊字母，但日志路径必须保持 ASCII
-    const QString key = QString::number(qHash(instance->id()), 16);
+    // 用实例 id 的确定性 SHA-256 前缀做文件名：避免 Qt6 随机种子 qHash 每次启动生成不同日志名
+    const QByteArray digest = QCryptographicHash::hash(instance->id().toUtf8(), QCryptographicHash::Sha256).toHex();
+    const QString key = QString::fromLatin1(digest.left(12));
     return FS::PathCombine(dataRoot(), QStringLiteral("introskip-%1.log").arg(key));
 }
 

@@ -224,8 +224,7 @@ public final class Agent {
                         exec.execute(r);
                         log("已异步派发 loadLevel 任务至主线程 Executor");
                     } else {
-                        log("未找到主线程 Executor，回落直接执行 loadLevel");
-                        r.run();
+                        log("未找到主线程 Executor，为避免跨线程 LWJGL/OpenGL 崩溃已放弃后台执行 loadLevel");
                     }
                 } catch (Throwable t) {
                     log("派发 loadLevel 任务异常: " + t);
@@ -347,6 +346,9 @@ public final class Agent {
             if (!remapped && !targetClass.equals(className)) {
                 return null;
             }
+            if (targetDefer && loader != null) {
+                tryAddTransformerExclusion(loader);
+            }
             try {
                 byte[] patched = patch(classfileBuffer, className, remapped ? null : targetMethod, targetDesc,
                                        targetIndex, targetDefer, remapped);
@@ -376,10 +378,18 @@ public final class Agent {
             if (eq <= 0) {
                 continue;
             }
-            String val = part.substring(eq + 1).trim().replace("%2C", ",").replace("%2c", ",").replace("%25", "%");
+            String val = part.substring(eq + 1).trim().replace("%2C", ",").replace("%2c", ",").replace("%3D", "=").replace("%3d", "=").replace("%25", "%");
             config.put(part.substring(0, eq).trim(), val);
         }
         return config;
+    }
+
+    /** 通知 Forge/ModLauncher 类加载器不要拦截 atlas.introskip.*，避免 defer 跨 ClassLoader 不可见。 */
+    private static void tryAddTransformerExclusion(ClassLoader loader) {
+        try {
+            java.lang.reflect.Method m = loader.getClass().getMethod("addTransformerExclusion", String.class);
+            m.invoke(loader, "atlas.");
+        } catch (Throwable ignored) {}
     }
 
     private static boolean isBlank(String value) {

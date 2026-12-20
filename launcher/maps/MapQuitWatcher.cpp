@@ -270,8 +270,13 @@ void MapQuitWatcher::fire()
         return;
     m_fired = true;
     m_armTimer->stop();
-    // 落盘标记往往比最后一笔写入早一点点，留一点余量再关
-    QTimer::singleShot(FIRE_DELAY_MS, this, &MapQuitWatcher::closeGame);
+    const int gen = m_armGeneration;
+    // 落盘标记往往比最后一笔写入早一点点，留一点余量再关；校验代次防止快速重启误关新实例
+    QTimer::singleShot(FIRE_DELAY_MS, this, [this, gen] {
+        if (m_armGeneration != gen || !m_fired)
+            return;
+        closeGame();
+    });
 }
 
 void MapQuitWatcher::closeGame()
