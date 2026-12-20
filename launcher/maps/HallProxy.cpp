@@ -353,7 +353,7 @@ void resolveHallProxyAsync(const QString& host, QObject* receiver, std::function
             bool hit = false;
             {
                 QMutexLocker locker(&g_cachedMutex);
-                if (g_cachedAt > 0 && now - g_cachedAt < CACHE_TTL_MS) {
+                if (g_cachedAt > 0 && now - g_cachedAt < 10000) {
                     info = g_cachedProxy;
                     hit = true;
                 }
