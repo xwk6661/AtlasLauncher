@@ -40,6 +40,9 @@ set(TEST_SOURCES
     MapDiagnostics_test.cpp
     MapProjectArchive_test.cpp
     HallAPI_test.cpp
+    MapQuitWatcher_test.cpp
+    HallProxy_test.cpp
+    ResourceStore_test.cpp
 )
 
 # NOTE(@getchoo): Very funny way of aliasing the Qt generated `main` test functions to respective filenames

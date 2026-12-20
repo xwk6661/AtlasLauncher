@@ -247,10 +247,10 @@
       "rc": 0
     },
     "MapProjectArchive": {
-      "passed": 9,
+      "passed": 11,
       "failed": 0,
       "skipped": 0,
-      "total": 9,
+      "total": 11,
       "rc": 0
     },
     "HallAPI": {
@@ -273,13 +273,34 @@
       "skipped": 0,
       "total": 9,
       "rc": 0
+    },
+    "MapQuitWatcher": {
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "total": 5,
+      "rc": 0
+    },
+    "HallProxy": {
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "total": 5,
+      "rc": 0
+    },
+    "ResourceStore": {
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "total": 4,
+      "rc": 0
     }
   },
   "totals": {
-    "suites": 39,
-    "passed": 503,
+    "suites": 42,
+    "passed": 519,
     "failed": 0,
     "skipped": 11,
-    "total": 514
+    "total": 530
   }
 }
