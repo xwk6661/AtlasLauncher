@@ -53,8 +53,16 @@ namespace {
 
 QString baseNameOf(const QString& path)
 {
-    const int index = path.lastIndexOf(QLatin1Char('/'));
-    return index < 0 ? path : path.mid(index + 1);
+    QString normalized = path;
+    normalized.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    const int index = normalized.lastIndexOf(QLatin1Char('/'));
+    QString name = index < 0 ? normalized : normalized.mid(index + 1);
+    name = FS::RemoveInvalidFilenameChars(name, QLatin1Char('_')).trimmed();
+    while (name.endsWith(QLatin1Char('.')) || name.endsWith(QLatin1Char(' ')))
+        name.chop(1);
+    if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String(".."))
+        return {};
+    return name;
 }
 
 }  // namespace
@@ -391,8 +399,10 @@ Result<> MapImportTask::deployResources()
         // 免得"玩家点了取消还要等一整个资源包"（审查 P1-6）
         if (m_abortRequested.load())
             return std::unexpected{ tr("导入已被取消") };
-        const QString target =
-            FS::PathCombine(minecraftRoot(), "resourcepacks", baseNameOf(resource.entryPath));
+        const QString safeName = baseNameOf(resource.entryPath);
+        if (safeName.isEmpty())
+            continue;
+        const QString target = FS::PathCombine(minecraftRoot(), "resourcepacks", safeName);
         if (const auto result = extractEntry(resource.entryPath, target); !result)
             return result;
     }
@@ -402,7 +412,10 @@ Result<> MapImportTask::deployResources()
             continue;
         if (m_abortRequested.load())
             return std::unexpected{ tr("导入已被取消") };
-        const QString target = FS::PathCombine(minecraftRoot(), "mods", baseNameOf(resource.entryPath));
+        const QString safeName = baseNameOf(resource.entryPath);
+        if (safeName.isEmpty())
+            continue;
+        const QString target = FS::PathCombine(minecraftRoot(), "mods", safeName);
         if (const auto result = extractEntry(resource.entryPath, target); !result)
             return result;
     }

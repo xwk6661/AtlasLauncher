@@ -75,6 +75,9 @@ bool writeManifest(const QString& instanceRoot, const Manifest& manifest, QStrin
 /// 判定相对 gameRoot 的路径是否属于用户数据保护区（更新时绝不覆盖或删除）
 bool isProtectedUserPath(const QString& relPath);
 
+/// 若上次更新中途崩溃/强杀残留了未提交事务目录，先按持久化日志逆序回滚恢复
+bool recoverPendingTransaction(const QString& instanceRoot);
+
 /// 将已解压的自打包整合包目录增量应用到目标实例（纯磁盘逻辑，便于单测）
 Result<Stats> applyExtractedPackDir(const QString& instanceRoot,
                                     const QString& gameRoot,

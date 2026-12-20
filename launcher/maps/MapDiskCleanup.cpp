@@ -21,6 +21,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QDirIterator>
+#include <QRegularExpression>
 #include <QFileInfo>
 #include <QThreadPool>
 
@@ -95,8 +96,10 @@ CleanupStats MapDiskCleanup::cleanDirectoryTree(const QString& rootDir, int maxA
         const QString fileName = it.fileName();
         const QString filePath = it.filePath();
 
-        // 1. *.part.parallel（分片临时空洞文件）或 *.part-*（私有 Sink 临时占用文件）
-        if (fileName.endsWith(QStringLiteral(".part.parallel")) || fileName.contains(QStringLiteral(".part-"))) {
+        // 1. *.part.parallel（分片临时空洞文件）或 *.part-<hex>[.parallel]（私有 Sink 临时占用文件）
+        // 严格匹配末尾后缀，避免误删实例目录下文件名含 ".part-" 的用户合法文件
+        static const QRegularExpression kPrivatePartRe(QStringLiteral("\\.part-[0-9a-fA-F]+(\\.parallel)?$"));
+        if (fileName.endsWith(QStringLiteral(".part.parallel")) || kPrivatePartRe.match(fileName).hasMatch()) {
             const qint64 size = it.fileInfo().size();
             if (QFile::remove(filePath)) {
                 stats.removedParallelPartFiles++;
@@ -134,10 +137,20 @@ CleanupStats MapDiskCleanup::cleanStaleResidues(const QStringList& targetDirs, c
     // 1. 清理 instances/.tmp 孤儿临时目录
     if (!instancesDir.isEmpty()) {
         const QString tmpDir = FS::PathCombine(instancesDir, ".tmp");
-        if (QDir(tmpDir).exists()) {
+        const QFileInfo tmpInfo(tmpDir);
+        if (tmpInfo.exists() && tmpInfo.isDir() && !tmpInfo.isSymLink()) {
+            const QString canonicalTmp = tmpInfo.canonicalFilePath();
+            const QString canonicalPrefix = canonicalTmp.endsWith(QLatin1Char('/')) ? canonicalTmp : (canonicalTmp + QLatin1Char('/'));
             QDir dir(tmpDir);
-            const auto entries = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+            const auto entries = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
             for (const auto& info : entries) {
+                if (info.isSymLink())
+                    continue;
+                const QString canonicalEntry = info.canonicalFilePath();
+                if (!canonicalTmp.isEmpty() && !canonicalEntry.isEmpty() &&
+                    !canonicalEntry.startsWith(canonicalPrefix, Qt::CaseInsensitive)) {
+                    continue;
+                }
                 const qint64 size = calculateDirectorySize(info.absoluteFilePath());
                 if (FS::deletePath(info.absoluteFilePath())) {
                     totalStats.removedTmpInstanceDirs++;

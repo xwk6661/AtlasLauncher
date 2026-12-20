@@ -186,10 +186,10 @@ MapLayoutFacts readStructure(const QList<Entry>& entries, const QString& rootPat
 }
 
 /// 嵌套 zip 是否为材质包：解出条目 -> 检查 pack.mcmeta
-std::optional<bool> verifyResourcePack(const QString& archivePath, const QString& entryPath)
+std::optional<bool> verifyResourcePack(const QString& archivePath, const QString& entryPath, qint64 maxBytes)
 {
     MMCZip::ArchiveReader reader(archivePath);
-    auto data = reader.readFile(entryPath);
+    auto data = reader.readFile(entryPath, maxBytes);
     if (!data)
         return std::nullopt;
 
@@ -293,7 +293,8 @@ Result<> collectEntries(ScanContext& ctx)
         const QString lowerPath = entry.path.toLower();
 
         if (!entry.isDir && lower == QLatin1String("level.dat")) {
-            auto data = file->readAll();
+            constexpr qint64 kMaxLevelDatBytes = 32 * 1024 * 1024;
+            auto data = file->readAll(kMaxLevelDatBytes);
             if (data)
                 ctx.fileBytes.insert(lowerPath, *data);
             ctx.entries.append(entry);
@@ -309,7 +310,7 @@ Result<> collectEntries(ScanContext& ctx)
                                           .match(lower)
                                           .hasMatch();
             if ((hasExtension && textExt.match(lower).hasMatch()) || (!hasExtension && entry.size > 64)) {
-                auto data = file->readAll();
+                auto data = file->readAll(ctx.options.readmeMaxBytes);
                 if (data && data->size() <= ctx.options.readmeMaxBytes) {
                     // 先暂存，分类阶段再决定是否保留
                     ctx.readmeCandidates.append(lowerPath);
@@ -506,7 +507,7 @@ void deepCheckResourcePacks(ScanContext& ctx)
         if (resource.kind != ScannedResource::Kind::ResourcePack || resource.size > ctx.options.maxDeepCheckSize)
             continue;
         ++checked;
-        if (verifyResourcePack(ctx.result.archivePath, resource.entryPath) == false) {
+        if (verifyResourcePack(ctx.result.archivePath, resource.entryPath, ctx.options.maxDeepCheckSize) == false) {
             ctx.result.resources.removeAt(i);
             --i;
         }

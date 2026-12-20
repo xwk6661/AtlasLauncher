@@ -139,12 +139,35 @@ QString readText(const QString& path)
  */
 QString maskUserPath(const QString& path)
 {
-    static const QRegularExpression winUsers(QStringLiteral("([\\\\/])Users([\\\\/])([^\\\\/]+)"));
-    static const QRegularExpression posixHome(QStringLiteral("([\\\\/])home([\\\\/])([^\\\\/]+)"));
+    static const QRegularExpression winUsers(QStringLiteral("([\\\\/])(Users)([\\\\/])([^\\\\/\\s\"'<>|]+)"),
+                                             QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression posixHome(QStringLiteral("([\\\\/])(home)([\\\\/])([^\\\\/\\s\"'<>|]+)"),
+                                              QRegularExpression::CaseInsensitiveOption);
+    // 代理认证 URL: scheme://user:pass@host -> scheme://<redacted>@host
+    static const QRegularExpression proxyAuth(QStringLiteral("((?:https?|socks5h?|socks4a?)://)([^/\\s:@]+:[^/\\s@]+)@"),
+                                              QRegularExpression::CaseInsensitiveOption);
+    // 常见凭据/令牌键（Authorization: Bearer / apikey / accessToken / token / password）
+    static const QRegularExpression authHeader(
+        QStringLiteral("((?:Authorization|Proxy-Authorization)\\s*[:=]\\s*(?:Bearer|Basic)\\s+)([^\\s\"',;]+)"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression tokenKv(
+        QStringLiteral("((?:--)?(?:accessToken|refresh_token|access_token|apikey|api_key|password|passwd|secret|client_secret)\\s*[:=\\s]+)\"?([^\\s\"',;&]+)\"?"),
+        QRegularExpression::CaseInsensitiveOption);
+
     QString masked = path;
-    masked.replace(winUsers, QStringLiteral("\\1Users\\2<user>"));
-    masked.replace(posixHome, QStringLiteral("\\1home\\2<user>"));
+    masked.replace(winUsers, QStringLiteral("\\1\\2\\3<user>"));
+    masked.replace(posixHome, QStringLiteral("\\1\\2\\3<user>"));
+    masked.replace(proxyAuth, QStringLiteral("\\1<redacted>@"));
+    masked.replace(authHeader, QStringLiteral("\\1<redacted>"));
+    masked.replace(tokenKv, QStringLiteral("\\1<redacted>"));
     return masked;
+}
+
+QByteArray sanitizeTextPayload(const QByteArray& raw)
+{
+    if (raw.isEmpty())
+        return raw;
+    return maskUserPath(QString::fromUtf8(raw)).toUtf8();
 }
 
 /// `instance.cfg` 是 INI，取一个键的原始值就够了（不值得为它拉 INIFile 进来）
@@ -289,7 +312,8 @@ void collectLauncherLogs(const MapDiagnostics::Input& input, MapDiagnostics::Pla
     for (const QFileInfo& info : logs) {
         bool truncated = false;
         qint64 sourceBytes = 0;
-        const QByteArray data = readTail(info.absoluteFilePath(), MapDiagnostics::kFileTailBytes, &truncated, &sourceBytes);
+        const QByteArray data =
+            sanitizeTextPayload(readTail(info.absoluteFilePath(), MapDiagnostics::kFileTailBytes, &truncated, &sourceBytes));
         appendEntry(plan, QStringLiteral("logs/") + info.fileName(), data, truncated, sourceBytes, true);
     }
 }
@@ -314,8 +338,8 @@ InstanceCollection collectInstances(const MapDiagnostics::Input& input, MapDiagn
 
         bool truncated = false;
         qint64 sourceBytes = 0;
-        const QByteArray data =
-            readTail(FS::PathCombine(facts.root, QStringLiteral("map.json")), MapDiagnostics::kFileTailBytes, &truncated, &sourceBytes);
+        const QByteArray data = sanitizeTextPayload(
+            readTail(FS::PathCombine(facts.root, QStringLiteral("map.json")), MapDiagnostics::kFileTailBytes, &truncated, &sourceBytes));
         // map.json 通常很小，截断说明本身异常；这里不额外加 note，保持原报告的说明列表稳定
         appendEntry(plan, QStringLiteral("instances/%1/map.json").arg(facts.dir), data, truncated, sourceBytes, false);
     }
@@ -333,8 +357,8 @@ void collectFocusFiles(const MapDiagnostics::Input& input, MapDiagnostics::Plan&
     for (const QString& name : { QStringLiteral("agent.log"), QStringLiteral("instance.cfg"), QStringLiteral("mmc-pack.json") }) {
         bool truncated = false;
         qint64 sourceBytes = 0;
-        const QByteArray data =
-            readTail(FS::PathCombine(input.focusInstanceRoot, name), MapDiagnostics::kFileTailBytes, &truncated, &sourceBytes);
+        const QByteArray data = sanitizeTextPayload(
+            readTail(FS::PathCombine(input.focusInstanceRoot, name), MapDiagnostics::kFileTailBytes, &truncated, &sourceBytes));
         appendEntry(plan, base + name, data, truncated, sourceBytes, true);
     }
 
@@ -345,7 +369,8 @@ void collectFocusFiles(const MapDiagnostics::Input& input, MapDiagnostics::Plan&
     for (const QFileInfo& info : skipLogs.mid(0, 3)) {
         bool truncated = false;
         qint64 sourceBytes = 0;
-        const QByteArray data = readTail(info.absoluteFilePath(), MapDiagnostics::kFileTailBytes, &truncated, &sourceBytes);
+        const QByteArray data =
+            sanitizeTextPayload(readTail(info.absoluteFilePath(), MapDiagnostics::kFileTailBytes, &truncated, &sourceBytes));
         appendEntry(plan, QStringLiteral("agents/%1").arg(info.fileName()), data, truncated, sourceBytes, false);
     }
 }
@@ -387,7 +412,7 @@ QString buildReport(const MapDiagnostics::Input& input, const MapDiagnostics::Pl
     if (input.javaSummary.isEmpty())
         out << "（未采集）\n";
     else
-        out << input.javaSummary.trimmed() << "\n";
+        out << maskUserPath(input.javaSummary.trimmed()) << "\n";
 
     out << "\n== 关键日志行 ==\n";
     QString newestLogName;
@@ -407,7 +432,7 @@ QString buildReport(const MapDiagnostics::Input& input, const MapDiagnostics::Pl
         if (lines.isEmpty())
             out << "（没有匹配的关键行）\n";
         for (const QString& line : lines)
-            out << line << "\n";
+            out << maskUserPath(line) << "\n";
     }
 
     out << "\n== 包内文件 ==\n";
