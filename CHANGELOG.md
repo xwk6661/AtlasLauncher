@@ -26,6 +26,7 @@
 - **核心模块大文件拆分重构**：将 `launcher/maps/` 下全部超千行 `.cpp` 文件拆分为职责单一的子单元（`MapHallPage` → `+MapHallPageUi` / `+MapHallPageTabs`；`MapLibraryPanel` → `+MapLibraryPanelMenus`；`MapLibrary` → `+MapLibraryMaintenance`；`HallAPI` → `+HallAPISync`；`MapInstancePage` → `+MapInstancePageHall`），全目录单文件均控制在 900 行以内。
 - **网络下载栈与镜像优化**（PR #7–#11）：接入 MCIM 模组镜像与自动回退，优化分段并行槽位池、CurseForge 大文件优先调度与 host 上限恢复，修复 HTTP 429 限流退避与错误缓冲残留问题。
 - **界面渲染与体验打磨**（PR #7–#8, #12）：优化图标描边缓存、列表绘制磁盘访问与大厅封面解码缓存，修复笔记 Markdown 换行、评论页底部空白与实例右键菜单布局。
+- **可靠性与安全性加固**：自打包整合包增量更新支持事务回滚与原子替换；退出守护收紧 `EXIT_SAFE` 日志匹配并支持大型世界落盘顺延超时；归档恢复增加 SHA-1 校验与 CurseForge 禁下模组部分恢复提示；优化地图库索引锁粒度、代理异步探活、浏览器通道请求头传参，并在 CI 接入 Java Agent 源码编译一致性校验与新增核心单测。
 
 ## [1.0.0] - 2026-12-11
 
