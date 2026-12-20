@@ -106,8 +106,14 @@ MapCoverLoader::MapCoverLoader(QObject* parent) : QObject(parent)
     // 只看「此刻挂着的那个浏览器进程」，到点还在跑才杀。谁起表谁停表 ——
     // finishBatch / finished / errorOccurred 三条收尾路径都会停，不会误杀下一个进程。
     connect(m_browserKiller, &QTimer::timeout, this, [this] {
-        if (m_browser != nullptr && m_browser->state() != QProcess::NotRunning)
+        if (m_browser != nullptr && m_browser->state() != QProcess::NotRunning) {
+#ifdef Q_OS_WIN
+            const qint64 pid = m_browser->processId();
+            if (pid > 0)
+                QProcess::startDetached(QStringLiteral("taskkill"), { QStringLiteral("/F"), QStringLiteral("/T"), QStringLiteral("/PID"), QString::number(pid) });
+#endif
             m_browser->kill();
+        }
     });
 
     m_nam = new QNetworkAccessManager(this);
@@ -143,6 +149,11 @@ void MapCoverLoader::shutdown()
                     QDir(profileToClean).removeRecursively();
                 dying->deleteLater();
             });
+#ifdef Q_OS_WIN
+            const qint64 pid = dying->processId();
+            if (pid > 0)
+                QProcess::startDetached(QStringLiteral("taskkill"), { QStringLiteral("/F"), QStringLiteral("/T"), QStringLiteral("/PID"), QString::number(pid) });
+#endif
             dying->kill();
             QTimer::singleShot(3000, dying, &QObject::deleteLater);
         } else {
@@ -530,7 +541,13 @@ void MapCoverLoader::tryDirect()
                 setHostMode(QUrl(url).host(), HostMode::Direct);
                 failUrl(url, tr("封面不存在（HTTP %1）").arg(status));
             } else {
-                setHostMode(QUrl(url).host(), HostMode::Browser);
+                // 仅在 403/CF 阻断或连接/TLS 层错误时切整站为浏览器模式，避免单次 5xx/瞬断永久降级
+                const bool likelyBlocked = (status == 403 || (status >= 520 && status <= 526) ||
+                                            error == QNetworkReply::SslHandshakeFailedError ||
+                                            error == QNetworkReply::ConnectionRefusedError ||
+                                            error == QNetworkReply::RemoteHostClosedError);
+                if (likelyBlocked)
+                    setHostMode(QUrl(url).host(), HostMode::Browser);
                 if (m_transport == QLatin1String("network")) {
                     failUrl(url, tr("网络通道取图失败"));
                 } else if (hostTripped(QUrl(url).host())) {
@@ -622,10 +639,13 @@ void MapCoverLoader::startBrowser()
 {
     // 仅允许 http/https 封面进入 --disable-web-security 的无头浏览器页面
     for (int i = m_browserQueue.size() - 1; i >= 0; --i) {
-        const QUrl u(m_browserQueue.at(i));
+        const QString rawUrl = m_browserQueue.at(i);
+        const QUrl u(rawUrl);
         const QString scheme = u.scheme().toLower();
-        if (!u.isValid() || (scheme != QLatin1String("http") && scheme != QLatin1String("https")))
+        if (!u.isValid() || (scheme != QLatin1String("http") && scheme != QLatin1String("https"))) {
             m_browserQueue.removeAt(i);
+            failUrl(rawUrl, tr("网络通道取图失败"));
+        }
     }
     if (m_browserQueue.isEmpty()) {
         finishBatch();

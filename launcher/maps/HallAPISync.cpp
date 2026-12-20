@@ -374,7 +374,7 @@ void HallAPI::handleSyncDetails(const QJsonDocument& document)
         return true;
     }();
 
-    if (!coversAll && page.size() >= 1000 && m_syncDetailOffset < 3000) {
+    if (!coversAll && page.size() >= 1000 && m_syncDetailOffset < 5000) {
         startSyncStep(1);  // 同一步再翻一页
         return;
     }
@@ -552,6 +552,11 @@ void HallAPI::handlePayload(const QByteArray& payload, const QByteArray& content
 
 void HallAPI::search(const HallQuery& query)
 {
+    const bool wasSyncing = (m_kind == Request::SyncList || m_kind == Request::SyncDetails ||
+                             m_kind == Request::SyncUsers || m_kind == Request::SyncReviews) &&
+                            (m_reply != nullptr || m_browserBusy);
+    if (wasSyncing && !m_snapshot.isValid())
+        finishSync(false, QStringLiteral("sync preempted by search"));
     m_kind = Request::Search;
     m_lastQuery = query;
 
@@ -575,6 +580,11 @@ void HallAPI::search(const HallQuery& query)
 
 void HallAPI::detail(const QString& slug)
 {
+    const bool wasSyncing = (m_kind == Request::SyncList || m_kind == Request::SyncDetails ||
+                             m_kind == Request::SyncUsers || m_kind == Request::SyncReviews) &&
+                            (m_reply != nullptr || m_browserBusy);
+    if (wasSyncing && !(m_snapshot.isValid() && m_detailBySlug.contains(slug)))
+        finishSync(false, QStringLiteral("sync preempted by detail"));
     m_kind = Request::Detail;
 
     /**
@@ -592,6 +602,13 @@ void HallAPI::detail(const QString& slug)
 
 void HallAPI::reviews(const QString& mapUuid, int limit, int offset)
 {
+    const bool wasSyncing = (m_kind == Request::SyncList || m_kind == Request::SyncDetails ||
+                             m_kind == Request::SyncUsers || m_kind == Request::SyncReviews) &&
+                            (m_reply != nullptr || m_browserBusy);
+    const bool canServeCached = m_snapshot.isValid() &&
+                                (!m_reviewRowsByMap.value(mapUuid).isEmpty() || m_snapshot.reviewRows.size() < 1000);
+    if (wasSyncing && !canServeCached)
+        finishSync(false, QStringLiteral("sync preempted by reviews"));
     m_kind = Request::Reviews;
     const int lim = std::clamp(limit, 1, 30);
     m_reviewOffset = std::max(0, offset);

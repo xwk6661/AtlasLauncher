@@ -606,6 +606,9 @@ void Request::handleAutoRetry(int64_t delay)
                        .arg(retryAfter.toLocalTime().toString(QLocale::system().dateTimeFormat(QLocale::ShortFormat))));
         return;
     }
+    // 429 响应可能附带了 JSON/HTML 错误正文并已写入 FileSink，重试前必须清空防止续传拼接损坏文件
+    if (m_sink)
+        m_sink->abort();
     qCDebug(m_logCat) << getUid().toString() << "Retyring Request in" << delay << "seconds";
     setStatus(tr("Rate Limited: Waiting %n second(s)", "seconds", static_cast<int>(delay)));
     m_retryTimer.setTimerType(Qt::VeryCoarseTimer);
@@ -691,6 +694,7 @@ auto Request::tryNetworkRetry(QNetworkReply::NetworkError error) -> bool
                             << "- falling back immediately to the official source:" << m_retryBaseUrl.toString();
     } else if (!budgetLeft && canFallBackToOfficial) {
         m_fellBackToOfficial = true;
+        m_networkRetryCount = 0;  // 给官方源一整轮重试预算
         m_retryBaseUrl = m_officialUrl;
         qCWarning(m_logCat) << getUid().toString() << "Mirror gave up after" << MAX_NETWORK_RETRIES
                             << "attempts - falling back to the official source:" << m_retryBaseUrl.toString();
@@ -1015,6 +1019,9 @@ auto Request::makeRangeRequest(qint64 start, qint64 end) -> QNetworkRequest
     request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
     if (!m_userAgent.isEmpty())
         request.setHeader(QNetworkRequest::UserAgentHeader, m_userAgent.toUtf8());
+    for (auto& headerProxy : m_headerProxies) {
+        headerProxy->writeHeaders(request);
+    }
     if (m_transferTimeoutMs > 0)
         request.setTransferTimeout(m_transferTimeoutMs);
     return request;

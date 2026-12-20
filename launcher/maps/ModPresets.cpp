@@ -17,6 +17,7 @@
  */
 #include "ModPresets.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -261,7 +262,10 @@ QList<ModPreset> ModPresets::load()
     if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
         const QString filePath = file.fileName();
         qWarning() << "ModPresets: 预设文件 JSON 损坏，已备份后回退内置预设:" << filePath << parseError.errorString();
-        QFile::copy(filePath, filePath + QStringLiteral(".corrupt"));
+        const QString backupPath =
+            QStringLiteral("%1.corrupt-%2").arg(filePath, QString::number(QDateTime::currentSecsSinceEpoch()));
+        if (!QFile::copy(filePath, backupPath))
+            qWarning() << "ModPresets: 备份损坏预设文件失败:" << backupPath;
         return builtin();
     }
 
@@ -364,8 +368,9 @@ void ModPresetResolveTask::step()
 
     const bool isCurse = pending.entry.provider == QLatin1String(modprovider::CURSEFORGE);
     QUrl url;
+    const QString encodedProject = QString::fromUtf8(QUrl::toPercentEncoding(pending.entry.project));
     if (isCurse) {
-        url = QUrl(QStringLiteral("%1/mods/%2/files").arg(BuildConfig.FLAME_BASE_URL, pending.entry.project));
+        url = QUrl(QStringLiteral("%1/mods/%2/files").arg(BuildConfig.FLAME_BASE_URL, encodedProject));
         QUrlQuery query;
         if (!m_gameVersion.isEmpty())
             query.addQueryItem(QStringLiteral("gameVersion"), m_gameVersion);
@@ -375,7 +380,7 @@ void ModPresetResolveTask::step()
         query.addQueryItem(QStringLiteral("pageSize"), QStringLiteral("50"));
         url.setQuery(query);
     } else {
-        url = QUrl(QStringLiteral("%1/project/%2/version").arg(BuildConfig.MODRINTH_PROD_URL, pending.entry.project));
+        url = QUrl(QStringLiteral("%1/project/%2/version").arg(BuildConfig.MODRINTH_PROD_URL, encodedProject));
         QUrlQuery query;
         if (!m_gameVersion.isEmpty()) {
             const QByteArray gvJson = QJsonDocument(QJsonArray{ m_gameVersion }).toJson(QJsonDocument::Compact);
@@ -610,10 +615,10 @@ void ModPresetResolveTask::enrichNames()
     if (!modrinthIds.isEmpty()) {
         QUrl url(QStringLiteral("%1/projects").arg(BuildConfig.MODRINTH_PROD_URL));
         QUrlQuery query;
-        QStringList quoted;
+        QJsonArray idsArray;
         for (const auto& id : modrinthIds)
-            quoted.append(QStringLiteral("\"%1\"").arg(id));
-        query.addQueryItem(QStringLiteral("ids"), QStringLiteral("[%1]").arg(quoted.join(QLatin1Char(','))));
+            idsArray.append(id);
+        query.addQueryItem(QStringLiteral("ids"), QString::fromUtf8(QJsonDocument(idsArray).toJson(QJsonDocument::Compact)));
         url.setQuery(query);
 
         auto [action, response] = Net::ApiRequest::makeByteArray(url);

@@ -99,6 +99,21 @@ class HallProxyTest : public QObject {
         else
             qputenv("NO_PROXY", oldNoProxy);
     }
+
+    void asyncCallbackSkipsDestroyedReceiverSafely()
+    {
+        auto* ephemeral = new QObject();
+        bool called = false;
+        maps::resolveHallProxyAsync(QStringLiteral("127.0.0.1"), ephemeral, [&](const maps::HallProxyInfo&) {
+            called = true;
+        });
+        delete ephemeral;
+
+        QEventLoop loop;
+        QTimer::singleShot(150, &loop, &QEventLoop::quit);
+        loop.exec();
+        QVERIFY(!called);
+    }
 };
 
 QTEST_GUILESS_MAIN(HallProxyTest)

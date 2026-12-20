@@ -115,14 +115,18 @@ QByteArray unescapeHtml(QByteArray text)
     text.replace("&gt;", ">");
     text.replace("&quot;", "\"");
     text.replace("&#39;", "'");
+    text.replace("&#x27;", "'");
+    text.replace("&apos;", "'");
     text.replace("&amp;", "&");
     return text;
 }
 
-/// 从 dump 出来的 HTML 里取 `<pre>` 的内容（Chromium 把纯文本/JSON 响应渲染在这里）
+/// 从 dump 出来的 HTML 里取 `<pre>` 的内容（优先匹配我们注入的 id="bf"）
 QByteArray extractPre(const QByteArray& html)
 {
-    const int start = html.indexOf("<pre");
+    int start = html.indexOf("<pre id=\"bf\"");
+    if (start < 0)
+        start = html.indexOf("<pre");
     if (start < 0)
         return {};
     const int contentStart = html.indexOf('>', start);
@@ -371,8 +375,8 @@ go();
 
         const QByteArray out = m_proc->readAllStandardOutput();
         const QString err = QString::fromLocal8Bit(m_proc->readAllStandardError());
+        Q_UNUSED(profileDir)
         cleanup();
-        removeProfileDirWithRetry(profileDir);
 
         const auto payload = extractPre(out);
         const auto document = QJsonDocument::fromJson(payload);

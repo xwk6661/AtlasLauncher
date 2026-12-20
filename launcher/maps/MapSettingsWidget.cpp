@@ -601,12 +601,13 @@ void MapSettingsWidget::buildDiagnosticsGroup(QWidget* parent, QVBoxLayout* layo
             const auto plan = MapDiagnostics::plan(input);
             const auto written = MapDiagnostics::write(plan, outPath);
             const qint64 outBytes = written.has_value() ? QFileInfo(outPath).size() : 0;
-            if (guard.isNull())
-                return;
-            QMetaObject::invokeMethod(
-                guard.data(),
-                [btnGuard, labelGuard, written, outBytes, outPath]() {
-                    if (!btnGuard.isNull())
+            if (auto* appObj = QCoreApplication::instance()) {
+                QMetaObject::invokeMethod(
+                    appObj,
+                    [guard, btnGuard, labelGuard, written, outBytes, outPath]() {
+                        if (guard.isNull())
+                            return;
+                        if (!btnGuard.isNull())
                         btnGuard->setEnabled(true);
                     if (labelGuard.isNull())
                         return;
@@ -614,11 +615,12 @@ void MapSettingsWidget::buildDiagnosticsGroup(QWidget* parent, QVBoxLayout* layo
                         labelGuard->setText(MapSettingsWidget::tr("导出失败：%1").arg(written.error()));
                         return;
                     }
-                    labelGuard->setText(MapSettingsWidget::tr("已导出 %1 个文件（%2 KB）：%3")
-                                            .arg(*written)
-                                            .arg(QString::number(outBytes / 1024.0, 'f', 1), outPath));
-                },
-                Qt::QueuedConnection);
+                        labelGuard->setText(MapSettingsWidget::tr("已导出 %1 个文件（%2 KB）：%3")
+                                                .arg(*written)
+                                                .arg(QString::number(outBytes / 1024.0, 'f', 1), outPath));
+                    },
+                    Qt::QueuedConnection);
+            }
         });
     });
 }
