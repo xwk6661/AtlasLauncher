@@ -223,7 +223,7 @@ class MapReinstallTask : public Task {
     /// 换版本重装时选的压缩包（空 = 用 m_meta 里的）
     QString m_archivePath;
     variant::Info m_variant;
-    std::atomic<bool> m_abortRequested{false};
+    std::shared_ptr<std::atomic<bool>> m_abortRequested = std::make_shared<std::atomic<bool>>(false);
     QFutureWatcher<Result<>> m_watcher;
 };
 

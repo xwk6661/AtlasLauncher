@@ -23,10 +23,13 @@
 #include <QEventLoop>
 #include <QTimer>
 #include <QList>
+#include <QMetaObject>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QPointer>
 #include <QSettings>
 #include <QTcpSocket>
+#include <QThreadPool>
 #include <QUrl>
 
 #include "Application.h"
@@ -309,6 +312,25 @@ HallProxyInfo resolveHallProxy(const QString& host)
     return remember(direct(QStringLiteral("none"),
                            stale.isEmpty() ? QStringLiteral("没有检测到代理（直连）")
                                            : QStringLiteral("检测到 %1 但连不上它，按直连处理").arg(stale)));
+}
+
+void resolveHallProxyAsync(const QString& host, QObject* receiver, std::function<void(const HallProxyInfo&)> callback)
+{
+    if (!callback)
+        return;
+    const QPointer<QObject> guard(receiver);
+    QThreadPool::globalInstance()->start([host, guard, cb = std::move(callback)]() mutable {
+        const HallProxyInfo info = resolveHallProxy(host);
+        if (guard.isNull())
+            return;
+        QMetaObject::invokeMethod(
+            guard.data(),
+            [guard, cb = std::move(cb), info]() mutable {
+                if (!guard.isNull())
+                    cb(info);
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 }  // namespace maps

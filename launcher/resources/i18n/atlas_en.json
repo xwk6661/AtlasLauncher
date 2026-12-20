@@ -1083,5 +1083,6 @@
   "将使用「%1」增量更新「%2」：\n\n• 保留存档（saves/）、游戏设置（options.txt）、截图与自装模组；\n• 自动清理上一版受管清单中已移除的包内模组与脚本；\n• 若压缩包含 mmc-pack.json，将备份旧文件后同步更新组件版本。": "Incrementally update \"%2\" using \"%1\":\n\n• Keeps saves (saves/), game settings (options.txt), screenshots, and custom mods;\n• Automatically removes pack mods and scripts dropped since the previous managed update;\n• If the archive includes mmc-pack.json, backs up the old file and updates component versions.",
   "同时覆盖已有配置文件（config/）": "Also overwrite existing config files (config/)",
   "开始更新": "Start Update",
-  "「%1」已更新：写入 %2 个文件，清理 %3 个旧包内文件，保留 %4 个已有配置。": "\"%1\" updated: %2 files written, %3 stale pack files removed, %4 existing configs kept."
+  "「%1」已更新：写入 %2 个文件，清理 %3 个旧包内文件，保留 %4 个已有配置。": "\"%1\" updated: %2 files written, %3 stale pack files removed, %4 existing configs kept.",
+  "其余模组已恢复，但以下 CurseForge 模组禁止第三方启动器直接下载，请手动下载后放入 mods 目录：\n%1": "The remaining mods have been restored, but the following CurseForge mods disallow third-party downloads. Please download them manually into the mods folder:\n%1"
 }

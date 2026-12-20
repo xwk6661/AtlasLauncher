@@ -18,6 +18,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QMap>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -67,8 +68,8 @@ class BrowserFetch : public QObject {
     static QString browserPath();
     static bool available();
 
-    /// 取一个 URL（内部最多 attempts 次，失败之间短暂间隔）
-    void get(const QUrl& url, int attempts = 3);
+    /// 取一个 URL（内部最多 attempts 次，失败之间短暂间隔；可选通过 XHR 发送自定义请求头）
+    void get(const QUrl& url, int attempts = 3, const QMap<QString, QString>& headers = {});
 
     /// 正在跑
     bool isRunning() const { return m_proc != nullptr; }
@@ -89,6 +90,7 @@ class BrowserFetch : public QObject {
     /// finished 槽 disconnect 了，于是旧表到期后会对**复用 m_proc 的下一次请求**开杀。
     QTimer* m_killTimer = nullptr;
     QUrl m_url;
+    QMap<QString, QString> m_headers;
     int m_attempts = 3;
     /// 本机可用浏览器的有序列表（Edge 优先）。某个浏览器连一次 DOM 都没吐出来时换下一个：
     /// Edge 自更新 / 被策略挡住时会"启动即退出 0、stdout 空"，换 Chrome 往往能过

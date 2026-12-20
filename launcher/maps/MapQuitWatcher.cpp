@@ -18,6 +18,7 @@
 #include "MapQuitWatcher.h"
 
 #include <QDebug>
+#include <QRegularExpression>
 #include <QTimer>
 
 #include "Application.h"
@@ -28,6 +29,8 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+#elif defined(Q_OS_UNIX)
+#include <csignal>
 #endif
 
 namespace maps {
@@ -37,12 +40,19 @@ namespace {
 constexpr const char* LEAVE_WORLD_MARKER = "Stopping singleplayer server as player logged out";
 /// 区块全部落盘。不同版本类名变过（ThreadedAnvilChunkStorage → ChunkStorage），只认后半句
 constexpr const char* SAVED_MARKER = "All dimensions are saved";
-/// 等不到落盘标记时的兜底：存档卡住也不能把玩家永久晾在标题画面
-constexpr int ARM_TIMEOUT_MS = 10000;
+/// 等不到落盘标记时的静默兜底超时（30 秒；期间若有存档活动日志会自动顺延）
+constexpr int ARM_IDLE_TIMEOUT_MS = 30000;
+/// 兜底等待总上限（120 秒），防止服务端彻底卡死时无限期挂起
+constexpr int ARM_MAX_WAIT_MS = 120000;
 /// 决定要关之后给日志/自动存档留的余量
 constexpr int FIRE_DELAY_MS = 700;
-/// 发了 WM_CLOSE 还赖着不走，就强制结束
+/// 发了 WM_CLOSE / SIGTERM 还赖着不走，就强制结束
 constexpr int FORCE_KILL_MS = 8000;
+
+bool isChatLogLine(const QString& line)
+{
+    return line.contains(QLatin1String("[CHAT]"));
+}
 
 #ifdef Q_OS_WIN
 int closeWindowsOfPid(qint64 pid)
@@ -77,6 +87,35 @@ int closeWindowsOfPid(qint64 pid)
 
 }  // namespace
 
+bool MapQuitWatcher::isAgentExitSafeLine(const QString& line)
+{
+    if (isChatLogLine(line))
+        return false;
+    // quickboot-agent 的 Log.java 固定输出 `[mcml-agent] +<ms>ms EXIT_SAFE`，
+    // Forge 环境下可能被包一层 `[STDOUT]: ` 前缀。严格校验格式可防止聊天/模组日志误触发关闭。
+    static const QRegularExpression kAgentExitSafeRe(
+        QStringLiteral(R"((?:^|\[STDOUT\]:\s*)\[mcml-agent\]\s+\+\d+ms\s+EXIT_SAFE\b)"));
+    return kAgentExitSafeRe.match(line.trimmed()).hasMatch();
+}
+
+bool MapQuitWatcher::isLeaveWorldLine(const QString& line)
+{
+    return !isChatLogLine(line) && line.contains(QLatin1String(LEAVE_WORLD_MARKER));
+}
+
+bool MapQuitWatcher::isSavedLine(const QString& line)
+{
+    return !isChatLogLine(line) && line.contains(QLatin1String(SAVED_MARKER));
+}
+
+bool MapQuitWatcher::isSaveActivityLine(const QString& line)
+{
+    if (isChatLogLine(line))
+        return false;
+    return line.contains(QLatin1String("Saving chunks")) || line.contains(QLatin1String("Saving worlds")) ||
+           line.contains(QLatin1String("Saving players")) || line.contains(QLatin1String("ThreadedAnvilChunkStorage"));
+}
+
 void MapQuitWatcher::attach(MinecraftInstance* instance)
 {
     if (instance == nullptr)
@@ -103,6 +142,10 @@ MapQuitWatcher::MapQuitWatcher(MinecraftInstance* instance) : QObject(instance),
             APPLICATION->forceKill(m_instance);
         }
     });
+
+    m_armTimer = new QTimer(this);
+    m_armTimer->setSingleShot(true);
+    connect(m_armTimer, &QTimer::timeout, this, &MapQuitWatcher::onArmTimeout);
 
     // 每 300ms 核对一次「连的是不是当前那个 LaunchTask」。信号来得太早、指针太旧，
     // 只靠信号必然漏（见头文件注释）；这里只是指针比较，开销可以忽略。
@@ -136,11 +179,12 @@ void MapQuitWatcher::hookTask()
 
 void MapQuitWatcher::onRunningChanged(bool running)
 {
-    // 新一代：上一轮排着的 10 秒兜底表就此作废
+    // 新一代：上一轮排着的兜底表就此作废
     ++m_armGeneration;
     m_armed = false;
     m_fired = false;
     m_killTimer->stop();
+    m_armTimer->stop();
 
     if (!running) {
         m_recheckTimer->stop();
@@ -151,6 +195,26 @@ void MapQuitWatcher::onRunningChanged(bool running)
     }
     hookTask();
     m_recheckTimer->start();
+}
+
+void MapQuitWatcher::armFallbackTimer()
+{
+    const qint64 elapsedTotal = m_armedAt.isValid() ? m_armedAt.elapsed() : 0;
+    const qint64 remainingTotal = ARM_MAX_WAIT_MS - elapsedTotal;
+    if (remainingTotal <= 0) {
+        onArmTimeout();
+        return;
+    }
+    const int delay = static_cast<int>(qMin<qint64>(ARM_IDLE_TIMEOUT_MS, remainingTotal));
+    m_armTimer->start(delay);
+}
+
+void MapQuitWatcher::onArmTimeout()
+{
+    if (!m_armed || m_fired || !m_instance->isRunning())
+        return;
+    qDebug() << "Map quit watcher: no save marker in time (elapsed" << m_armedAt.elapsed() << "ms), closing anyway";
+    fire();
 }
 
 void MapQuitWatcher::onGameLogLine(const QString& line)
@@ -164,39 +228,35 @@ void MapQuitWatcher::onGameLogLine(const QString& line)
 
     // Agent 轨道安全标记：当看到 Agent 确认安全落盘完成（EXIT_SAFE）时，
     // 启动器作为双保险外部守护，稍后代为关闭游戏（防止被模组安全管理器拦截）
-    if (line.contains(QLatin1String("EXIT_SAFE"))) {
+    if (isAgentExitSafeLine(line)) {
         qDebug() << "Map quit watcher: Agent EXIT_SAFE marker seen for" << m_instance->id();
         fire();
         return;
     }
 
     if (!m_armed) {
-        if (!line.contains(QLatin1String(LEAVE_WORLD_MARKER)))
+        if (!isLeaveWorldLine(line))
             return;
         m_armed = true;
         m_armedAt.start();
+        m_lastSaveActivityAt.start();
+        ++m_armGeneration;
         qDebug() << "Map quit watcher: player left the world, waiting for the save marker" << m_instance->id();
-        /**
-         * 兜底表带「代数」：只认自己那一代。
-         *
-         * 以前只查共享的 `m_armed`：玩家 10 秒内重启、再次离图时 m_armed 又是 true，
-         * 上一轮还没到点的表就会把这一轮提前关掉。代数 + m_armedAt 双重判定把这条路堵死。
-         */
-        const int generation = ++m_armGeneration;
-        QTimer::singleShot(ARM_TIMEOUT_MS, this, [this, generation] {
-            if (generation != m_armGeneration || !m_armed || m_fired)
-                return;
-            if (m_armedAt.elapsed() < ARM_TIMEOUT_MS)
-                return;  // 这一轮才刚开始，等它自己的表
-            qDebug() << "Map quit watcher: no save marker in time, closing anyway";
-            fire();
-        });
+        armFallbackTimer();
         return;
     }
 
     // 先看到「离开存档」，再看到「全部落盘」才动手
-    if (line.contains(QLatin1String(SAVED_MARKER)))
+    if (isSavedLine(line)) {
         fire();
+        return;
+    }
+
+    // 大型世界仍在持续写盘时顺延静默超时，避免落盘中途被提前关停
+    if (isSaveActivityLine(line)) {
+        m_lastSaveActivityAt.restart();
+        armFallbackTimer();
+    }
 }
 
 void MapQuitWatcher::fire()
@@ -204,6 +264,7 @@ void MapQuitWatcher::fire()
     if (m_fired)
         return;
     m_fired = true;
+    m_armTimer->stop();
     // 落盘标记往往比最后一笔写入早一点点，留一点余量再关
     QTimer::singleShot(FIRE_DELAY_MS, this, &MapQuitWatcher::closeGame);
 }
@@ -235,6 +296,12 @@ void MapQuitWatcher::closeGame()
     if (closed > 0) {
         qDebug() << "Map quit watcher: asked the game window to close, pid" << pid;
         // 走游戏自己的退出流程；真的不动再强制结束
+        m_killTimer->start(FORCE_KILL_MS);
+        return;
+    }
+#elif defined(Q_OS_UNIX)
+    if (pid > 0 && ::kill(static_cast<pid_t>(pid), SIGTERM) == 0) {
+        qDebug() << "Map quit watcher: sent SIGTERM to game process, pid" << pid;
         m_killTimer->start(FORCE_KILL_MS);
         return;
     }

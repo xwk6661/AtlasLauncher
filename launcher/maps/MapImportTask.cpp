@@ -23,6 +23,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QPointer>
 #include <QMetaObject>
 #include <QRegularExpression>
 #include <QThreadPool>
@@ -754,10 +755,10 @@ MapReinstallTask::MapReinstallTask(QString instanceRoot, MapMeta meta, bool back
 
 MapReinstallTask::~MapReinstallTask()
 {
-    // 同上：worker 捕获裸 this，析构必须等它把 abort 位看到并退出来
-    m_abortRequested.store(true);
-    if (m_watcher.isRunning())
-        m_watcher.waitForFinished();
+    // worker 不再捕获裸 this，析构时仅置位取消并断连，不再阻塞 UI 线程等待解压结束
+    if (m_abortRequested)
+        m_abortRequested->store(true);
+    m_watcher.disconnect(this);
 }
 
 void MapReinstallTask::executeTask()
@@ -768,15 +769,25 @@ void MapReinstallTask::executeTask()
 
     connect(&m_watcher, &QFutureWatcher<Result<>>::finished, this, &MapReinstallTask::onReinstallFinished);
 
-    auto future = QtConcurrent::run(QThreadPool::globalInstance(), [this]() -> Result<> {
-        return MapImportTask::reinstallWorlds(m_instanceRoot, m_meta, m_backupExisting, [this](qint64 done, qint64 total) {
-            if (m_abortRequested.load()) {
+    const QString instanceRoot = m_instanceRoot;
+    const MapMeta meta = m_meta;
+    const bool backupExisting = m_backupExisting;
+    const auto aborted = m_abortRequested;
+    const QPointer<MapReinstallTask> self(this);
+
+    auto future = QtConcurrent::run(QThreadPool::globalInstance(), [instanceRoot, meta, backupExisting, aborted, self]() -> Result<> {
+        return MapImportTask::reinstallWorlds(instanceRoot, meta, backupExisting, [aborted, self](qint64 done, qint64 total) {
+            if (aborted->load() || self.isNull())
                 return false;
-            }
-            QMetaObject::invokeMethod(this, [this, done, total]() {
-                setStatus(tr("正在解压存档… %1 / %2").arg(done).arg(total));
-                setProgress(done, total);
-            }, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(
+                self.data(),
+                [self, done, total]() {
+                    if (self.isNull())
+                        return;
+                    self->setStatus(tr("正在解压存档… %1 / %2").arg(done).arg(total));
+                    self->setProgress(done, total);
+                },
+                Qt::QueuedConnection);
             return true;
         });
     });
@@ -788,13 +799,14 @@ bool MapReinstallTask::abort()
 {
     if (!canAbort() || !isRunning())
         return false;
-    m_abortRequested.store(true);
+    if (m_abortRequested)
+        m_abortRequested->store(true);
     return true;
 }
 
 void MapReinstallTask::onReinstallFinished()
 {
-    if (m_abortRequested.load()) {
+    if (m_abortRequested && m_abortRequested->load()) {
         emitAborted();
         return;
     }

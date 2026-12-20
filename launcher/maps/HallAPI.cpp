@@ -21,6 +21,7 @@
 #include <QDebug>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QMap>
 #include <QJsonObject>
 #include <QDateTime>
 #include <QNetworkAccessManager>
@@ -213,8 +214,15 @@ void HallAPI::abort()
 
 void HallAPI::probe()
 {
-    applyProxy();
-    sendProbe(m_proxyActive, QDateTime::currentMSecsSinceEpoch(), false);
+    const qint64 startedAt = QDateTime::currentMSecsSinceEpoch();
+    const QString host = QUrl(m_endpoint).host();
+    resolveHallProxyAsync(host, this, [this, startedAt](const HallProxyInfo& info) {
+        m_nam->setProxy(info.proxy);
+        m_proxyNote = info.note;
+        m_proxyActive = !info.url.isEmpty();
+        m_proxyResolved = true;
+        sendProbe(m_proxyActive, startedAt, false);
+    });
 }
 
 void HallAPI::sendProbe(bool useProxy, qint64 startedAt, bool fromProxyFallback)
@@ -297,15 +305,16 @@ void HallAPI::sendViaBrowser(const QUrl& url)
         return;
     }
 
-    // 浏览器只能发"简单 GET"：apikey 改走查询参数（Kong 认这个写法，实测可过鉴权）
-    QUrl target(url);
-    QUrlQuery query(target);
-    if (!query.hasQueryItem(QStringLiteral("apikey")))
-        query.addQueryItem(QStringLiteral("apikey"), m_anonKey);
-    target.setQuery(query);
+    // 页面内 XHR 在 --disable-web-security 下可直接带请求头，不再把 apikey 拼进 URL 查询参数
+    QMap<QString, QString> headers;
+    if (!m_anonKey.isEmpty()) {
+        headers.insert(QStringLiteral("apikey"), m_anonKey);
+        headers.insert(QStringLiteral("Authorization"), QStringLiteral("Bearer ") + m_anonKey);
+    }
+    headers.insert(QStringLiteral("Accept"), QStringLiteral("application/json"));
 
     m_browserBusy = true;
-    m_browser->get(target, 4);
+    m_browser->get(url, 4, headers);
 }
 
 QNetworkReply* HallAPI::send(const QUrl& url, bool allowProxy)
