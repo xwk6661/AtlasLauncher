@@ -345,6 +345,7 @@ AgentBootstrap::ArgsResult AgentBootstrap::buildAgentArgs(const AgentSymbolTable
     auto escapeAgentValue = [](QString v) -> QString {
         v.replace(QLatin1Char('%'), QStringLiteral("%25"));
         v.replace(QLatin1Char(','), QStringLiteral("%2C"));
+        v.replace(QLatin1Char('='), QStringLiteral("%3D"));
         v.remove(QLatin1Char('\r'));
         v.remove(QLatin1Char('\n'));
         return v;

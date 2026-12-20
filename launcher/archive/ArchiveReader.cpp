@@ -127,7 +127,11 @@ Result<QByteArray> ArchiveReader::readFile(const QString& fileName, qint64 maxBy
     return goToFile(fileName).and_then([maxBytes](const auto& v) -> Result<QByteArray> { return v->readAll(maxBytes); });
 }
 
-static int copy_data(struct archive* ar, struct archive* aw, bool notBlock = false)
+static int copy_data(struct archive* ar,
+                     struct archive* aw,
+                     bool notBlock = false,
+                     qint64* cumulativeBytes = nullptr,
+                     qint64 maxTotalBytes = -1)
 {
     constexpr qint64 kMaxSingleEntryBytes = 4LL * 1024 * 1024 * 1024;  // 4 GiB guard against zip bombs
     int r = 0;
@@ -145,11 +149,19 @@ static int copy_data(struct archive* ar, struct archive* aw, bool notBlock = fal
             qCritical() << "Failed reading data block:" << archive_error_string(ar);
             return (r);
         }
-        if (static_cast<qint64>(size) > kMaxSingleEntryBytes - totalWritten) {
+        const qint64 chunkBytes = static_cast<qint64>(size);
+        if (chunkBytes > kMaxSingleEntryBytes - totalWritten) {
             qCritical() << "Archive entry exceeded maximum allowed decompressed size:" << kMaxSingleEntryBytes;
             return ARCHIVE_FATAL;
         }
-        totalWritten += static_cast<qint64>(size);
+        if (cumulativeBytes != nullptr && maxTotalBytes > 0) {
+            if (chunkBytes > maxTotalBytes - *cumulativeBytes) {
+                qCritical() << "Archive exceeded maximum allowed cumulative decompressed size:" << maxTotalBytes;
+                return ARCHIVE_FATAL;
+            }
+            *cumulativeBytes += chunkBytes;
+        }
+        totalWritten += chunkBytes;
         if (notBlock) {
             r = archive_write_data(aw, buff, size);
         } else {
@@ -237,7 +249,12 @@ Result<> ArchiveReader::File::writeFile(archive* out, const QString& targetFileN
     return writeFile(out, targetFileName, {}, notBlock);
 };
 
-Result<> ArchiveReader::File::writeFile(archive* out, const QString& targetFileName, std::optional<QDir> root, bool notBlock)
+Result<> ArchiveReader::File::writeFile(archive* out,
+                                        const QString& targetFileName,
+                                        std::optional<QDir> root,
+                                        bool notBlock,
+                                        qint64* cumulativeBytes,
+                                        qint64 maxTotalBytes)
 {
     auto* entry = m_entry;
     Handle<archive_entry, archive_entry_free> entryClone;
@@ -261,8 +278,8 @@ Result<> ArchiveReader::File::writeFile(archive* out, const QString& targetFileN
     if (archive_write_header(out, entry) < ARCHIVE_OK) {
         return std::unexpected{ QString("Failed to write header: %1").arg(archive_error_string(out)) };
     }
-    if (archive_entry_size(m_entry) > 0) {
-        auto r = copy_data(m_archive.get(), out, notBlock);
+    if (archive_entry_size(m_entry) > 0 || archive_entry_filetype(m_entry) == AE_IFREG) {
+        auto r = copy_data(m_archive.get(), out, notBlock, cumulativeBytes, maxTotalBytes);
         if (r < ARCHIVE_OK) {
             qCritical() << "Failed reading data block:" << archive_error_string(out);
         }

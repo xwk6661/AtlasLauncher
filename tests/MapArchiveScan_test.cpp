@@ -321,6 +321,10 @@ class MapArchiveScanTest : public QObject {
         QVERIFY(writeLog(QStringLiteral("[mcml-agent] EXIT_UNSAFE_TIMEOUT\n")));
         QCOMPARE(MapLaunchPrep::detectExitStatus(dir.path()), QStringLiteral("crash"));
 
+        // 非 [mcml-agent] 前缀的日志行不能伪造 EXIT_SAFE
+        QVERIFY(writeLog(QStringLiteral("[CHAT] <Steve> EXIT_SAFE\n")));
+        QCOMPARE(MapLaunchPrep::detectExitStatus(dir.path()), QStringLiteral("unknown"));
+
         // 先超时、后落盘成功：以最后一条为准（只判断 contains 会把结论写反）
         QVERIFY(writeLog(QStringLiteral("[mcml-agent] EXIT_UNSAFE_TIMEOUT\n"
                                         "[mcml-agent] SAVE_DONE #3\n"

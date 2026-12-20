@@ -358,6 +358,18 @@ void MapLibrary::reload()
     const QString dir = libraryDir();
     m_items.clear();
     m_root = readIndexObject(indexPath());
+    m_loadedFiles.clear();
+    m_loadedCategories.clear();
+    for (const auto& val : m_root.value("entries").toArray()) {
+        const QString fileKey = val.toObject().value("file").toString();
+        if (!fileKey.isEmpty())
+            m_loadedFiles.insert(fileKey);
+    }
+    for (const auto& val : m_root.value("categories").toArray()) {
+        const QString catId = val.toObject().value("id").toString();
+        if (!catId.isEmpty())
+            m_loadedCategories.insert(catId);
+    }
 
     m_categories.clear();
     if (m_root.contains("categories") && m_root.value("categories").isArray()) {
@@ -832,19 +844,14 @@ bool MapLibrary::saveIndex()
     const bool ok = library_detail::updateIndexObject(indexPath(), [this, &updatedRoot](QJsonObject& diskRoot) -> bool {
         // 先以磁盘最新条目为基底，避免并发写入的新增字段/条目被旧内存快照覆盖
         QHash<QString, QJsonObject> previous;
-        QSet<QString> knownAtLoad;
         for (const auto& value : m_root.value("entries").toArray()) {
             const auto object = value.toObject();
-            const QString fileKey = object.value("file").toString();
-            previous.insert(fileKey, object);
-            if (!fileKey.isEmpty())
-                knownAtLoad.insert(fileKey);
+            previous.insert(object.value("file").toString(), object);
         }
         QList<QJsonObject> diskEntries;
         for (const auto& value : diskRoot.value("entries").toArray()) {
             const auto object = value.toObject();
-            const QString fileKey = object.value("file").toString();
-            previous.insert(fileKey, object);
+            previous.insert(object.value("file").toString(), object);
             diskEntries.append(object);
         }
 
@@ -854,21 +861,15 @@ bool MapLibrary::saveIndex()
             entries.append(itemToJson(item, previous.value(item.file)));
             writtenFiles.insert(item.file);
         }
-        // 保留其他进程/路径在上次加载后新增的磁盘条目，防止并发写入被静默覆盖
+        // 保留其他进程/路径在上次加载后新增的磁盘条目（不纳入 m_loadedFiles，连续多次保存也不会被误删）
         for (const auto& diskObj : diskEntries) {
             const QString fileKey = diskObj.value("file").toString();
-            if (!fileKey.isEmpty() && !writtenFiles.contains(fileKey) && !knownAtLoad.contains(fileKey)) {
+            if (!fileKey.isEmpty() && !writtenFiles.contains(fileKey) && !m_loadedFiles.contains(fileKey)) {
                 entries.append(diskObj);
                 writtenFiles.insert(fileKey);
             }
         }
 
-        QSet<QString> knownCatsAtLoad;
-        for (const auto& value : m_root.value("categories").toArray()) {
-            const QString id = value.toObject().value("id").toString();
-            if (!id.isEmpty())
-                knownCatsAtLoad.insert(id);
-        }
         QJsonArray categoriesArray;
         QSet<QString> writtenCats;
         for (const auto& cat : m_categories) {
@@ -881,7 +882,7 @@ bool MapLibrary::saveIndex()
         for (const auto& value : diskRoot.value("categories").toArray()) {
             const auto catObj = value.toObject();
             const QString id = catObj.value("id").toString();
-            if (!id.isEmpty() && !writtenCats.contains(id) && !knownCatsAtLoad.contains(id)) {
+            if (!id.isEmpty() && !writtenCats.contains(id) && !m_loadedCategories.contains(id)) {
                 categoriesArray.append(catObj);
                 writtenCats.insert(id);
             }
@@ -894,8 +895,19 @@ bool MapLibrary::saveIndex()
         updatedRoot = diskRoot;
         return true;
     });
-    if (ok)
+    if (ok) {
         m_root = updatedRoot;
+        m_loadedFiles.clear();
+        for (const auto& item : m_items) {
+            if (!item.file.isEmpty())
+                m_loadedFiles.insert(item.file);
+        }
+        m_loadedCategories.clear();
+        for (const auto& cat : m_categories) {
+            if (!cat.id.isEmpty())
+                m_loadedCategories.insert(cat.id);
+        }
+    }
     return ok;
 }
 

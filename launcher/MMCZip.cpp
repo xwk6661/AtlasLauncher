@@ -171,6 +171,8 @@ Result<QStringList> extractSubDir(ArchiveReader* zip, const QString& subdir, con
     auto target_top_dir = QUrl::fromLocalFile(target);
 
     QStringList extracted;
+    constexpr qint64 kMaxTotalExtractBytes = 16LL * 1024 * 1024 * 1024;  // 16 GiB cumulative guard
+    qint64 cumulativeBytes = 0;
 
     qDebug() << "Extracting subdir" << subdir << "from" << zip->getZipName() << "to" << target;
     TRY(zip->collectFiles())
@@ -185,7 +187,7 @@ Result<QStringList> extractSubDir(ArchiveReader* zip, const QString& subdir, con
     auto extPtr = ArchiveWriter::createDiskWriter();
     auto ext = extPtr.get();
 
-    if (const auto result = zip->parse([&subdir, &target, &target_top_dir, ext, &extracted, &progress, totalEntries](ArchiveReader::File* f) -> Result<> {
+    if (const auto result = zip->parse([&subdir, &target, &target_top_dir, ext, &extracted, &progress, totalEntries, &cumulativeBytes](ArchiveReader::File* f) -> Result<> {
             QString file_name = f->filename();
             file_name = FS::RemoveInvalidPathChars(file_name);
             if (!file_name.startsWith(subdir)) {
@@ -262,7 +264,7 @@ Result<QStringList> extractSubDir(ArchiveReader* zip, const QString& subdir, con
                 FS::ensureFolderPathExists(subDirFull);
             }
 
-            TRY(f->writeFile(ext, target_file_path, target))
+            TRY(f->writeFile(ext, target_file_path, target, false, &cumulativeBytes, kMaxTotalExtractBytes))
             extracted.append(target_file_path);
 
             qDebug() << "Extracted file" << relative_file_name << "to" << target_file_path;

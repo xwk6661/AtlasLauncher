@@ -72,12 +72,8 @@ auto ExtractZipTask::extractZip() -> Result<>
             if (++entryCount > kMaxExtractEntries) {
                 return std::unexpected(QStringLiteral("Archive exceeds maximum allowed entry count (%1)").arg(kMaxExtractEntries));
             }
-            const qint64 entrySize = f->size();
-            if (entrySize > 0) {
-                if (cumulativeBytes > kMaxTotalExtractBytes - entrySize) {
-                    return std::unexpected(QStringLiteral("Archive exceeds maximum allowed extracted size"));
-                }
-                cumulativeBytes += entrySize;
+            if (cumulativeBytes >= kMaxTotalExtractBytes) {
+                return std::unexpected(QStringLiteral("Archive exceeds maximum allowed extracted size"));
             }
 
             auto relative_file_name = QDir::fromNativeSeparators(file_name.mid(m_subdirectory.size()));
@@ -146,7 +142,7 @@ auto ExtractZipTask::extractZip() -> Result<>
             // only create the folder if is not outside
             FS::ensureFilePathExists(target_file_path);
 
-            if (const auto writeResult = f->writeFile(ext, target_file_path, target); !writeResult) {
+            if (const auto writeResult = f->writeFile(ext, target_file_path, target, false, &cumulativeBytes, kMaxTotalExtractBytes); !writeResult) {
                 return std::unexpected(tr("Failed to extract file %1 to %2: %3").arg(original_name, target_file_path, writeResult.error()));
             }
             extracted.append(target_file_path);

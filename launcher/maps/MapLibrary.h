@@ -20,6 +20,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -238,6 +239,8 @@ class MapLibrary : public QObject {
     QJsonObject m_root;           ///< 索引原样保留，改一个字段就写回，未知字段不丢
     QList<CategoryInfo> m_categories;
     QList<LibraryItem> m_items;
+    QSet<QString> m_loadedFiles;       ///< 最近一次 reload/save 时当前实例已知的条目键（不含未加载的并发新增项）
+    QSet<QString> m_loadedCategories;  ///< 最近一次 reload/save 时当前实例已知的分类 ID
 };
 
 }  // namespace maps

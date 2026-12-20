@@ -61,7 +61,12 @@ class ArchiveReader {
         Result<QByteArray> readAll(qint64 maxBytes = -1);
         Result<> skip();
         Result<> writeFile(archive* out, const QString& targetFileName = "", bool notBlock = false);
-        Result<> writeFile(archive* out, const QString& targetFileName, std::optional<QDir> root, bool notBlock = false);
+        Result<> writeFile(archive* out,
+                           const QString& targetFileName,
+                           std::optional<QDir> root,
+                           bool notBlock = false,
+                           qint64* cumulativeBytes = nullptr,
+                           qint64 maxTotalBytes = -1);
 
        private:
         int readNextHeader();

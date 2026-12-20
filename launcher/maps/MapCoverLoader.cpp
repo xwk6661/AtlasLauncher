@@ -353,11 +353,41 @@ QImage MapCoverLoader::loadFromDisk(const QString& url) const
 
 void MapCoverLoader::saveToDisk(const QString& url, const QByteArray& jpeg)
 {
-    QDir().mkpath(cacheDir());
+    const QString dirPath = cacheDir();
+    QDir().mkpath(dirPath);
     QSaveFile file(cachePath(url));
     if (file.open(QIODevice::WriteOnly)) {
         file.write(jpeg);
         file.commit();
+    }
+
+    // 抽样淘汰旧封面，避免长期浏览导致 maps/covers/ 无限膨胀
+    static int s_writesSincePrune = 0;
+    if (++s_writesSincePrune < 50)
+        return;
+    s_writesSincePrune = 0;
+
+    constexpr int kMaxCacheFiles = 2000;
+    constexpr int kTargetCacheFiles = 1500;
+    constexpr qint64 kMaxCacheBytes = 200LL * 1024 * 1024;
+    constexpr qint64 kTargetCacheBytes = 150LL * 1024 * 1024;
+
+    QDir dir(dirPath);
+    QFileInfoList entries = dir.entryInfoList({ QStringLiteral("*.jpg") }, QDir::Files, QDir::Time | QDir::Reversed);
+    qint64 totalBytes = 0;
+    for (const auto& fi : entries)
+        totalBytes += fi.size();
+    if (entries.size() <= kMaxCacheFiles && totalBytes <= kMaxCacheBytes)
+        return;
+
+    int remaining = entries.size();
+    for (const auto& fi : entries) {
+        if (remaining <= kTargetCacheFiles && totalBytes <= kTargetCacheBytes)
+            break;
+        if (QFile::remove(fi.absoluteFilePath())) {
+            --remaining;
+            totalBytes -= fi.size();
+        }
     }
 }
 
