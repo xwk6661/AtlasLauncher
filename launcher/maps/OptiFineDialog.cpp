@@ -423,6 +423,11 @@ void OptiFineDialog::onAdPage(QNetworkReply* reply, int attempt)
     QString link = match.captured(0);
     link.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
     const QUrl jarUrl(QStringLiteral("%1/%2").arg(QString::fromLatin1(OPTIFINE_HOME), link));
+    const QString queryFile = QUrlQuery(jarUrl).queryItemValue(QStringLiteral("f"), QUrl::FullyDecoded);
+    if (!jarUrl.isValid() || queryFile != m_pending.filename) {
+        fail(tr("官网页面返回的下载链接与目标文件不匹配（%1）。").arg(m_pending.filename));
+        return;
+    }
 
     setStatus(tr("官网：正在下载 %1…").arg(m_pending.filename));
     QNetworkRequest request(jarUrl);

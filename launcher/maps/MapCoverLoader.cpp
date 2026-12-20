@@ -184,6 +184,9 @@ int MapCoverLoader::clearDiskCache()
     m_lruPos.clear();
     m_bad.clear();
     m_attempts.clear();
+    m_hostModes.clear();
+    m_hostBlockedHits.clear();
+    m_hostBlockedUntil.clear();
     return removed;
 }
 
@@ -432,6 +435,10 @@ void MapCoverLoader::rememberImage(const QString& url, const QImage& image)
 void MapCoverLoader::request(const QString& url)
 {
     if (url.isEmpty() || m_queued.contains(url))
+        return;
+    const QUrl parsed(url);
+    const QString scheme = parsed.scheme().toLower();
+    if (!parsed.isValid() || (scheme != QLatin1String("http") && scheme != QLatin1String("https")))
         return;
 
     if (m_bad.contains(url)) {
@@ -810,8 +817,9 @@ void MapCoverLoader::startBrowser()
         finishBatch();
     });
 
-    connect(m_browser, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        if (error != QProcess::FailedToStart)
+    QProcess* const proc = m_browser;
+    connect(m_browser, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart || m_browser != proc)
             return;
         // 起不来也要停表：以前这里不停，45 秒后旧表会去杀下一次 startBrowser 的进程
         m_browserKiller->stop();

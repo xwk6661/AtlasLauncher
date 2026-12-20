@@ -403,15 +403,15 @@ void MapHallPage::refreshMineTab()
     addRow(linkGrid, linkCard, line++, tr("实例"),
            QStringLiteral("<b>%1</b>").arg(linked->name().toHtmlEscaped()));
     if (link.title != item.title)
-        addRow(linkGrid, linkCard, line++, tr("关联标题"), link.title);
-    addRow(linkGrid, linkCard, line++, tr("目录"), linked->instanceRoot());
+        addRow(linkGrid, linkCard, line++, tr("关联标题"), link.title.toHtmlEscaped());
+    addRow(linkGrid, linkCard, line++, tr("目录"), linked->instanceRoot().toHtmlEscaped());
 
     // ── 卡片 2：我的记录（notes.json） ──
     QGridLayout* notesGrid = nullptr;
     QWidget* notesCard = addCard(tr("我的记录"), &notesGrid);
     line = 0;
     addRow(notesGrid, notesCard, line++, tr("中文名"),
-           notes.alias.isEmpty() ? tr("（未设置）") : notes.alias);
+           notes.alias.isEmpty() ? tr("（未设置）") : notes.alias.toHtmlEscaped());
     if (notes.rating > 0) {
         const int full = std::clamp(notes.rating, 0, MapNotes::MAX_RATING) / 2;
         addRow(notesGrid, notesCard, line++, tr("我的评分"),
@@ -422,7 +422,7 @@ void MapHallPage::refreshMineTab()
         addRow(notesGrid, notesCard, line++, tr("我的评分"), tr("未评分"));
     }
     addRow(notesGrid, notesCard, line++, tr("笔记"),
-           notes.note.trimmed().isEmpty() ? tr("（空）") : notes.note.trimmed());
+           notes.note.trimmed().isEmpty() ? tr("（空）") : notes.note.trimmed().toHtmlEscaped());
 
     // ── 卡片 3：游玩记录（map.json 的 stats） ──
     QGridLayout* playGrid = nullptr;

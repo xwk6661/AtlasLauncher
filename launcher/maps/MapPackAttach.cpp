@@ -168,14 +168,33 @@ Result<QString> MapPackAttach::attach(const QString& archivePath, const QString&
     if (!FS::ensureFolderPathExists(packsDir))
         return std::unexpected{ QStringLiteral("建不了资源包目录：%1").arg(packsDir) };
 
+    const auto isSafeLeaf = [](const QString& name) -> bool {
+        if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String(".."))
+            return false;
+        if (name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\')) || name.contains(QLatin1Char(':')))
+            return false;
+        return true;
+    };
+    const QString cleanPacksRoot = QDir::cleanPath(QDir(packsDir).absolutePath());
+    const QString packsPrefix = cleanPacksRoot.endsWith(QLatin1Char('/')) ? cleanPacksRoot : cleanPacksRoot + QLatin1Char('/');
+
     if (probe.rootFolder.isEmpty()) {
-        const QString target = FS::PathCombine(packsDir, QFileInfo(archivePath).fileName());
+        const QString leaf = QFileInfo(archivePath).fileName();
+        if (!isSafeLeaf(leaf))
+            return std::unexpected{ QStringLiteral("资源包文件名不安全：%1").arg(leaf) };
+        const QString target = QDir::cleanPath(FS::PathCombine(packsDir, leaf));
+        if (!target.startsWith(packsPrefix) || QFileInfo(target).isSymLink())
+            return std::unexpected{ QStringLiteral("资源包目标路径不安全：%1").arg(QDir::toNativeSeparators(target)) };
         if (!QFileInfo::exists(target)) {
             if (!QFile::copy(archivePath, target))
                 return std::unexpected{ QStringLiteral("复制资源包失败：%1").arg(QDir::toNativeSeparators(target)) };
         }
     } else {
-        const QString target = FS::PathCombine(packsDir, probe.packId);
+        if (!isSafeLeaf(probe.packId))
+            return std::unexpected{ QStringLiteral("资源包目录名不安全：%1").arg(probe.packId) };
+        const QString target = QDir::cleanPath(FS::PathCombine(packsDir, probe.packId));
+        if (!target.startsWith(packsPrefix) || QFileInfo(target).isSymLink())
+            return std::unexpected{ QStringLiteral("资源包目标路径不安全：%1").arg(QDir::toNativeSeparators(target)) };
         if (!QFileInfo::exists(target)) {
             if (!FS::ensureFolderPathExists(target))
                 return std::unexpected{ QStringLiteral("建不了目录：%1").arg(target) };

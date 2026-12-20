@@ -319,7 +319,7 @@ void MapInstancePage::ensureHallApi()
             });
     connect(m_hall, &HallAPI::failed, this, [this](HallError, const QString& reason, const QString&) {
         if (m_aboutState != nullptr)
-            m_aboutState->setText(tr("读取这张图的简介失败：%1").arg(reason));
+            m_aboutState->setText(tr("读取这张图的简介失败：%1").arg(reason.toHtmlEscaped()));
     });
 }
 
@@ -406,7 +406,7 @@ void MapInstancePage::refreshHallTabs()
                           "不会改存档，只写一个 hall-link.json。");
         if (!suggestion.isEmpty())
             text += tr("\n本地库里有一张《%1》看着就是它，点下面的按钮即可关联。").arg(suggestion);
-        m_aboutState->setText(text);
+        m_aboutState->setText(text.toHtmlEscaped().replace(QLatin1Char('\n'), QLatin1String("<br/>")));
         setAboutFacts({});
         requestAboutCover({}, m_title->text().isEmpty() ? m_instance->name() : m_title->text());
         m_aboutLinkButton->setText(suggestion.isEmpty() ? tr("关联到 CTM 地图…") : tr("关联到《%1》").arg(suggestion));
@@ -429,7 +429,8 @@ void MapInstancePage::refreshHallTabs()
         m_aboutLinkButton->setVisible(true);
 
         m_reviewsState->setText(tr("还没关联到 CTM 地图，所以没有评论可以显示。"));
-        m_tabs->setTabText(1, tr("评论"));
+        if (const int idx = m_tabs->indexOf(m_reviewsPage); idx >= 0)
+            m_tabs->setTabText(idx, tr("评论"));
         return;
     }
 
@@ -445,7 +446,8 @@ void MapInstancePage::refreshHallTabs()
     if (!m_hall->hasLibrary()) {
         m_aboutState->setText(tr("已关联到《%1》，但本地还没有地图库（简介和评论存在库里）。\n"
                                  "打开「添加实例 → CTM 地图」点一次「下载地图库」即可。")
-                                  .arg(m_link.title));
+                                  .arg(m_link.title.toHtmlEscaped())
+                                  .replace(QLatin1Char('\n'), QLatin1String("<br/>")));
         if (m_aboutInfo != nullptr)
             setAboutFacts({});
         requestAboutCover({}, m_link.title);
@@ -453,7 +455,7 @@ void MapInstancePage::refreshHallTabs()
         return;
     }
 
-    m_aboutState->setText(tr("正在读取《%1》的简介…").arg(m_link.title));
+    m_aboutState->setText(tr("正在读取《%1》的简介…").arg(m_link.title.toHtmlEscaped()));
     setAboutFacts({});
     requestAboutCover({}, m_link.title);
     m_hall->detail(m_link.slug);

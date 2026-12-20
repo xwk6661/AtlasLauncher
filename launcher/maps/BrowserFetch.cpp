@@ -219,11 +219,13 @@ void BrowserFetch::cleanup()
 
 void BrowserFetch::abort()
 {
+    ++m_generation;
     cleanup();
 }
 
 void BrowserFetch::get(const QUrl& url, int attempts, const QMap<QString, QString>& headers)
 {
+    ++m_generation;
     purgeStaleProfilesOnce();
     cleanup();
     m_timedOut = false;
@@ -267,6 +269,7 @@ void BrowserFetch::attemptOnce(int remaining)
                                                         .arg(QCoreApplication::applicationPid())
                                                         .arg(++counter);
     QDir().mkpath(profileDir);
+    QFile::setPermissions(profileDir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     m_profileDir = profileDir;
 
     /**
@@ -405,7 +408,11 @@ go();
                                              .arg(object.value(QStringLiteral("tries")).toInt())
                                        : tr("服务端返回 HTTP %1").arg(httpStatus);
             if (remaining > 1) {
-                QTimer::singleShot(400, this, [this, remaining] { attemptOnce(remaining - 1); });
+                const quint64 gen = m_generation;
+                QTimer::singleShot(400, this, [this, remaining, gen] {
+                    if (m_generation == gen)
+                        attemptOnce(remaining - 1);
+                });
                 return;
             }
             emit finished(false, {}, reason);
@@ -420,7 +427,11 @@ go();
          */
         if (payload.trimmed() == QLatin1String("pending")) {
             if (remaining > 1) {
-                QTimer::singleShot(400, this, [this, remaining] { attemptOnce(remaining - 1); });
+                const quint64 gen = m_generation;
+                QTimer::singleShot(400, this, [this, remaining, gen] {
+                    if (m_generation == gen)
+                        attemptOnce(remaining - 1);
+                });
                 return;
             }
             emit finished(false, {},
@@ -435,7 +446,11 @@ go();
          */
         if (out.isEmpty() && remaining > 1 && m_candidateIndex + 1 < m_candidates.size()) {
             ++m_candidateIndex;
-            QTimer::singleShot(400, this, [this, remaining] { attemptOnce(remaining - 1); });
+            const quint64 gen = m_generation;
+                QTimer::singleShot(400, this, [this, remaining, gen] {
+                    if (m_generation == gen)
+                        attemptOnce(remaining - 1);
+                });
             return;
         }
 
@@ -466,7 +481,11 @@ go();
         const bool wasTimeout = m_timedOut;
         m_timedOut = false;
         if (remaining > 1 && !wasTimeout) {
-            QTimer::singleShot(400, this, [this, remaining] { attemptOnce(remaining - 1); });
+            const quint64 gen = m_generation;
+                QTimer::singleShot(400, this, [this, remaining, gen] {
+                    if (m_generation == gen)
+                        attemptOnce(remaining - 1);
+                });
             return;
         }
         emit finished(false, {}, reason);

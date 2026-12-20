@@ -251,7 +251,7 @@ Result<QStringList> extractSubDir(ArchiveReader* zip, const QString& subdir, con
                 const QString subDirFull = QDir::cleanPath(FS::PathCombine(target, sub_path));
                 // Check existing ancestors for symlink/junction escape before creating dirs
                 QString probe = subDirFull;
-                while (!probe.isEmpty() && probe.compare(cleanRoot, Qt::CaseInsensitive) != 0) {
+                while (!probe.isEmpty() && probe.compare(cleanRoot, kFsCase) != 0) {
                     const QFileInfo fi(probe);
                     if (fi.exists() && fi.isSymLink()) {
                         return std::unexpected{ QString("Extracting %1 was cancelled, because a symlink ancestor escapes %2")
@@ -320,7 +320,10 @@ Result<> extractFile(QString fileCompressed, QString file, QString target)
     auto extPtr = ArchiveWriter::createDiskWriter();
     auto ext = extPtr.get();
 
-    return f->writeFile(ext, target);
+    const QString targetRoot = QFileInfo(target).absolutePath();
+    qint64 cumulativeBytes = 0;
+    constexpr qint64 kMaxSingleExtractBytes = 4LL * 1024 * 1024 * 1024;
+    return f->writeFile(ext, target, targetRoot, false, &cumulativeBytes, kMaxSingleExtractBytes);
 }
 
 bool collectFileListRecursively(const QString& rootDir, const QString& subDir, QFileInfoList* files, FilterFileFunction excludeFilter)

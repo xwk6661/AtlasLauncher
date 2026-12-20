@@ -391,6 +391,7 @@ void MapSettingsWidget::buildHallGroup(QWidget* parent, QVBoxLayout* layout)
     hallForm->addRow(tr("数据地址"), m_hallEndpoint);
 
     m_hallAnonKey = new QLineEdit(hallBox);
+    m_hallAnonKey->setEchoMode(QLineEdit::PasswordEchoOnEdit);
     m_hallAnonKey->setPlaceholderText(tr("留空 = 用随包公开密钥"));
     m_hallAnonKey->setToolTip(tr("站方轮换 anon key 或换反代时填这里；"
                                  "也可以改数据目录下的 maps/hall-provider.override.json（免编译热修）。"));

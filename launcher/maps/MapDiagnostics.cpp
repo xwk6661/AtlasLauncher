@@ -139,32 +139,35 @@ QString readText(const QString& path)
  */
 QString maskUserPath(const QString& path)
 {
-    static const QRegularExpression winUsers(QStringLiteral("([\\\\/])(Users)([\\\\/])([^\\\\/\\s\"'<>|]+)"),
+    static const QRegularExpression winUsers(QStringLiteral("([\\\\/]+)(Users)([\\\\/]+)([^\\\\/\\s\"'<>|]+)"),
                                              QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression posixHome(QStringLiteral("([\\\\/])(home)([\\\\/])([^\\\\/\\s\"'<>|]+)"),
+    static const QRegularExpression posixHome(QStringLiteral("([\\\\/]+)(home)([\\\\/]+)([^\\\\/\\s\"'<>|]+)"),
                                               QRegularExpression::CaseInsensitiveOption);
     // 代理认证 URL: scheme://user:pass@host -> scheme://<redacted>@host
     static const QRegularExpression proxyAuth(QStringLiteral("((?:https?|socks5h?|socks4a?)://)([^/\\s:@]+:[^/\\s@]+)@"),
                                               QRegularExpression::CaseInsensitiveOption);
     // 常见凭据/令牌键（Authorization: Bearer / apikey / accessToken / token / password）
     static const QRegularExpression authHeader(
-        QStringLiteral("((?:Authorization|Proxy-Authorization)\\s*[:=]\\s*(?:Bearer|Basic)\\s+)([^\\s\"',;]+)"),
+        QStringLiteral("((?:Authorization|Proxy-Authorization)\\s*[:=]\\s*(?:Bearer|Basic|Token|Digest|ApiKey)\\s+)([^\\s\"',;]+)"),
         QRegularExpression::CaseInsensitiveOption);
     // JSON / KV / CLI 凭据：支持双引号/单引号键名、含转义引号与空格的值
     static const QRegularExpression tokenQuotedKv(
-        QStringLiteral("([\"']?(?:--)?(?:accessToken|refresh_token|access_token|apikey|api_key|x-auth-token|password|passwd|secret|client_secret)[\"']?\\s*[:=\\s]+)\"((?:\\\\.|[^\"\\\\])*)\""),
+        QStringLiteral("([\"']?(?:--)?(?:accessToken|refresh_token|access_token|clientToken|session_id|apikey|api_key|x-api-key|cf_api_key|x-auth-token|password|passwd|secret|client_secret|user_email|email)[\"']?\\s*[:=\\s]+)\"((?:\\\\.|[^\"\\\\])*)\""),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression tokenSingleQuotedKv(
-        QStringLiteral("([\"']?(?:--)?(?:accessToken|refresh_token|access_token|apikey|api_key|x-auth-token|password|passwd|secret|client_secret)[\"']?\\s*[:=\\s]+)'((?:\\\\.|[^'\\\\])*)'"),
+        QStringLiteral("([\"']?(?:--)?(?:accessToken|refresh_token|access_token|clientToken|session_id|apikey|api_key|x-api-key|cf_api_key|x-auth-token|password|passwd|secret|client_secret|user_email|email)[\"']?\\s*[:=\\s]+)'((?:\\\\.|[^'\\\\])*)'"),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression tokenStrictQuotedKv(
-        QStringLiteral("([\"']?token[\"']?\\s*[:=]\\s*)\"((?:\\\\.|[^\"\\\\])*)\""),
+        QStringLiteral("([\"']?(?:token|session)[\"']?\\s*[:=]\\s*)\"((?:\\\\.|[^\"\\\\])*)\""),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression tokenStrictSingleQuotedKv(
-        QStringLiteral("([\"']?token[\"']?\\s*[:=]\\s*)'((?:\\\\.|[^'\\\\])*)'"),
+        QStringLiteral("([\"']?(?:token|session)[\"']?\\s*[:=]\\s*)'((?:\\\\.|[^'\\\\])*)'"),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression tokenKv(
-        QStringLiteral("([\"']?(?:--)?(?:accessToken|refresh_token|access_token|apikey|api_key|x-auth-token|password|passwd|secret|client_secret)[\"']?\\s*[:=\\s]+)([^\\s\"',;&\\]\\}]+)"),
+        QStringLiteral("([\"']?(?:--)?(?:accessToken|refresh_token|access_token|clientToken|session_id|apikey|api_key|x-api-key|cf_api_key|x-auth-token|password|passwd|secret|client_secret|user_email|email)[\"']?\\s*[:=\\s]+)([^\\s\"',;&\\]\\}]+)"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression jvmPropSecret(
+        QStringLiteral("(-D[^\\s=]*(?:password|passwd|token|secret|apikey|api_key)[^\\s=]*=)([^\\s\"',;]+)"),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression tokenStrictKv(
         QStringLiteral("([\"']?token[\"']?\\s*[:=]\\s*)([^\\s\"',;&\\]\\}]+)"),
@@ -190,6 +193,7 @@ QString maskUserPath(const QString& path)
     masked.replace(tokenStrictSingleQuotedKv, QStringLiteral("\\1'<redacted>'"));
     masked.replace(tokenKv, QStringLiteral("\\1<redacted>"));
     masked.replace(tokenStrictKv, QStringLiteral("\\1<redacted>"));
+    masked.replace(jvmPropSecret, QStringLiteral("\\1<redacted>"));
     masked.replace(playerCliFlag, QStringLiteral("\\1<redacted>"));
     masked.replace(bareJwt, QStringLiteral("<redacted-jwt>"));
     return masked;
@@ -426,7 +430,7 @@ QString buildReport(const MapDiagnostics::Input& input, const MapDiagnostics::Pl
 
     out << "\n== 实例（" << input.instanceRoots.size() << " 个目录，其中地图实例 " << instances.mapCount << " 个）==\n";
     for (const InstanceFacts& facts : instances.facts) {
-        out << "- " << facts.dir << " ｜ " << facts.name << " ｜ " << (facts.isMap ? "地图" : "普通") << " ｜ "
+        out << "- " << maskUserPath(facts.dir) << " ｜ " << maskUserPath(facts.name) << " ｜ " << (facts.isMap ? "地图" : "普通") << " ｜ "
             << (facts.mcVersion.isEmpty() ? QStringLiteral("版本未知") : facts.mcVersion) << " ｜ " << facts.loader;
         if (facts.isMap) {
             out << " ｜ " << facts.worlds << " 个存档";
