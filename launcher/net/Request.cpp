@@ -1444,7 +1444,7 @@ void Request::onChunkFinished(int index, QNetworkReply* reply)
                     secs = parsed;
             }
             if (secs > 0)
-                retryDelayMs = static_cast<int>(qBound<int64_t>(1, secs, 60) * 1000);
+                retryDelayMs = static_cast<int>(std::clamp<int64_t>(secs, 1, 60) * 1000);
         }
         m_parallelRetries = MAX_PARALLEL_RETRIES;
         failParallelAndFallBack(retryDelayMs);

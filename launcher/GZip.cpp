@@ -82,7 +82,7 @@ bool GZip::unzip(const QByteArray& compressedBytes, QByteArray& uncompressedByte
 
         const qsizetype remaining = uncompLength - static_cast<qsizetype>(strm.total_out);
         strm.next_out = reinterpret_cast<Bytef*>(uncompressedBytes.data() + strm.total_out);
-        strm.avail_out = static_cast<uInt>(qMin<qsizetype>(remaining, std::numeric_limits<uInt>::max()));
+        strm.avail_out = static_cast<uInt>(qMin(remaining, static_cast<qsizetype>(std::numeric_limits<uInt>::max())));
 
         // Inflate another chunk.
         err = inflate(&strm, Z_SYNC_FLUSH);
