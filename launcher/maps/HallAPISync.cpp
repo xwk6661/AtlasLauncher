@@ -746,8 +746,10 @@ void HallAPI::facets()
         QMetaObject::invokeMethod(this, [this, facets] { emit facetsDone(facets); }, Qt::QueuedConnection);
         return;
     }
-    if (isSyncRequest())
+    if (isSyncRequest()) {
+        QMetaObject::invokeMethod(this, [this] { emit facetsDone({}); }, Qt::QueuedConnection);
         return;
+    }
     m_kind = Request::Facets;
 
     get(HallQueryBuilder::facets(m_endpoint));

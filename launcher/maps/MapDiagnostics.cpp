@@ -152,25 +152,25 @@ QString maskUserPath(const QString& path)
         QRegularExpression::CaseInsensitiveOption);
     // JSON / KV / CLI 凭据：支持双引号/单引号键名、含转义引号与空格的值
     static const QRegularExpression tokenQuotedKv(
-        QStringLiteral("([\"']?(?:--)?(?:accessToken|refresh_token|access_token|clientToken|session_id|apikey|api_key|x-api-key|cf_api_key|x-auth-token|password|passwd|secret|client_secret|user_email|email)[\"']?\\s*[:=\\s]+)\"((?:\\\\.|[^\"\\\\])*)\""),
+        QStringLiteral("([\"']?(?:--)?(?:accessToken|refresh_token|access_token|apikey|api_key|x-api-key|cf_api_key|x-auth-token|password|passwd|secret|client_secret)[\"']?\\s*[:=\\s]+)\"((?:\\\\.|[^\"\\\\])*)\""),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression tokenSingleQuotedKv(
-        QStringLiteral("([\"']?(?:--)?(?:accessToken|refresh_token|access_token|clientToken|session_id|apikey|api_key|x-api-key|cf_api_key|x-auth-token|password|passwd|secret|client_secret|user_email|email)[\"']?\\s*[:=\\s]+)'((?:\\\\.|[^'\\\\])*)'"),
+        QStringLiteral("([\"']?(?:--)?(?:accessToken|refresh_token|access_token|apikey|api_key|x-api-key|cf_api_key|x-auth-token|password|passwd|secret|client_secret)[\"']?\\s*[:=\\s]+)'((?:\\\\.|[^'\\\\])*)'"),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression tokenStrictQuotedKv(
-        QStringLiteral("([\"']?(?:token|session)[\"']?\\s*[:=]\\s*)\"((?:\\\\.|[^\"\\\\])*)\""),
+        QStringLiteral("([\"']?(?:token|session|session_id|clientToken|user_email|email)[\"']?\\s*[:=]\\s*)\"((?:\\\\.|[^\"\\\\])*)\""),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression tokenStrictSingleQuotedKv(
-        QStringLiteral("([\"']?(?:token|session)[\"']?\\s*[:=]\\s*)'((?:\\\\.|[^'\\\\])*)'"),
+        QStringLiteral("([\"']?(?:token|session|session_id|clientToken|user_email|email)[\"']?\\s*[:=]\\s*)'((?:\\\\.|[^'\\\\])*)'"),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression tokenKv(
-        QStringLiteral("([\"']?(?:--)?(?:accessToken|refresh_token|access_token|clientToken|session_id|apikey|api_key|x-api-key|cf_api_key|x-auth-token|password|passwd|secret|client_secret|user_email|email)[\"']?\\s*[:=\\s]+)([^\\s\"',;&\\]\\}]+)"),
+        QStringLiteral("([\"']?(?:--)?(?:accessToken|refresh_token|access_token|apikey|api_key|x-api-key|cf_api_key|x-auth-token|password|passwd|secret|client_secret)[\"']?\\s*[:=\\s]+)([^\\s\"',;&\\]\\}]+)"),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression jvmPropSecret(
         QStringLiteral("(-D[^\\s=]*(?:password|passwd|token|secret|apikey|api_key)[^\\s=]*=)([^\\s\"',;]+)"),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression tokenStrictKv(
-        QStringLiteral("([\"']?token[\"']?\\s*[:=]\\s*)([^\\s\"',;&\\]\\}]+)"),
+        QStringLiteral("([\"']?(?:token|session|session_id|clientToken|user_email|email)[\"']?\\s*[:=]\\s*)([^\\s\"',;&\\]\\}]+)"),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression cookieHeader(
         QStringLiteral("((?:Set-)?Cookie\\s*:\\s*)([^\\r\\n]+)"),

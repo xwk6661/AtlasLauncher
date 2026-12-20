@@ -389,7 +389,7 @@ AgentBootstrap::ArgsResult AgentBootstrap::buildAgentArgs(const AgentSymbolTable
     const auto jvmSafeFilePath = [](const QString& filePath) -> QString {
         const QFileInfo fi(filePath);
         const QString parentShort = agentPathForJvm(fi.absolutePath());
-        return QDir(parentShort).filePath(fi.fileName());
+        return QDir::toNativeSeparators(QDir(parentShort).filePath(fi.fileName()));
     };
     if (!options.agentLogPath.isEmpty()) {
         parts << QStringLiteral("log=%1").arg(escapeAgentValue(jvmSafeFilePath(options.agentLogPath)));
@@ -533,8 +533,8 @@ AgentBootstrap::Event AgentBootstrap::parseEvent(const QString& line, int* saveS
 {
     if (line.contains(QLatin1String("[CHAT]")))
         return Event::Unknown;
-    const QString trimmed = line.trimmed();
-    if (!trimmed.startsWith(QLatin1String(AGENT_MARKER)))
+    static const QRegularExpression markerRe(QStringLiteral("(?:^|\\[STDOUT\\]:\\s*)\\[mcml-agent\\]"));
+    if (!markerRe.match(line.trimmed()).hasMatch())
         return Event::Unknown;
 
     if (line.contains(QLatin1String("EXIT_SAFE")))

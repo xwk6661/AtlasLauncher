@@ -1837,7 +1837,10 @@ auto Request::abort() -> bool
     abortParallel();
     m_state = State::AbortedByUser;
     if (m_reply && !m_reply->isFinished()) {
-        disconnect(m_reply.get(), nullptr, this, nullptr);
+        disconnect(m_reply.get(), &QNetworkReply::errorOccurred, this, nullptr);
+        disconnect(m_reply.get(), &QNetworkReply::readyRead, this, nullptr);
+        disconnect(m_reply.get(), &QNetworkReply::metaDataChanged, this, nullptr);
+        disconnect(m_reply.get(), &QNetworkReply::downloadProgress, this, nullptr);
         m_reply->abort();
     } else {
         emit aborted();

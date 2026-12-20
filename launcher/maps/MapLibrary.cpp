@@ -922,9 +922,6 @@ bool MapLibrary::saveIndex()
             if (!cat.id.isEmpty())
                 m_loadedCategories.insert(cat.id);
         }
-    } else {
-        // 保存失败（锁超时/磁盘满/索引损坏拒写）时重新与磁盘同步，避免内存与磁盘长期分叉
-        reload();
     }
     return ok;
 }

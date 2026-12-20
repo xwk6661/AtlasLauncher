@@ -168,6 +168,7 @@ QWidget* MapInstancePage::buildAboutPage()
     QVBoxLayout* descBody = nullptr;
     m_aboutLayout->addWidget(ui::makeCard(m_aboutPage, QString(), &descBody));
     m_aboutState = new QLabel(m_aboutPage);
+    m_aboutState->setTextFormat(Qt::RichText);
     m_aboutState->setWordWrap(true);
     m_aboutState->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     m_aboutState->setTextInteractionFlags(Qt::TextSelectableByMouse);

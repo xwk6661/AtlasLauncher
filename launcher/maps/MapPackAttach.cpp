@@ -175,15 +175,21 @@ Result<QString> MapPackAttach::attach(const QString& archivePath, const QString&
             return false;
         return true;
     };
-    const QString cleanPacksRoot = QDir::cleanPath(QDir(packsDir).absolutePath());
+    const QDir packsDirObj(packsDir);
+    const QString cleanPacksRoot = QDir::cleanPath(packsDirObj.absolutePath());
     const QString packsPrefix = cleanPacksRoot.endsWith(QLatin1Char('/')) ? cleanPacksRoot : cleanPacksRoot + QLatin1Char('/');
+#ifdef Q_OS_WIN
+    constexpr Qt::CaseSensitivity kFsCase = Qt::CaseInsensitive;
+#else
+    constexpr Qt::CaseSensitivity kFsCase = Qt::CaseSensitive;
+#endif
 
     if (probe.rootFolder.isEmpty()) {
         const QString leaf = QFileInfo(archivePath).fileName();
         if (!isSafeLeaf(leaf))
             return std::unexpected{ QStringLiteral("资源包文件名不安全：%1").arg(leaf) };
-        const QString target = QDir::cleanPath(FS::PathCombine(packsDir, leaf));
-        if (!target.startsWith(packsPrefix) || QFileInfo(target).isSymLink())
+        const QString target = QDir::cleanPath(packsDirObj.absoluteFilePath(leaf));
+        if (!target.startsWith(packsPrefix, kFsCase) || QFileInfo(target).isSymLink())
             return std::unexpected{ QStringLiteral("资源包目标路径不安全：%1").arg(QDir::toNativeSeparators(target)) };
         if (!QFileInfo::exists(target)) {
             if (!QFile::copy(archivePath, target))
@@ -192,8 +198,8 @@ Result<QString> MapPackAttach::attach(const QString& archivePath, const QString&
     } else {
         if (!isSafeLeaf(probe.packId))
             return std::unexpected{ QStringLiteral("资源包目录名不安全：%1").arg(probe.packId) };
-        const QString target = QDir::cleanPath(FS::PathCombine(packsDir, probe.packId));
-        if (!target.startsWith(packsPrefix) || QFileInfo(target).isSymLink())
+        const QString target = QDir::cleanPath(packsDirObj.absoluteFilePath(probe.packId));
+        if (!target.startsWith(packsPrefix, kFsCase) || QFileInfo(target).isSymLink())
             return std::unexpected{ QStringLiteral("资源包目标路径不安全：%1").arg(QDir::toNativeSeparators(target)) };
         if (!QFileInfo::exists(target)) {
             if (!FS::ensureFolderPathExists(target))

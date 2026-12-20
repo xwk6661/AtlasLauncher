@@ -22,6 +22,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QSizePolicy>
+#include <QTextDocument>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -97,7 +98,7 @@ QWidget* makeReviewCard(QWidget* parent, const HallReview& review, QLabel** name
     // 导致宽窗口下 QScrollArea 底部出现大面积空白
     body->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     if (clipped) {
-        body->setToolTip(bodyText.toHtmlEscaped());
+        body->setToolTip(Qt::convertFromPlainText(bodyText));
         body->setCursor(Qt::WhatsThisCursor);
     }
     layout->addWidget(body);

@@ -392,7 +392,9 @@ class MapDiagnosticsTest : public QObject {
             "{'refresh_token': 'single_quoted_tok'}\n"
             "Cookie: session=cookie_val_xyz\n"
             "JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMTIzIn0.sig_secret_999\n"
-            "Args: --username StevePlayer --uuid=1234567890abcdef\n");
+            "Args: --username StevePlayer --uuid=1234567890abcdef -Dhttp.proxyPassword=jvm_pass_777\n"
+            "{\"path\": \"C:\\\\Users\\\\alice\\\\game\", \"session\": \"sess_tok_888\", \"email\": \"alice@example.com\"}\n"
+            "Note: email address formatting ok\n");
         logFile.close();
 
         maps::MapDiagnostics::Input input;
@@ -414,6 +416,10 @@ class MapDiagnosticsTest : public QObject {
         QVERIFY(!logText.contains(QStringLiteral("sig_secret_999")));
         QVERIFY(!logText.contains(QStringLiteral("StevePlayer")));
         QVERIFY(!logText.contains(QStringLiteral("1234567890abcdef")));
+        QVERIFY(!logText.contains(QStringLiteral("jvm_pass_777")));
+        QVERIFY(!logText.contains(QStringLiteral("alice")));
+        QVERIFY(!logText.contains(QStringLiteral("sess_tok_888")));
+        QVERIFY(logText.contains(QStringLiteral("email address formatting ok")));
         QVERIFY(logText.contains(QStringLiteral("<redacted>")));
         QVERIFY(logText.contains(QStringLiteral("<redacted-jwt>")));
     }

@@ -337,9 +337,11 @@ void MapHallPage::refreshMineTab()
             *gridOut = grid;
         return card;
     };
-    const auto addRow = [](QGridLayout* grid, QWidget* parent, int row, const QString& key, const QString& value) {
+    const auto addRow = [](QGridLayout* grid, QWidget* parent, int row, const QString& key, const QString& value,
+                           bool richText = false) {
         grid->addWidget(ui::makeKeyLabel(key, parent), row, 0, Qt::AlignTop);
         auto* label = new QLabel(value, parent);
+        label->setTextFormat(richText ? Qt::RichText : Qt::PlainText);
         label->setWordWrap(true);
         label->setTextInteractionFlags(Qt::TextSelectableByMouse);
         grid->addWidget(label, row, 1);
@@ -401,17 +403,17 @@ void MapHallPage::refreshMineTab()
     QWidget* linkCard = addCard(tr("关联实例"), &linkGrid);
     int line = 0;
     addRow(linkGrid, linkCard, line++, tr("实例"),
-           QStringLiteral("<b>%1</b>").arg(linked->name().toHtmlEscaped()));
+           QStringLiteral("<b>%1</b>").arg(linked->name().toHtmlEscaped()), true);
     if (link.title != item.title)
-        addRow(linkGrid, linkCard, line++, tr("关联标题"), link.title.toHtmlEscaped());
-    addRow(linkGrid, linkCard, line++, tr("目录"), linked->instanceRoot().toHtmlEscaped());
+        addRow(linkGrid, linkCard, line++, tr("关联标题"), link.title);
+    addRow(linkGrid, linkCard, line++, tr("目录"), linked->instanceRoot());
 
     // ── 卡片 2：我的记录（notes.json） ──
     QGridLayout* notesGrid = nullptr;
     QWidget* notesCard = addCard(tr("我的记录"), &notesGrid);
     line = 0;
     addRow(notesGrid, notesCard, line++, tr("中文名"),
-           notes.alias.isEmpty() ? tr("（未设置）") : notes.alias.toHtmlEscaped());
+           notes.alias.isEmpty() ? tr("（未设置）") : notes.alias);
     if (notes.rating > 0) {
         const int full = std::clamp(notes.rating, 0, MapNotes::MAX_RATING) / 2;
         addRow(notesGrid, notesCard, line++, tr("我的评分"),
@@ -422,7 +424,7 @@ void MapHallPage::refreshMineTab()
         addRow(notesGrid, notesCard, line++, tr("我的评分"), tr("未评分"));
     }
     addRow(notesGrid, notesCard, line++, tr("笔记"),
-           notes.note.trimmed().isEmpty() ? tr("（空）") : notes.note.trimmed().toHtmlEscaped());
+           notes.note.trimmed().isEmpty() ? tr("（空）") : notes.note.trimmed());
 
     // ── 卡片 3：游玩记录（map.json 的 stats） ──
     QGridLayout* playGrid = nullptr;

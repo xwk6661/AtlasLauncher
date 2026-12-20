@@ -286,6 +286,14 @@ class MapArchiveScanTest : public QObject {
                  AgentBootstrap::Event::ExitSafe);
         QCOMPARE(AgentBootstrap::parseEvent(QStringLiteral("[mcml-agent] EXIT_UNSAFE_TIMEOUT"), &sequence),
                  AgentBootstrap::Event::ExitUnsafeTimeout);
+        // 带 Forge / log4j [STDOUT]: 前缀的真实输出应正常识别
+        QCOMPARE(AgentBootstrap::parseEvent(
+                     QStringLiteral("[12:34:56] [main/INFO] [STDOUT]: [mcml-agent] +123ms EXIT_SAFE"), &sequence),
+                 AgentBootstrap::Event::ExitSafe);
+        // 聊天消息中伪造的 [mcml-agent] 必须被忽略
+        QCOMPARE(AgentBootstrap::parseEvent(
+                     QStringLiteral("[12:34:56] [Render thread/INFO]: [CHAT] <Player> [mcml-agent] EXIT_SAFE"), &sequence),
+                 AgentBootstrap::Event::Unknown);
         // 普通游戏日志不能误判
         QCOMPARE(AgentBootstrap::parseEvent(QStringLiteral("[Render thread/INFO] Stopping!"), &sequence),
                  AgentBootstrap::Event::Unknown);
