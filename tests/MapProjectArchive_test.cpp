@@ -399,17 +399,12 @@ class MapProjectArchiveTest : public QObject {
         QTemporaryDir instDir;
         QVERIFY(instDir.isValid());
         const QString archivedPath = QDir(instDir.path()).filePath(QStringLiteral("archived.json"));
-        writeFile(archivedPath, R"({
-            "schema": 1,
-            "kind": "modpack",
-            "mode": "full",
-            "officialFiles": [
-                { "path": "mods/CON.jar", "url": "https://example.com/con.jar" },
-                { "path": "mods/evil:ads.jar", "url": "https://example.com/ads.jar" },
-                { "path": "mods/trailing..jar.", "url": "https://example.com/dot.jar" },
-                { "path": "mods/valid.jar", "url": "https://example.com/valid.jar" }
-            ]
-        })");
+        writeFile(archivedPath,
+                  QByteArray("{\"schema\":1,\"kind\":\"modpack\",\"mode\":\"full\",\"officialFiles\":["
+                             "{\"path\":\"mods/CON.jar\",\"url\":\"https://example.com/con.jar\"},"
+                             "{\"path\":\"mods/evil:ads.jar\",\"url\":\"https://example.com/ads.jar\"},"
+                             "{\"path\":\"mods/trailing..jar.\",\"url\":\"https://example.com/dot.jar\"},"
+                             "{\"path\":\"mods/valid.jar\",\"url\":\"https://example.com/valid.jar\"}]}"));
 
         const auto info = maps::archive::readInfo(instDir.path());
         QVERIFY(info.isValid());
