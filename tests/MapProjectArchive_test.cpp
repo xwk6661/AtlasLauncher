@@ -412,7 +412,7 @@ class MapProjectArchiveTest : public QObject {
         })");
 
         const auto info = maps::archive::readInfo(instDir.path());
-        QVERIFY(info.archived);
+        QVERIFY(info.isValid());
         QCOMPARE(info.officialFiles.size(), 1);
         QCOMPARE(info.officialFiles.first().path, QStringLiteral("mods/valid.jar"));
     }
