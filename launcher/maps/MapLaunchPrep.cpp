@@ -205,6 +205,13 @@ MapLaunchPrep::Plan MapLaunchPrep::plan(MinecraftInstance* instance, const MapMe
         return plan;
     }
 
+    if (DataVersionTable::supportsQuickPlay(meta.version.mcVersion)) {
+        plan.track = Track::Plain;
+        plan.reason = QStringLiteral("该实例的 %1 元数据未声明 quickPlay 特性，且不适用旧版 Agent，将从主菜单启动")
+                          .arg(meta.version.mcVersion);
+        plan.warnings.append(plan.reason);
+        return plan;
+    }
     if (!AgentBootstrap::hasSymbols(meta.version.mcVersion)) {
         plan.track = Track::Plain;
         plan.reason = QStringLiteral("该版本（%1）没有离线符号表，将停在主菜单，请手动选择存档")

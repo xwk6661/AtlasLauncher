@@ -179,11 +179,12 @@ final class Injection implements ClassFileTransformer {
                 public MethodVisitor visitMethod(int access, String name, String desc,
                                                  String signature, String[] exceptions) {
                     MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions);
-                    boolean match = (name.equals(menuMethod) && desc.equals(menuDesc))
-                            || (name.equals(menuMethod) && desc.equals("()V"))
+                    boolean hasExplicitMenu = menuMethod != null && !menuMethod.isEmpty();
+                    boolean match = (hasExplicitMenu && name.equals(menuMethod) && desc.equals(menuDesc))
+                            || (hasExplicitMenu && name.equals(menuMethod) && desc.equals("()V"))
                             || (name.equals("func_73866_w_") && desc.equals("()V"))
                             || (name.equals("initGui") && desc.equals("()V"))
-                            || (name.equals("init") && desc.equals("()V"));
+                            || (!hasExplicitMenu && name.equals("init") && desc.equals("()V"));
                     if (!match) return mv;
                     patched[0] = true;
                     return new MethodVisitor(Opcodes.ASM9, mv) {

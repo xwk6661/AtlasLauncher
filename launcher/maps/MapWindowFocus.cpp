@@ -94,9 +94,8 @@ void giveForeground(HWND hwnd)
     const HWND foreground = GetForegroundWindow();
     const DWORD foregroundThread = foreground != nullptr ? GetWindowThreadProcessId(foreground, nullptr) : 0;
     const DWORD ourThread = GetCurrentThreadId();
-    const bool attached = foregroundThread != 0 && foregroundThread != ourThread;
-    if (attached)
-        AttachThreadInput(ourThread, foregroundThread, TRUE);
+    const bool attached = (foregroundThread != 0 && foregroundThread != ourThread)
+                          && (AttachThreadInput(ourThread, foregroundThread, TRUE) != 0);
 
     ShowWindow(hwnd, SW_SHOW);
     BringWindowToTop(hwnd);
