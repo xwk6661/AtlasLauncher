@@ -600,6 +600,7 @@ void Request::handleAutoRetry(int64_t delay)
     if (delay > 60 || m_retryCount > 4) {
         /* 1 minute is too long to wait for retry, fail for now */
         m_state = State::Failed;
+        m_rateLimitFailed = true;
         auto retryAfter = QDateTime::currentDateTime().addSecs(delay);
         emitFailed(tr("Request Rate Limited for %n second(s): Retry After %1", "seconds", static_cast<int>(delay))
                        .arg(retryAfter.toLocalTime().toString(QLocale::system().dateTimeFormat(QLocale::ShortFormat))));
@@ -1690,9 +1691,9 @@ void Request::downloadFinished()
         return;
     }
     if (m_state == State::Failed) {
-        // handleAutoRetry() 在 429 超限时可能已经在 downloadError() 里调用过 emitFailed()，
+        // handleAutoRetry() 在 429 超限时已经在 downloadError() 里调用过 emitFailed()，
         // 这里不可重复发射 failed/finished 终态信号
-        if (isFinished())
+        if (m_rateLimitFailed)
             return;
         if (tryNetworkRetry(m_reply->error()))
             return;

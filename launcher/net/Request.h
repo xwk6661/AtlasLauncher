@@ -430,6 +430,7 @@ class Request : public Task {
     std::vector<std::unique_ptr<Net::HeaderProxy>> m_headerProxies;
 
     int m_retryCount = 0;
+    bool m_rateLimitFailed = false;
     QTimer m_retryTimer;
 
     /// 本轮请求的起点（302 之前的地址）。重试必须回到这里，镜像才会重新挑节点
