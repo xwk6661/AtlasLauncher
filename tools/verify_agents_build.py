@@ -207,12 +207,31 @@ def compare_with_bundled(name: str, built: Path, bundled: Path) -> None:
                 f"source={built_mf.get(key)!r}, bundled={bundled_mf.get(key)!r}"
             )
 
-    print(f"[OK] {name}: compiled {len(built_own)} agent classes, matches bundled JAR ({bundled.stat().st_size:,} bytes)")
+    # 对比每个 Agent 类的字节码反汇编（javap -p -c），防止源码与随包 JAR 内容漂移
+    if shutil.which("javap"):
+        for cls in sorted(built_own):
+            class_name = cls[:-len(".class")].replace("/", ".")
+            built_dis = subprocess.run(
+                ["javap", "-p", "-c", "-cp", str(built), class_name],
+                check=True, capture_output=True, text=True
+            ).stdout
+            bundled_dis = subprocess.run(
+                ["javap", "-p", "-c", "-cp", str(bundled), class_name],
+                check=True, capture_output=True, text=True
+            ).stdout
+            if built_dis != bundled_dis:
+                raise SystemExit(
+                    f"[FAIL] {name} bytecode drift detected in {class_name}! "
+                    f"Rebuild bundled JAR via: python tools/verify_agents_build.py --update-bundled"
+                )
+
+    print(f"[OK] {name}: compiled {len(built_own)} agent classes, bytecode matches bundled JAR ({bundled.stat().st_size:,} bytes)")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify Java agent source builds and matches bundled JARs.")
     parser.add_argument("--asm-dir", type=Path, default=ROOT / ".tmp-asm", help="Directory to cache ASM jars")
+    parser.add_argument("--update-bundled", action="store_true", help="Copy freshly built agent JARs into launcher/resources/maps/agents/")
     args = parser.parse_args()
 
     if not shutil.which("javac") or not shutil.which("jar"):
@@ -224,6 +243,11 @@ def main() -> int:
         tmp_path = Path(tmp)
         qb_jar = build_quickboot(asm, tmp_path)
         is_jar = build_introskip(asm, tmp_path)
+        if args.update_bundled:
+            AGENTS_DIR.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(qb_jar, AGENTS_DIR / "quickboot.jar")
+            shutil.copy2(is_jar, AGENTS_DIR / "introskip.jar")
+            print(f"[UPDATED] copied freshly built quickboot.jar & introskip.jar into {AGENTS_DIR}")
         compare_with_bundled("quickboot.jar", qb_jar, AGENTS_DIR / "quickboot.jar")
         compare_with_bundled("introskip.jar", is_jar, AGENTS_DIR / "introskip.jar")
         run_introskip_selftest(is_jar, tmp_path)

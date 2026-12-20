@@ -14,7 +14,8 @@ public final class Config {
         for (String part : args.split(",")) {
             int eq = part.indexOf('=');
             if (eq <= 0) continue;
-            c.values.put(part.substring(0, eq).trim(), part.substring(eq + 1).trim());
+            String val = part.substring(eq + 1).trim().replace("%2C", ",").replace("%2c", ",").replace("%25", "%");
+            c.values.put(part.substring(0, eq).trim(), val);
         }
         return c;
     }

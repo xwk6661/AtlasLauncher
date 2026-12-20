@@ -195,6 +195,7 @@ class MapArchiveScanTest : public QObject {
         const QString p2 = FS::PathCombine(dir.path(), "meta.json.part-4f2a");
         const QString p3 = FS::PathCombine(dir.path(), "active.part");
         const QString p4 = FS::PathCombine(dir.path(), "stale.part");
+        const QString p5 = FS::PathCombine(dir.path(), "my-map.part-1.zip");
 
         QFile f1(p1);
         QVERIFY(f1.open(QIODevice::WriteOnly));
@@ -216,6 +217,11 @@ class MapArchiveScanTest : public QObject {
         f4.write("stale");
         f4.close();
 
+        QFile f5(p5);
+        QVERIFY(f5.open(QIODevice::WriteOnly));
+        f5.write("user-file");
+        f5.close();
+
         // 重新打开并设 stale.part 的修改时间为 5 天前
         QVERIFY(f4.open(QIODevice::ReadWrite));
         QVERIFY(f4.setFileTime(QDateTime::currentDateTime().addDays(-5), QFileDevice::FileModificationTime));
@@ -223,6 +229,7 @@ class MapArchiveScanTest : public QObject {
 
         const auto stats = MapDiskCleanup::cleanDirectoryTree(dir.path(), 3);
         QCOMPARE(stats.removedParallelPartFiles, 2);  // p1 and p2
+        QVERIFY(QFileInfo::exists(p5));  // 用户合法文件 my-map.part-1.zip 不可被误删
         QCOMPARE(stats.removedStalePartFiles, 1);     // p4
         QVERIFY(!QFile::exists(p1));
         QVERIFY(!QFile::exists(p2));

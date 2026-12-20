@@ -290,7 +290,7 @@ final class Injection implements ClassFileTransformer {
                         || (name.equals("func_71267_a") && desc.equals("(Z)V"))
                         || (name.equals("saveAllWorlds") && desc.equals("(Z)V"))
                         || (name.equals("saveAllChunks") && desc.equals(saveDesc))
-                        || (desc.equals("(Z)V") && (name.equals("a") || name.startsWith("func_")))
+                        || (desc.equals("(Z)V") && name.equals("a"))
                     );
                     if (matchSave) {
                         savePatched[0] = true;
@@ -309,7 +309,7 @@ final class Injection implements ClassFileTransformer {
                         (name.equals(stopMethod) && desc.equals(stopDesc))
                         || (name.equals("func_71260_j") && desc.equals("()V"))
                         || (name.equals("stopServer") && desc.equals("()V"))
-                        || (desc.equals("()V") && (name.equals("u") || name.equals("t") || name.startsWith("func_71260")))
+                        || (desc.equals("()V") && (name.equals("u") || name.equals("t")))
                     );
                     if (matchStop) {
                         stopPatched[0] = true;

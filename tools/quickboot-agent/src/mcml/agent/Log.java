@@ -1,7 +1,10 @@
 package mcml.agent;
 
-import java.io.FileWriter;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 
@@ -14,7 +17,7 @@ import java.util.Date;
 public final class Log {
 
     private static final SimpleDateFormat FMT = new SimpleDateFormat("HH:mm:ss.SSS");
-    private static FileWriter file;
+    private static Writer file;
     private static boolean openAttempted = false;
     private static long t0 = System.currentTimeMillis();
 
@@ -30,7 +33,7 @@ public final class Log {
     public static synchronized void open(String path) {
         openAttempted = true;
         try {
-            file = new FileWriter(path, true);
+            file = new OutputStreamWriter(new FileOutputStream(path, true), StandardCharsets.UTF_8);
         } catch (IOException e) {
             System.out.println("[mcml-agent] 无法写入日志文件 " + path + ": " + e);
         }

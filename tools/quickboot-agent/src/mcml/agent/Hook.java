@@ -354,21 +354,21 @@ public final class Hook {
             }
         } catch (Throwable ignored) {}
 
-        // 3. 反射调用 Runtime.halt（绕过字节码重写）
+        // 3. 优先走 System.exit 让 JVM Shutdown Hook（日志/模组配置刷盘）有机会执行
+        try {
+            System.exit(status);
+        } catch (Throwable ignored) {}
+
+        // 4. 若 System.exit 被 SecurityManager 拦截，再回落到 Runtime.halt
         try {
             Method haltMethod = Runtime.class.getMethod("halt", int.class);
             haltMethod.setAccessible(true);
             haltMethod.invoke(Runtime.getRuntime(), status);
         } catch (Throwable ignored) {}
 
-        // 4. 直接 Runtime.halt
+        // 5. 直接 Runtime.halt 最终兜底
         try {
             Runtime.getRuntime().halt(status);
-        } catch (Throwable ignored) {}
-
-        // 5. System.exit
-        try {
-            System.exit(status);
         } catch (Throwable ignored) {}
     }
 
@@ -519,16 +519,9 @@ public final class Hook {
                             target = m;
                             break;
                         }
+                        continue;
                     }
                     if (plausibleEntry(ps)) {
-                        target = m;
-                        break;
-                    }
-                }
-            }
-            if (target == null) {
-                for (Method m : all) {
-                    if (plausibleEntry(m.getParameterTypes())) {
                         target = m;
                         break;
                     }

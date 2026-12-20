@@ -52,11 +52,23 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: 校验文档、索引、符号表与词表
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 缓存 ASM 依赖（供 Agent 源码编译校验）
+        uses: actions/cache@v4
+        with:
+          path: .tmp-asm
+          key: asm-9.7.1
+
+      - name: 校验文档、索引、符号表、Agent 字节码与词表
         run: |
           python tools/docs_check.py
           python tools/changelog_index.py --check
           python tools/validate_agents.py
+          python tools/verify_agents_build.py --asm-dir .tmp-asm
           python tools/i18n_extract.py --check
 
   build-and-release-win64:

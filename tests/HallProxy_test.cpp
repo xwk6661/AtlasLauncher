@@ -82,6 +82,23 @@ class HallProxyTest : public QObject {
         QCOMPARE(asyncInfo.proxy.type(), QNetworkProxy::NoProxy);
         QVERIFY(asyncInfo.url.isEmpty());
     }
+
+    void shouldBypassProxyHandlesWildcards()
+    {
+        const QByteArray oldNoProxy = qgetenv("NO_PROXY");
+        qputenv("NO_PROXY", "*.example.com, internal.local");
+        QVERIFY(maps::shouldBypassProxy(QStringLiteral("api.example.com")));
+        QVERIFY(maps::shouldBypassProxy(QStringLiteral("example.com")));
+        QVERIFY(!maps::shouldBypassProxy(QStringLiteral("other.org")));
+
+        qputenv("NO_PROXY", "*");
+        QVERIFY(maps::shouldBypassProxy(QStringLiteral("anything.example.org")));
+
+        if (oldNoProxy.isNull())
+            qunsetenv("NO_PROXY");
+        else
+            qputenv("NO_PROXY", oldNoProxy);
+    }
 };
 
 QTEST_GUILESS_MAIN(HallProxyTest)

@@ -335,6 +335,48 @@ class MapDiagnosticsTest : public QObject {
         const QDateTime when(QDate(2026, 11, 29), QTime(13, 35, 0));
         QCOMPARE(maps::MapDiagnostics::defaultFileName(when), QStringLiteral("Atlas-diag-20261129-133500.zip"));
     }
+
+    /// 诊断包内全部文本附件与报告均须脱敏用户名（不区分大小写）、代理凭据与常见 Token
+    void attachmentsRedactUserPathsAndSecrets()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString logDir = QDir(root.path()).filePath(QStringLiteral("logs"));
+        QVERIFY(QDir().mkpath(logDir));
+        QFile logFile(QDir(logDir).filePath(QStringLiteral("Atlas-0.log")));
+        QVERIFY(logFile.open(QIODevice::WriteOnly));
+        logFile.write(
+            "Opening c:\\users\\bob\\Downloads\\map.zip\n"
+            "Proxy http://alice:s3cr3t@127.0.0.1:7890\n"
+            "Authorization: Bearer tok_super_secret\n"
+            "accessToken=mc_token_999\n");
+        logFile.close();
+
+        maps::MapDiagnostics::Input input;
+        input.dataRoot = root.path();
+        input.javaSummary = QStringLiteral("C:/Users/charlie/jdk-21/bin/java.exe");
+
+        const auto plan = maps::MapDiagnostics::plan(input);
+        QVERIFY(plan.entries.size() >= 2);
+        const QString report = QString::fromUtf8(plan.entries.first().data);
+        QVERIFY(!report.contains(QStringLiteral("charlie")));
+        QVERIFY(report.contains(QStringLiteral("C:/Users/<user>/jdk-21")));
+
+        QByteArray logPayload;
+        for (const auto& entry : plan.entries) {
+            if (entry.zipPath == QStringLiteral("logs/Atlas-0.log")) {
+                logPayload = entry.data;
+                break;
+            }
+        }
+        const QString logText = QString::fromUtf8(logPayload);
+        QVERIFY(!logText.contains(QStringLiteral("bob")));
+        QVERIFY(!logText.contains(QStringLiteral("s3cr3t")));
+        QVERIFY(!logText.contains(QStringLiteral("tok_super_secret")));
+        QVERIFY(!logText.contains(QStringLiteral("mc_token_999")));
+        QVERIFY(logText.contains(QStringLiteral("<user>")));
+        QVERIFY(logText.contains(QStringLiteral("<redacted>")));
+    }
 };
 
 QTEST_GUILESS_MAIN(MapDiagnosticsTest)
