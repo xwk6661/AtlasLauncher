@@ -817,7 +817,6 @@ void MapCoverLoader::startBrowser()
         finishBatch();
     });
 
-    QProcess* const proc = m_browser;
     connect(m_browser, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart || m_browser != proc)
             return;
