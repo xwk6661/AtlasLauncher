@@ -140,8 +140,17 @@ jobs:
         shell: pwsh
         env:
           VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-binary-cache
+          ATLAS_MSA_CLIENT_ID: ${{ secrets.ATLAS_MSA_CLIENT_ID }}
+          ATLAS_CURSEFORGE_API_KEY: ${{ secrets.ATLAS_CURSEFORGE_API_KEY }}
         run: |
           New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          $extraArgs = @()
+          if (-not [string]::IsNullOrWhiteSpace($env:ATLAS_MSA_CLIENT_ID)) {
+            $extraArgs += "-DLauncher_MSA_CLIENT_ID=$($env:ATLAS_MSA_CLIENT_ID)"
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:ATLAS_CURSEFORGE_API_KEY)) {
+            $extraArgs += "-DLauncher_CURSEFORGE_API_KEY=$($env:ATLAS_CURSEFORGE_API_KEY)"
+          }
           cmake --preset win-ci `
             -DENABLE_LTO=ON `
             -DLauncher_BUILD_PLATFORM="Windows-MSVC-Release" `
@@ -149,7 +158,8 @@ jobs:
             -DVCPKG_TARGET_TRIPLET=x64-windows `
             -DJava_JAVAC_EXECUTABLE="$env:JAVA_HOME/bin/javac.exe" `
             -DJava_JAR_EXECUTABLE="$env:JAVA_HOME/bin/jar.exe" `
-            -DJava_JAVA_EXECUTABLE="$env:JAVA_HOME/bin/java.exe"
+            -DJava_JAVA_EXECUTABLE="$env:JAVA_HOME/bin/java.exe" `
+            @extraArgs
 
       - name: Build（Release + LTO）
         shell: pwsh

@@ -254,8 +254,8 @@ void Request::executeTask()
 
     const bool isFileDownload = m_sink && dynamic_cast<FileSink*>(m_sink.get()) != nullptr;
 
-    if (Net::DownloadSource::isMirror(m_url)) {
-        // 镜像走直连：启动器的代理设置对 BMCLAPI 的 302 节点通常是帮倒忙
+    if (Net::DownloadSource::isMirror(m_url) && Net::DownloadSource::shouldBypassProxyForMirror()) {
+        // 镜像走直连：系统/自动代理对 BMCLAPI 的 302 节点通常是帮倒忙；但若用户显式设置了手动 HTTP/SOCKS5 代理则尊重用户配置
         m_network = Net::DownloadSource::directNetwork();
 #ifdef LAUNCHER_APPLICATION
     } else if (auto* app = APPLICATION_DYN; app && isFileDownload) {
@@ -797,7 +797,8 @@ auto Request::tryNetworkRetry(QNetworkReply::NetworkError error) -> bool
     const QUrl mirrorCandidate = Net::DownloadSource::mapToMirror(m_officialUrl);
     const bool canFallBackToMirror = !budgetLeft && !m_fellBackToMirror && !m_fellBackToOfficial &&
                                      !Net::DownloadSource::isMirror(m_retryBaseUrl) && !mirrorCandidate.isEmpty() &&
-                                     mirrorCandidate != m_officialUrl;
+                                     mirrorCandidate != m_officialUrl &&
+                                     !Net::DownloadSource::isMirrorCircuitOpen(mirrorCandidate);
     const bool canFallBackToOfficial =
         !budgetLeft && !m_fellBackToMirror && shouldFallBackToOfficial(m_retryBaseUrl, m_officialUrl, m_fellBackToOfficial);
 
@@ -805,12 +806,15 @@ auto Request::tryNetworkRetry(QNetworkReply::NetworkError error) -> bool
         return false;
 
     if (mirrorHttpFallback) {
+        if (status >= 500)
+            Net::DownloadSource::recordMirrorFailure(m_retryBaseUrl);
         m_fellBackToOfficial = true;
         m_networkRetryCount = 0;  // 镜像直接 404/5xx 回落官方源时同样给满重试预算
         m_retryBaseUrl = m_officialUrl;
         qCWarning(m_logCat) << getUid().toString() << "Mirror returned HTTP" << status
                             << "- falling back immediately to the official source:" << m_retryBaseUrl.toString();
     } else if (!budgetLeft && canFallBackToOfficial) {
+        Net::DownloadSource::recordMirrorFailure(m_retryBaseUrl);
         m_fellBackToOfficial = true;
         m_networkRetryCount = 0;  // 给官方源一整轮重试预算
         m_retryBaseUrl = m_officialUrl;

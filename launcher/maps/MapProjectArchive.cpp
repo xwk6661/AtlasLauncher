@@ -580,7 +580,7 @@ qint64 estimateFreedBytes(MinecraftInstance* instance, bool* limited)
     return estimate.freedBytes;
 }
 
-Result<Stats> archive(MinecraftInstance* instance, const QString& previousGroup)
+Result<Stats> archive(MinecraftInstance* instance, const QString& previousGroup, const QSet<QString>& excludedRelPaths)
 {
     if (instance == nullptr)
         return std::unexpected{ QStringLiteral("没有选中实例") };
@@ -607,7 +607,16 @@ Result<Stats> archive(MinecraftInstance* instance, const QString& previousGroup)
             FS::PathCombine(game, QStringLiteral("crash-reports")),
         };
     } else {
-        info.officialFiles = archivablePackMods(root);
+        QSet<QString> normalizedExcluded;
+        normalizedExcluded.reserve(excludedRelPaths.size());
+        for (const QString& rel : excludedRelPaths)
+            normalizedExcluded.insert(rel.toLower());
+
+        const auto candidates = archivablePackMods(root);
+        for (const auto& mod : candidates) {
+            if (!normalizedExcluded.contains(mod.path.toLower()))
+                info.officialFiles.append(mod);
+        }
         info.limited = info.officialFiles.isEmpty();
 
         for (const auto& mod : info.officialFiles) {

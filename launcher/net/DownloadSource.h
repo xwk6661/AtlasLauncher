@@ -69,6 +69,15 @@ class DownloadSource {
 
     /// 镜像专用、不走任何代理的网络管理器池（轮转返回，避免单 QNAM 6 连接上限，所有权归 QCoreApplication）
     static QNetworkAccessManager* directNetwork();
+
+    /// 是否应对镜像请求绕开代理（用户显式配置了手动 HTTP/SOCKS5 代理时返回 false，尊重用户代理配置）
+    static bool shouldBypassProxyForMirror();
+
+    /// 会话级镜像熔断器：同一镜像域连续多次失败后短暂熔断，避免镜像宕机时每个文件都撞超时
+    static void recordMirrorFailure(const QUrl& url);
+    static void recordMirrorSuccess(const QUrl& url);
+    static bool isMirrorCircuitOpen(const QUrl& url);
+    static void resetCircuitBreaker();
 };
 
 }  // namespace Net

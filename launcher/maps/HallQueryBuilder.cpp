@@ -77,15 +77,18 @@ QUrl HallQueryBuilder::syncDetails(const QString& endpoint, int offset)
     return restUrl(endpoint, "maps", params);
 }
 
-QUrl HallQueryBuilder::syncUsers(const QString& endpoint)
+QUrl HallQueryBuilder::syncUsers(const QString& endpoint, int offset)
 {
     QUrlQuery params;
     params.addQueryItem(QStringLiteral("select"), QStringLiteral("user_uuid,username"));
-    params.addQueryItem(QStringLiteral("limit"), QStringLiteral("3000"));
+    params.addQueryItem(QStringLiteral("order"), QStringLiteral("user_uuid.asc"));
+    params.addQueryItem(QStringLiteral("limit"), QStringLiteral("1000"));
+    if (offset > 0)
+        params.addQueryItem(QStringLiteral("offset"), QString::number(offset));
     return restUrl(endpoint, "users", params);
 }
 
-QUrl HallQueryBuilder::syncReviews(const QString& endpoint)
+QUrl HallQueryBuilder::syncReviews(const QString& endpoint, int offset)
 {
     QUrlQuery params;
     params.addQueryItem(QStringLiteral("select"),
@@ -94,6 +97,8 @@ QUrl HallQueryBuilder::syncReviews(const QString& endpoint)
     params.addQueryItem(QStringLiteral("review"), QStringLiteral("not.is.null"));
     params.addQueryItem(QStringLiteral("order"), QStringLiteral("played_date.desc"));
     params.addQueryItem(QStringLiteral("limit"), QStringLiteral("1000"));
+    if (offset > 0)
+        params.addQueryItem(QStringLiteral("offset"), QString::number(offset));
     return restUrl(endpoint, "user_maps", params);
 }
 

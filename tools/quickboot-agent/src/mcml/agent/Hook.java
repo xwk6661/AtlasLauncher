@@ -250,6 +250,18 @@ public final class Hook {
      * saveAllChunks(ZZZ)Z），无参静态调用在两种栈形状下都成立，不需要动返回值。
      */
     public static void onSaveDone() {
+        onSaveDone(true);
+    }
+
+    /**
+     * saveAllChunks(ZZZ)Z 返回 boolean 时的重载：返回 false 说明保存未完成/失败，
+     * 绝不能置位 saveDone 或触发 EXIT_SAFE 终止 JVM，否则会导致进度回滚或丢档。
+     */
+    public static void onSaveDone(boolean ok) {
+        if (!ok) {
+            Log.info("SAVE_DONE_FALSE (ignored, save returned false; pending=" + savePending + ")");
+            return;
+        }
         final int n = saveCount.incrementAndGet();
         final boolean pending = savePending;
         Log.info("SAVE_DONE #" + n + (pending ? " (quit save)" : " (autosave)"));
@@ -448,6 +460,62 @@ public final class Hook {
      *
      * @return true = 调用已经发出（不代表世界加载完成，但进图请求已交给游戏）
      */
+    /**
+     * 从 classpath 的 mappings/mappings.tiny 查询官方混淆类对应的 Fabric intermediary 类名。
+     * 找不到映射资源时返回 null（原版/Forge 环境不受影响）。
+     */
+    static String lookupIntermediaryClass(String officialSlash, ClassLoader extraLoader) {
+        if (officialSlash == null || officialSlash.isEmpty()) return null;
+        java.io.InputStream in = null;
+        try {
+            java.net.URL url = extraLoader != null ? extraLoader.getResource("mappings/mappings.tiny") : null;
+            if (url == null) {
+                ClassLoader cl = Thread.currentThread().getContextClassLoader();
+                url = cl != null ? cl.getResource("mappings/mappings.tiny") : null;
+            }
+            if (url == null) {
+                url = ClassLoader.getSystemClassLoader().getResource("mappings/mappings.tiny");
+            }
+            if (url == null) return null;
+            in = url.openStream();
+            java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
+            String header = reader.readLine();
+            if (header == null) return null;
+            int srcCol = -1, dstCol = -1;
+            boolean isV2 = header.startsWith("tiny\t2\t");
+            String[] cols = header.split("\t");
+            if (isV2 && cols.length >= 5) {
+                for (int i = 3; i < cols.length; i++) {
+                    if ("official".equals(cols[i])) srcCol = i - 2;
+                    else if ("intermediary".equals(cols[i])) dstCol = i - 2;
+                }
+            } else if (header.startsWith("v1\t") && cols.length >= 3) {
+                for (int i = 1; i < cols.length; i++) {
+                    if ("official".equals(cols[i])) srcCol = i;
+                    else if ("intermediary".equals(cols[i])) dstCol = i;
+                }
+            }
+            if (srcCol < 0 || dstCol < 0 || srcCol == dstCol) return null;
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if ((!isV2 && line.startsWith("CLASS\t")) || (isV2 && line.startsWith("c\t"))) {
+                    String[] parts = line.split("\t");
+                    if (parts.length > srcCol && parts.length > dstCol && officialSlash.equals(parts[srcCol])) {
+                        String val = parts[dstCol].trim();
+                        return val.isEmpty() ? null : val;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (in != null) {
+                try { in.close(); } catch (Exception ignored) {}
+            }
+        }
+        return null;
+    }
+
     private static boolean enterWorldViaFlows(Object mc, String world, String flowsClass, String probeDesc) {
         try {
             String screen = firstObjectParam(probeDesc);
@@ -455,12 +523,23 @@ public final class Hook {
                 Log.info("flows: probeDesc 里没有 Screen 参数，跳过");
                 return false;
             }
+            ClassLoader mcLoader = mc.getClass().getClassLoader();
+            String mappedFlowsSlash = lookupIntermediaryClass(flowsClass.replace('.', '/'), mcLoader);
+            String mappedFlowsDot = mappedFlowsSlash != null ? mappedFlowsSlash.replace('/', '.') : null;
+            String mappedScreenSlash = lookupIntermediaryClass(screen, mcLoader);
+
             Object flows = null;
             for (Method m : mc.getClass().getDeclaredMethods()) {
-                if (m.getParameterCount() == 0 && m.getReturnType().getName().equals(flowsClass)) {
+                if (m.getParameterCount() != 0) continue;
+                String retName = m.getReturnType().getName();
+                boolean flowsMatch = retName.equals(flowsClass)
+                        || (mappedFlowsDot != null && retName.equals(mappedFlowsDot))
+                        || retName.equals("net.minecraft.client.gui.screens.worldselection.WorldOpenFlows")
+                        || retName.equals("net.minecraft.class_7196");
+                if (flowsMatch) {
                     m.setAccessible(true);
                     flows = m.invoke(mc);
-                    Log.info("flows: " + mc.getClass().getName() + "." + m.getName() + "() -> " + flowsClass);
+                    Log.info("flows: " + mc.getClass().getName() + "." + m.getName() + "() -> " + retName);
                     break;
                 }
             }
@@ -470,8 +549,16 @@ public final class Hook {
             }
 
             final String want = "(L" + screen + ";Ljava/lang/String;)V";
+            final String wantMapped = mappedScreenSlash != null ? "(L" + mappedScreenSlash + ";Ljava/lang/String;)V" : null;
+            final String wantMojmap = "(Lnet/minecraft/client/gui/screens/Screen;Ljava/lang/String;)V";
+            final String wantIntermediary = "(Lnet/minecraft/class_437;Ljava/lang/String;)V";
             for (Method m : flows.getClass().getDeclaredMethods()) {
-                if (!descriptorOf(m.getParameterTypes(), m.getReturnType()).equals(want)) continue;
+                String d = descriptorOf(m.getParameterTypes(), m.getReturnType());
+                boolean descMatch = d.equals(want)
+                        || (wantMapped != null && d.equals(wantMapped))
+                        || d.equals(wantMojmap)
+                        || d.equals(wantIntermediary);
+                if (!descMatch) continue;
                 m.setAccessible(true);
                 Log.info("flows: invoke " + flows.getClass().getName() + "." + m.getName() + want + " world=" + world);
                 m.invoke(flows, null, world);

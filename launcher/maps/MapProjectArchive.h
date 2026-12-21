@@ -19,6 +19,7 @@
 
 #include <QDateTime>
 #include <QList>
+#include <QSet>
 #include <QString>
 
 #include <optional>
@@ -123,7 +124,7 @@ qint64 directoryBytes(const QString& path);
 qint64 estimateFreedBytes(MinecraftInstance* instance, bool* limited = nullptr);
 
 /// 归档：先写标记，再删内容；失败时标记保留，可重试或直接重装
-Result<Stats> archive(MinecraftInstance* instance, const QString& previousGroup);
+Result<Stats> archive(MinecraftInstance* instance, const QString& previousGroup, const QSet<QString>& excludedRelPaths = {});
 
 /// 整合包来源是否带 Modrinth 文件清单
 bool hasModrinthIndex(const QString& instanceRoot);

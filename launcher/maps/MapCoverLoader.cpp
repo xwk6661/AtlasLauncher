@@ -16,6 +16,7 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "MapCoverLoader.h"
+#include "HallProxy.h"
 
 #include <QBuffer>
 #include <QCoreApplication>
@@ -742,6 +743,14 @@ void MapCoverLoader::startBrowser()
 
     const int budget = 9000 + 1500 * ((m_browserQueue.size() + PARALLEL_IN_PAGE - 1) / PARALLEL_IN_PAGE);
 
+    // 尊重用户配置的大厅代理，避免手动配了代理却在回落浏览器通道时被强制绕过
+    QString proxyArg = QStringLiteral("--no-proxy-server");
+    const auto proxyInfo = resolveHallProxy();
+    if (proxyInfo.proxy.type() != QNetworkProxy::NoProxy && !proxyInfo.proxy.hostName().isEmpty() && proxyInfo.proxy.port() > 0) {
+        const QString scheme = (proxyInfo.proxy.type() == QNetworkProxy::Socks5Proxy) ? QStringLiteral("socks5") : QStringLiteral("http");
+        proxyArg = QStringLiteral("--proxy-server=%1://%2:%3").arg(scheme, proxyInfo.proxy.hostName()).arg(proxyInfo.proxy.port());
+    }
+
     m_browser = new QProcess(this);
     m_browser->setProgram(browser);
     m_browser->setArguments({
@@ -754,7 +763,7 @@ void MapCoverLoader::startBrowser()
          * 这个进程用一次性空白 profile、只加载上面那个临时页面，跑完即杀。
          */
         QStringLiteral("--disable-web-security"),
-        QStringLiteral("--no-proxy-server"),
+        proxyArg,
         QStringLiteral("--no-first-run"),
         QStringLiteral("--no-default-browser-check"),
         QStringLiteral("--disable-extensions"),

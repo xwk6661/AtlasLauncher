@@ -163,17 +163,17 @@
       "rc": 0
     },
     "MapArchiveScan": {
-      "passed": 16,
+      "passed": 17,
       "failed": 0,
       "skipped": 3,
-      "total": 19,
+      "total": 20,
       "rc": 0
     },
     "MapOptionsTxt": {
-      "passed": 37,
+      "passed": 38,
       "failed": 0,
       "skipped": 0,
-      "total": 37,
+      "total": 38,
       "rc": 0
     },
     "MapVariant": {
@@ -212,10 +212,10 @@
       "rc": 0
     },
     "DownloadSource": {
-      "passed": 16,
+      "passed": 17,
       "failed": 0,
       "skipped": 0,
-      "total": 16,
+      "total": 17,
       "rc": 0
     },
     "RequestRetry": {
@@ -298,9 +298,9 @@
   },
   "totals": {
     "suites": 42,
-    "passed": 529,
+    "passed": 532,
     "failed": 0,
     "skipped": 11,
-    "total": 540
+    "total": 543
   }
 }

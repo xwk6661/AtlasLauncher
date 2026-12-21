@@ -226,6 +226,8 @@ void HallAPI::syncLibrary()
     m_syncStep = 0;
     m_syncListOffset = 0;
     m_syncDetailOffset = 0;
+    m_syncUsersOffset = 0;
+    m_syncReviewsOffset = 0;
     startSyncStep(0);
 }
 
@@ -250,12 +252,12 @@ void HallAPI::startSyncStep(int step)
         case 2:
             emit syncProgress(3, kTotal, tr("同步玩家名字…"));
             m_kind = Request::SyncUsers;
-            url = HallQueryBuilder::syncUsers(m_endpoint);
+            url = HallQueryBuilder::syncUsers(m_endpoint, m_syncUsersOffset);
             break;
         case 3:
             emit syncProgress(4, kTotal, tr("同步评论…"));
             m_kind = Request::SyncReviews;
-            url = HallQueryBuilder::syncReviews(m_endpoint);
+            url = HallQueryBuilder::syncReviews(m_endpoint, m_syncReviewsOffset);
             break;
         default:
             m_pending.fetchedAt = QDateTime::currentDateTimeUtc();
@@ -337,7 +339,7 @@ void HallAPI::handleSyncList(const QJsonDocument& document)
     }
 
     // 满一页就继续翻，直到拿到不满 1000 行的尾页（上限 5 页 = 5000 张，防异常数据死循环）
-    if (page.size() >= 1000 && m_syncListOffset < 5000) {
+    if (page.size() >= 1000 && m_syncListOffset < 20000) {
         startSyncStep(0);
         return;
     }
@@ -381,7 +383,7 @@ void HallAPI::handleSyncDetails(const QJsonDocument& document)
         return true;
     }();
 
-    if (!coversAll && page.size() >= 1000 && m_syncDetailOffset < 5000) {
+    if (!coversAll && page.size() >= 1000 && m_syncDetailOffset < 20000) {
         startSyncStep(1);  // 同一步再翻一页
         return;
     }
@@ -390,13 +392,33 @@ void HallAPI::handleSyncDetails(const QJsonDocument& document)
 
 void HallAPI::handleSyncUsers(const QJsonDocument& document)
 {
-    m_pending.userRows = document.array();
+    const auto page = document.array();
+    for (const auto& value : page)
+        m_pending.userRows.append(value);
+    m_syncUsersOffset += page.size();
+
+    if (page.size() >= 1000 && m_syncUsersOffset < 20000) {
+        startSyncStep(2);
+        return;
+    }
+    if (page.size() >= 1000)
+        qWarning() << "HallAPI: syncUsers reached safety pagination cap:" << m_syncUsersOffset;
     startSyncStep(3);
 }
 
 void HallAPI::handleSyncReviews(const QJsonDocument& document)
 {
-    m_pending.reviewRows = document.array();
+    const auto page = document.array();
+    for (const auto& value : page)
+        m_pending.reviewRows.append(value);
+    m_syncReviewsOffset += page.size();
+
+    if (page.size() >= 1000 && m_syncReviewsOffset < 20000) {
+        startSyncStep(3);
+        return;
+    }
+    if (page.size() >= 1000)
+        qWarning() << "HallAPI: syncReviews reached safety pagination cap:" << m_syncReviewsOffset;
     startSyncStep(4);
 }
 

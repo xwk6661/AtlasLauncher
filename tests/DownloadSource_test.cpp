@@ -152,6 +152,30 @@ class DownloadSourceTest : public QObject {
         QVERIFY(Net::DownloadSource::isMirror(mirrored));
         QVERIFY(!Net::DownloadSource::isMirror(QUrl("https://libraries.minecraft.net/x")));
     }
+
+    void mirrorCircuitBreakerTripsAndResets()
+    {
+        using Net::DownloadSource;
+        DownloadSource::resetCircuitBreaker();
+
+        const QUrl mirror(QStringLiteral("https://bmclapi2.bangbang93.com/maven/io/netty/x.jar"));
+        const QUrl modMirror(QStringLiteral("https://mod.mcimirror.top/modrinth/v2/project/sodium"));
+        QVERIFY(!DownloadSource::isMirrorCircuitOpen(mirror));
+        QVERIFY(!DownloadSource::isMirrorCircuitOpen(modMirror));
+
+        for (int i = 0; i < 4; ++i) {
+            DownloadSource::recordMirrorFailure(mirror);
+            QVERIFY(!DownloadSource::isMirrorCircuitOpen(mirror));
+        }
+        DownloadSource::recordMirrorFailure(mirror);
+        QVERIFY(DownloadSource::isMirrorCircuitOpen(mirror));
+        // 另一个镜像域不受影响
+        QVERIFY(!DownloadSource::isMirrorCircuitOpen(modMirror));
+
+        DownloadSource::recordMirrorSuccess(mirror);
+        QVERIFY(!DownloadSource::isMirrorCircuitOpen(mirror));
+        DownloadSource::resetCircuitBreaker();
+    }
 };
 
 QTEST_GUILESS_MAIN(DownloadSourceTest)

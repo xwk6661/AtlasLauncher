@@ -265,16 +265,27 @@ Result<> MapLaunchPrep::prepare(MinecraftInstance* instance, const MapMeta& meta
     // 按版本核对一次 Java：只在该实例「没有玩家手选的路径」时才写。
     // 放在 plan() 之前 —— 选轨道与 Java 无关，但启动前必须先把运行时定下来，
     // 否则 CheckJava 会拿全局那个 Java 8 去开 1.21 的地图（VerifyJavaInstall 直接判失败）。
+    QString javaWarning;
     if (!meta.worlds.isEmpty()) {
         const auto java = autoSelectForInstance(instance, meta.version.mcVersion);
-        if (java.applied)
+        if (java.applied) {
             qInfo() << "Map java:" << instance->name() << "自动选用" << java.path << "—" << java.reason;
-        else if (!java.problem.isEmpty())
+        } else if (!java.problem.isEmpty()) {
             qInfo() << "Map java:" << instance->name() << "未自动选择：" << java.problem;
+            // 当本机缺少所需 Java 且未开启自动下载、或玩家手选 Java 版本冲突时，把问题透传到启动计划告警
+            const bool autoDownload = APPLICATION && APPLICATION->settings() &&
+                                      APPLICATION->settings()->get("AutomaticJavaDownload").toBool();
+            if ((!autoDownload && java.problem.contains(QStringLiteral("本机没有"))) ||
+                java.problem.contains(QStringLiteral("不一致"))) {
+                javaWarning = java.problem;
+            }
+        }
     }
 
     auto plan = MapLaunchPrep::plan(instance, meta, worldFolder);
     plan.applicable = true;
+    if (!javaWarning.isEmpty())
+        plan.warnings.append(javaWarning);
 
     // appliedPlan 必须反映**实际**结果：中途失败时不能再让调用方以为进了 Agent 轨道
     const auto finish = [&plan, appliedPlan](Result<> result) {

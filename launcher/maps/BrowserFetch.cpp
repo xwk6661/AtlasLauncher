@@ -16,6 +16,7 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "BrowserFetch.h"
+#include "HallProxy.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -477,6 +478,14 @@ go();
     pageFile.write(page.toUtf8());
     pageFile.close();
 
+    // 尊重用户配置的大厅代理（手动/系统/环境变量），仅在明确直连时才传 --no-proxy-server
+    QString proxyArg = QStringLiteral("--no-proxy-server");
+    const auto proxyInfo = resolveHallProxy(m_url.host());
+    if (proxyInfo.proxy.type() != QNetworkProxy::NoProxy && !proxyInfo.proxy.hostName().isEmpty() && proxyInfo.proxy.port() > 0) {
+        const QString scheme = (proxyInfo.proxy.type() == QNetworkProxy::Socks5Proxy) ? QStringLiteral("socks5") : QStringLiteral("http");
+        proxyArg = QStringLiteral("--proxy-server=%1://%2:%3").arg(scheme, proxyInfo.proxy.hostName()).arg(proxyInfo.proxy.port());
+    }
+
     m_proc = new QProcess(this);
     m_proc->setProgram(browser);
     m_proc->setArguments({
@@ -485,8 +494,7 @@ go();
         // 关掉 QUIC：这台网络到目标主机的 QUIC 会报 ERR_QUIC_PROTOCOL_ERROR，
         // 走 TCP + ECH 才是能通的那条；关掉省一次失败往返
         QStringLiteral("--disable-quic"),
-        // 明确不走任何代理：这条通道的意义就是"绕开需要代理的那条路"
-        QStringLiteral("--no-proxy-server"),
+        proxyArg,
         // 图床/接口不一定都带 Access-Control-Allow-Origin；一次性空白 profile，关掉无副作用
         QStringLiteral("--disable-web-security"),
         QStringLiteral("--no-first-run"),

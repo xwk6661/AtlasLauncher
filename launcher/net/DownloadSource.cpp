@@ -19,6 +19,10 @@
 #include "DownloadSource.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
+#include <QHash>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QNetworkProxy>
 #include <array>
 #include <atomic>
@@ -99,9 +103,38 @@ bool DownloadSource::mirrorEnabled()
 #endif
 }
 
+namespace {
+
+struct MirrorCircuitState {
+    int consecutiveFailures = 0;
+    qint64 openUntilMs = 0;
+};
+
+constexpr int kMirrorCircuitThreshold = 5;
+constexpr qint64 kMirrorCircuitCooldownMs = 5 * 60 * 1000;
+
+QMutex& circuitMutex()
+{
+    static QMutex mutex;
+    return mutex;
+}
+
+QHash<QString, MirrorCircuitState>& circuitStates()
+{
+    static QHash<QString, MirrorCircuitState> states;
+    return states;
+}
+
+}  // namespace
+
 QUrl DownloadSource::rewrite(const QUrl& url)
 {
-    return rewriteFor(url, mirrorEnabled());
+    if (!mirrorEnabled())
+        return url;
+    const QUrl mirrored = mapToMirror(url);
+    if (mirrored != url && isMirrorCircuitOpen(mirrored))
+        return url;
+    return mirrored;
 }
 
 QUrl DownloadSource::rewriteFor(const QUrl& url, bool mirror)
@@ -164,6 +197,67 @@ QNetworkAccessManager* DownloadSource::directNetwork()
     static std::atomic<uint32_t> next{ 0 };
     const uint32_t idx = next.fetch_add(1, std::memory_order_relaxed) % static_cast<uint32_t>(kDirectPoolSize);
     return pool[static_cast<size_t>(idx)];
+}
+
+bool DownloadSource::shouldBypassProxyForMirror()
+{
+#ifdef LAUNCHER_APPLICATION
+    auto* app = APPLICATION_DYN;
+    if (app != nullptr && app->settings() != nullptr) {
+        const QString proxyType = app->settings()->get("ProxyType").toString();
+        if (proxyType == QLatin1String("HTTP") || proxyType == QLatin1String("SOCKS5"))
+            return false;
+    }
+#endif
+    return true;
+}
+
+void DownloadSource::recordMirrorFailure(const QUrl& url)
+{
+    if (!isMirror(url))
+        return;
+    const QString host = url.host().toLower();
+    QMutexLocker locker(&circuitMutex());
+    auto& state = circuitStates()[host];
+    ++state.consecutiveFailures;
+    if (state.consecutiveFailures >= kMirrorCircuitThreshold) {
+        state.openUntilMs = QDateTime::currentMSecsSinceEpoch() + kMirrorCircuitCooldownMs;
+    }
+}
+
+void DownloadSource::recordMirrorSuccess(const QUrl& url)
+{
+    if (!isMirror(url))
+        return;
+    const QString host = url.host().toLower();
+    QMutexLocker locker(&circuitMutex());
+    circuitStates().remove(host);
+}
+
+bool DownloadSource::isMirrorCircuitOpen(const QUrl& url)
+{
+    if (!isMirror(url))
+        return false;
+    const QString host = url.host().toLower();
+    QMutexLocker locker(&circuitMutex());
+    auto it = circuitStates().find(host);
+    if (it == circuitStates().end())
+        return false;
+    if (it->openUntilMs <= 0)
+        return false;
+    if (QDateTime::currentMSecsSinceEpoch() >= it->openUntilMs) {
+        // 冷却期结束，允许半开试探
+        it->consecutiveFailures = 0;
+        it->openUntilMs = 0;
+        return false;
+    }
+    return true;
+}
+
+void DownloadSource::resetCircuitBreaker()
+{
+    QMutexLocker locker(&circuitMutex());
+    circuitStates().clear();
 }
 
 }  // namespace Net
