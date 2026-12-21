@@ -99,10 +99,13 @@ class MapArchiveScanTest : public QObject {
         QCOMPARE(Detector::normalizeVersion(QStringLiteral("  1.16.5  ")).value, QStringLiteral("1.16.5"));
         QCOMPARE(Detector::normalizeVersion(QString()).kind, QStringLiteral("unknown"));
         QCOMPARE(Detector::normalizeVersion(QStringLiteral("23w14a")).kind, QStringLiteral("snapshot"));
-        // 预发布 / RC / 新式快照后缀不应被静默剥离成正式版
-        QCOMPARE(Detector::normalizeVersion(QStringLiteral("1.21.5-rc1")).kind, QStringLiteral("unknown"));
-        QCOMPARE(Detector::normalizeVersion(QStringLiteral("1.21.5-pre2")).kind, QStringLiteral("unknown"));
-        QCOMPARE(Detector::normalizeVersion(QStringLiteral("26.1-snapshot-1")).kind, QStringLiteral("unknown"));
+        // 表内已知的预发布/快照识别为 snapshot；表外未知的预发布/RC/新式快照绝不能被静默剥离成正式版
+        QCOMPARE(Detector::normalizeVersion(QStringLiteral("1.21.5-rc1")).kind, QStringLiteral("snapshot"));
+        QCOMPARE(Detector::normalizeVersion(QStringLiteral("26.1-snapshot-1")).kind, QStringLiteral("snapshot"));
+        QCOMPARE(Detector::normalizeVersion(QStringLiteral("1.21.5-rc99")).kind, QStringLiteral("unknown"));
+        QCOMPARE(Detector::normalizeVersion(QStringLiteral("1.21.5-pre9")).kind, QStringLiteral("unknown"));
+        QCOMPARE(Detector::normalizeVersion(QStringLiteral("26.9-pre-1")).kind, QStringLiteral("unknown"));
+        QCOMPARE(Detector::normalizeVersion(QStringLiteral("26.9-snapshot-1")).kind, QStringLiteral("unknown"));
     }
 
     /// 回归：level.dat 内部字段冲突时，Data.DataVersion 必须优先于外部文件名旁证

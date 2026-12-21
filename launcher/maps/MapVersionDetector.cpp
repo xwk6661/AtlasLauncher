@@ -241,7 +241,7 @@ MapVersionDetector::NormalizedVersion MapVersionDetector::normalizeVersion(const
 {
     static const QRegularExpression snapshotPattern(QStringLiteral("^\\d{2}w\\d{2}[a-z]$"));
     static const QRegularExpression prereleasePattern(
-        QStringLiteral("(?i)^\\d{1,2}\\.\\d{1,2}(?:\\.\\d{1,2})?(?:-(?:pre\\d*|rc\\d*|snapshot-\\d+)|\\s+(?:pre-?release|release\\s+candidate)\\s*\\d*)$"));
+        QStringLiteral("(?i)^\\d{1,2}\\.\\d{1,2}(?:\\.\\d{1,2})?(?:-(?:pre-?\\d*|rc-?\\d*|snapshot-?\\d+)|\\s+(?:pre-?release|release\\s+candidate)\\s*\\d*)$"));
     static const QRegularExpression releaseFragment(QStringLiteral("\\b\\d{1,2}\\.\\d{1,2}(?:\\.\\d{1,2})?\\b"));
 
     NormalizedVersion result;
