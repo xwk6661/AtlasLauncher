@@ -633,11 +633,16 @@ def main() -> int:
     parser.add_argument("--mappings-cache", default=os.path.join(REPO, "build", "agent-mappings"),
                         help="官方 client_mappings 的本地缓存目录（1.14.4+ 用）")
     parser.add_argument("--dry-run", action="store_true", help="generate 模式只看会做什么")
-    parser.add_argument("--strict", action="store_true", help="audit 有 FAIL 时返回非零")
+    parser.add_argument("--strict", action="store_true", help="generate 模式下复核有 FAIL 也返回非零（audit 模式默认返回非零）")
     parser.add_argument("--sync-qrc", action="store_true", help="按目录内容重写 agents.qrc")
+    parser.add_argument("--aio-launcher", default="",
+                        help="AIO 解析器目录路径（等同于 MCML_LAUNCHER 环境变量，仅 generate 模式需要）")
     parser.add_argument("--replace", default="",
                         help="允许覆盖这些版本（逗号分隔）。只用于「复核证明现有表与 jar 不符」的版本")
     args = parser.parse_args()
+    global AIO_LAUNCHER
+    if args.aio_launcher:
+        AIO_LAUNCHER = args.aio_launcher
 
     jars = available_versions(args.jar_dir)
     tables = sorted(
@@ -686,7 +691,7 @@ def main() -> int:
         print(f"· {len(unverifiable)} 张表没有对应的 client jar，本轮无法核对：" + ", ".join(a.version for a in unverifiable))
     if failed:
         print(f"✗ {len(failed)} 张表的必需槽位与真实 jar 不符：" + ", ".join(a.version for a in failed))
-        return 1 if args.strict else 0
+        return 1 if (args.mode == "audit" or args.strict) else 0
     print("✓ 有 jar 可查的表，全部与真实字节码对得上")
     return 0
 

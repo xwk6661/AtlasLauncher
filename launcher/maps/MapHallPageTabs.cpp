@@ -507,13 +507,17 @@ QWidget* MapHallPage::buildReviewCard(const HallReview& review)
     auto* card = makeReviewCard(m_reviewBox, review, &nameLabel);
     // 名字是异步补的：先用 uuid 认人，拿到 users 再改文字
     if (!review.userUuid.isEmpty() && nameLabel != nullptr)
-        m_reviewNameLabels.insert(review.userUuid, nameLabel);
+        m_reviewNameLabels[review.userUuid].append(nameLabel);
     return card;
 }
 
 void MapHallPage::onReviews(const QList<HallReview>& rows, int total, bool totalKnown, int offset)
 {
     if (m_reviewMapUuid.isEmpty())
+        return;
+    if (!rows.isEmpty() && !rows.first().mapUuid.isEmpty() && rows.first().mapUuid != m_reviewMapUuid)
+        return;
+    if (offset > 0 && offset != m_reviews.size())
         return;
     m_reviewsLoading = false;
 
@@ -557,8 +561,11 @@ void MapHallPage::onReviews(const QList<HallReview>& rows, int total, bool total
 void MapHallPage::onUserNames(const QHash<QString, QString>& names)
 {
     for (auto it = names.constBegin(); it != names.constEnd(); ++it) {
-        if (auto* label = m_reviewNameLabels.value(it.key()))
-            label->setText(it.value());
+        const auto labels = m_reviewNameLabels.value(it.key());
+        for (const auto& label : labels) {
+            if (!label.isNull())
+                label->setText(it.value());
+        }
     }
 }
 

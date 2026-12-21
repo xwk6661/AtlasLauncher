@@ -118,6 +118,7 @@ final class Injection implements ClassFileTransformer {
         if (className.equals("net/minecraft/client/gui/GuiMainMenu")) return true;
         if (className.equals("net/minecraft/client/gui/screen/TitleScreen")) return true;
         if (className.equals("net/minecraft/client/gui/screens/TitleScreen")) return true;
+        if (className.equals("net/minecraft/class_442")) return true;
         return false;
     }
 

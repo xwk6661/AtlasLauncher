@@ -141,20 +141,38 @@ public final class Agent {
             }
             in = url.openStream();
             BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-            String line;
-            String prefixV1 = "CLASS\t" + official + "\t";
-            String prefixV2 = "c\t" + official + "\t";
-            while ((line = reader.readLine()) != null) {
-                String rest = null;
-                if (line.startsWith(prefixV1)) {
-                    rest = line.substring(prefixV1.length());
-                } else if (line.startsWith(prefixV2)) {
-                    rest = line.substring(prefixV2.length());
+            String header = reader.readLine();
+            if (header == null) {
+                return null;
+            }
+            int srcCol = -1;
+            int dstCol = -1;
+            boolean isV2 = header.startsWith("tiny\t2\t");
+            String[] headerCols = header.split("\t");
+            if (isV2 && headerCols.length >= 5) {
+                // tiny\t2\t0\t<ns0>\t<ns1>...
+                for (int i = 3; i < headerCols.length; i++) {
+                    if ("official".equals(headerCols[i])) srcCol = i - 2;
+                    else if ("intermediary".equals(headerCols[i])) dstCol = i - 2;
                 }
-                if (rest != null) {
-                    int tab = rest.indexOf('\t');
-                    String value = (tab >= 0 ? rest.substring(0, tab) : rest).trim();
-                    return value.isEmpty() ? null : value;
+            } else if (header.startsWith("v1\t") && headerCols.length >= 3) {
+                // v1\t<ns0>\t<ns1>...
+                for (int i = 1; i < headerCols.length; i++) {
+                    if ("official".equals(headerCols[i])) srcCol = i;
+                    else if ("intermediary".equals(headerCols[i])) dstCol = i;
+                }
+            }
+            if (srcCol < 0 || dstCol < 0 || srcCol == dstCol) {
+                return null;
+            }
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if ((!isV2 && line.startsWith("CLASS\t")) || (isV2 && line.startsWith("c\t"))) {
+                    String[] cols = line.split("\t");
+                    if (cols.length > srcCol && cols.length > dstCol && official.equals(cols[srcCol])) {
+                        String value = cols[dstCol].trim();
+                        return value.isEmpty() ? null : value;
+                    }
                 }
             }
         } catch (Throwable error) {
@@ -361,10 +379,14 @@ public final class Agent {
                             + "，按描述符形状匹配方法");
                 }
             }
-            // 原版：类名一致即可。重映射环境：类名已经换成 intermediary，方法名/描述符跟着变，
-            // 只能按「参数形状」找方法（见 shapeOf）。
+            // 原版：类名一致即可。重映射环境：Fabric 使用 intermediary，Forge/NeoForge 1.20.5+ 使用 Mojmap。
+            // 重映射环境下类名与描述符都会变，统一按「参数形状」找方法（见 shapeOf）。
+            final boolean mojmapMatch = !targetClass.equals(className) && (
+                (!targetDefer && "net/minecraft/client/gui/screens/worldselection/WorldOpenFlows".equals(className)) ||
+                (targetDefer && "net/minecraft/client/Minecraft".equals(className))
+            );
             final boolean remapped = !targetClass.equals(className)
-                                     && targetClassRemapped != null && targetClassRemapped.equals(className);
+                                     && ((targetClassRemapped != null && targetClassRemapped.equals(className)) || mojmapMatch);
             if (!remapped && !targetClass.equals(className)) {
                 return null;
             }

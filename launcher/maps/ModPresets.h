@@ -124,6 +124,7 @@ class ModPresetResolveTask : public Task {
 
    public:
     ModPresetResolveTask(QList<ModPresetEntry> entries, QString gameVersion, QStringList loaders, QObject* parent = nullptr);
+    ~ModPresetResolveTask() override;
 
     const QList<ModPresetResolution>& results() const { return m_results; }
 
@@ -131,6 +132,7 @@ class ModPresetResolveTask : public Task {
     void setResolveDependencies(bool on) { m_resolveDependencies = on; }
 
     void executeTask() override;
+    bool abort() override;
 
    signals:
     /// 每解析完一条就发一次，界面可以逐行更新；依赖会在解析过程中追加行
@@ -164,6 +166,7 @@ class ModPresetResolveTask : public Task {
     int m_index = 0;
     bool m_resolveDependencies = true;
     Task::Ptr m_current;
+    bool m_aborted = false;
 
     /// 名字待补的条目下标（依赖只知道 id，不知道叫什么）
     QList<int> m_namePending;
@@ -189,6 +192,7 @@ class ModSearchTask : public Task {
 
    public:
     ModSearchTask(QString provider, QString query, QString gameVersion, QString loader, QObject* parent = nullptr);
+    ~ModSearchTask() override;
 
     const QList<ModSearchHit>& hits() const { return m_hits; }
 
@@ -196,6 +200,7 @@ class ModSearchTask : public Task {
     static QList<ModSearchHit> parseHits(const QString& provider, const QByteArray& data);
 
     void executeTask() override;
+    bool abort() override;
 
    private:
     void parse(const QByteArray& data);
@@ -206,6 +211,7 @@ class ModSearchTask : public Task {
     QString m_loader;
     QList<ModSearchHit> m_hits;
     Task::Ptr m_current;
+    bool m_aborted = false;
 };
 
 }  // namespace maps

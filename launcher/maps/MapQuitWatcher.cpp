@@ -222,8 +222,14 @@ void MapQuitWatcher::onArmTimeout()
 
 void MapQuitWatcher::onGameLogLine(const QString& line)
 {
-    if (m_fired || !m_instance->isRunning())
+    if (!m_instance->isRunning())
         return;
+    if (m_fired) {
+        // 已进入 700ms 关窗延迟窗口时若落盘标记刚好到达，仍记录 m_saveConfirmed
+        if (!m_saveConfirmed && (isAgentExitSafeLine(line) || isSavedLine(line)))
+            m_saveConfirmed = true;
+        return;
+    }
 
     // 玩家可能中途把「退出存档后关闭游戏」关掉，这里要读当下的值
     if (!m_instance->settings()->get("MapSafeExit").toBool())

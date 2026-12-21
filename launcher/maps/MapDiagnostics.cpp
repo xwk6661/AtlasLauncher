@@ -140,11 +140,13 @@ QString readText(const QString& path)
 QString maskUserPath(const QString& path)
 {
     // 优先匹配后接路径分隔符的用户名（允许用户名含空格，如 C:\Users\John Doe\...），再兜底匹配末尾单段
+    // 仅在 Windows 盘符/UNC 或独立路径根下匹配 Users/<name>，避免把 URL 里的 /users/settings 误杀
     static const QRegularExpression winUsersSeg(
-        QStringLiteral("([\\\\/]+)(Users)([\\\\/]+)([^\\\\/\"'<>|\\r\\n]+?)(?=[\\\\/])"),
+        QStringLiteral("((?:[A-Za-z]:|(?<![A-Za-z0-9._-]))[\\\\/]+)(Users)([\\\\/]+)([^\\\\/\"'<>|\\r\\n]+?)(?=[\\\\/])"),
         QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression winUsers(QStringLiteral("([\\\\/]+)(Users)([\\\\/]+)([^\\\\/\\s\"'<>|]+)"),
-                                             QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression winUsers(
+        QStringLiteral("((?:[A-Za-z]:|(?<![A-Za-z0-9._-]))[\\\\/]+)(Users)([\\\\/]+)([^\\\\/\\s\"'<>|]+)"),
+        QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression posixHomeSeg(
         QStringLiteral("([\\\\/]+)(home)([\\\\/]+)([^\\\\/\"'<>|\\r\\n]+?)(?=[\\\\/])"),
         QRegularExpression::CaseInsensitiveOption);
@@ -155,7 +157,7 @@ QString maskUserPath(const QString& path)
                                               QRegularExpression::CaseInsensitiveOption);
     // 常见凭据/令牌键（Authorization: Bearer/Basic/Token/Digest/NTLM/Negotiate/ApiKey）
     static const QRegularExpression authHeader(
-        QStringLiteral("((?:Authorization|Proxy-Authorization)\\s*[:=]\\s*(?:Bearer|Basic|Token|Digest|NTLM|Negotiate|ApiKey)\\s+)([^\\s\"',;]+)"),
+        QStringLiteral("((?:Authorization|Proxy-Authorization)\\s*[:=]\\s*(?:[A-Za-z][A-Za-z0-9_-]{1,20}\\s+)?)([^\\s\"',;\\r\\n]+)"),
         QRegularExpression::CaseInsensitiveOption);
     // JSON / KV / CLI 凭据：支持双引号/单引号键名、含转义引号与空格的值
     static const QRegularExpression tokenQuotedKv(
@@ -177,8 +179,10 @@ QString maskUserPath(const QString& path)
         QStringLiteral("(-D[^\\s=]*(?:password|passwd|token|secret|apikey|api_key)[^\\s=]*=)([^\\s\"',;]+)"),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression tokenStrictKv(
-        QStringLiteral("([\"']?(?:token|session|session_id|clientToken|user_email|email)[\"']?\\s*[:=]\\s*)([^\\s\"',;&\\]\\}]+)"),
+        QStringLiteral("([\"']?(?:token|session|session_id|clientToken|user_email|email|key|sig|signature|X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token)[\"']?\\s*[:=]\\s*)([^\\s\"',;&\\]\\}]+)"),
         QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression emailAddr(
+        QStringLiteral("\\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b"));
     static const QRegularExpression cookieHeader(
         QStringLiteral("((?:Set-)?Cookie\\s*:\\s*)([^\\r\\n]+)"),
         QRegularExpression::CaseInsensitiveOption);
@@ -205,6 +209,7 @@ QString maskUserPath(const QString& path)
     masked.replace(jvmPropSecret, QStringLiteral("\\1<redacted>"));
     masked.replace(playerCliFlag, QStringLiteral("\\1<redacted>"));
     masked.replace(bareJwt, QStringLiteral("<redacted-jwt>"));
+    masked.replace(emailAddr, QStringLiteral("<redacted-email>"));
     return masked;
 }
 

@@ -338,10 +338,12 @@ void MapResourcePage::detectExisting()
 
 void MapResourcePage::applyNow()
 {
-    const QString root = m_dir->text().trimmed();
-    APPLICATION->settings()->set("SharedResourceDir", root);
+    if (m_migrating)
+        return;
 
+    const QString root = m_dir->text().trimmed();
     if (root.isEmpty()) {
+        APPLICATION->settings()->set("SharedResourceDir", root);
         // 改回数据目录：基址也要跟着退回去，否则本次会话仍按旧根找库文件
         APPLICATION->refreshResourcePaths();
         m_status->setStyleSheet(QString());
@@ -350,9 +352,6 @@ void MapResourcePage::applyNow()
         refreshStatus();
         return;
     }
-
-    if (m_migrating)
-        return;
 
     /**
      * 迁移可能要搬几个 GB，**不能占 UI 线程**。
@@ -413,13 +412,11 @@ void MapResourcePage::applyNow()
             guard->close();
         m_migrating = false;
 
-        // 文件已经在目标位置，下载账本（metacache 的 libraries / asset_indexes 基址）必须一起挪。
-        // 少了这一步：本次会话仍按旧根解析 → 判定"文件不存在" → 条目被除名写盘 → 重启后整份重下；
-        // classpath 也会继续指向旧目录，客户端直接 ClassNotFoundException。
-        APPLICATION->refreshResourcePaths();
-
         const QStringList errors = watcher->result();
         if (errors.isEmpty()) {
+            // 迁移完全成功后再提交共享目录设置并刷新下载账本与路径，避免部分失败时指向残缺目录
+            APPLICATION->settings()->set("SharedResourceDir", root);
+            APPLICATION->refreshResourcePaths();
             m_status->setVisible(true);
             m_status->setStyleSheet(QStringLiteral("color: %1;").arg(ui::successColorName()));
             m_status->setText(tr("已迁移到 %1，下载账本已同步（立即生效，不用重启）。"
@@ -445,6 +442,8 @@ void MapResourcePage::applyNow()
 
 bool MapResourcePage::apply()
 {
+    if (m_migrating)
+        return true;
     // 只记设置：真正的搬迁由「应用资源库」按钮执行（可能要搬几个 GB，不该发生在点「确定」时）。
     // 但路径一改就要立刻同步基址 —— 否则「改了路径、没搬文件」这种最常见的手动切换
     // 会让本次会话的下载写到旧目录、classpath 指向旧目录。

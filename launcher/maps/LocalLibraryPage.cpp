@@ -176,11 +176,13 @@ void LocalLibraryPage::importFromPath(const QString& path)
      * 以前是同步调用 + 等待光标 —— 那几秒里整个窗口都不动（审查 P1-5）。
      * 现在丢线程池，扫完再回 UI 线程弹对话框。
      */
-    QApplication::setOverrideCursor(Qt::WaitCursor);
+    if (++m_pendingScans == 1)
+        QApplication::setOverrideCursor(Qt::WaitCursor);
     auto* watcher = new QFutureWatcher<Result<MapScanResult>>(this);
     connect(watcher, &QFutureWatcher<Result<MapScanResult>>::finished, this, [this, watcher, path] {
         watcher->deleteLater();
-        QApplication::restoreOverrideCursor();
+        if (m_pendingScans > 0 && --m_pendingScans == 0)
+            QApplication::restoreOverrideCursor();
 
         const auto scanned = watcher->result();
         if (!scanned || scanned->worlds.isEmpty()) {
@@ -210,6 +212,14 @@ void LocalLibraryPage::importFromPath(const QString& path)
 
     watcher->setFuture(QtConcurrent::run(QThreadPool::globalInstance(),
                                          [path]() { return MapArchiveScanner::scan(path); }));
+}
+
+LocalLibraryPage::~LocalLibraryPage()
+{
+    if (m_pendingScans > 0) {
+        QApplication::restoreOverrideCursor();
+        m_pendingScans = 0;
+    }
 }
 
 }  // namespace maps

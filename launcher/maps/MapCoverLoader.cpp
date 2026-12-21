@@ -454,8 +454,7 @@ void MapCoverLoader::request(const QString& url)
     if (url.isEmpty() || m_queued.contains(url))
         return;
     const QUrl parsed(url);
-    const QString scheme = parsed.scheme().toLower();
-    if (!parsed.isValid() || (scheme != QLatin1String("http") && scheme != QLatin1String("https")))
+    if (!BrowserFetch::isSafeExternalHttpUrl(parsed))
         return;
 
     if (m_bad.contains(url)) {
@@ -564,7 +563,13 @@ void MapCoverLoader::tryDirect()
     m_pendingReplies = m_directQueue.size();
 
     for (const auto& url : m_directQueue) {
-        QNetworkRequest request{ QUrl(url) };
+        const QUrl parsed(url);
+        if (!BrowserFetch::isSafeExternalHttpUrl(parsed)) {
+            failUrl(url, tr("已拦截不安全的封面地址"));
+            --m_pendingReplies;
+            continue;
+        }
+        QNetworkRequest request{ parsed };
         request.setRawHeader("User-Agent",
                              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                              "Chrome/156.0.0.0 Safari/537.36");
@@ -622,6 +627,8 @@ void MapCoverLoader::tryDirect()
                 startBrowser();
         });
     }
+    if (m_pendingReplies <= 0)
+        finishBatch();
 }
 
 QString MapCoverLoader::generatePage(const QStringList& urls) const
@@ -689,50 +696,13 @@ for (let i = 0; i < Math.min(LIMIT, URLS.length); ++i) loadOne(next++, 1);
         .arg(PARALLEL_IN_PAGE);
 }
 
-static bool isSafeExternalCoverUrl(const QUrl& url)
-{
-    const QString scheme = url.scheme().toLower();
-    if (!url.isValid() || (scheme != QLatin1String("http") && scheme != QLatin1String("https")))
-        return false;
-    QString host = url.host().trimmed().toLower();
-    while (host.endsWith(QLatin1Char('.')))
-        host.chop(1);
-    if (host.startsWith(QLatin1Char('[')) && host.endsWith(QLatin1Char(']')))
-        host = host.mid(1, host.size() - 2);
-    if (host.isEmpty() || host == QLatin1String("localhost") || host.endsWith(QLatin1String(".localhost")) ||
-        host.endsWith(QLatin1String(".local"))) {
-        return false;
-    }
-    QHostAddress addr;
-    if (addr.setAddress(host)) {
-        if (addr.isLoopback() || addr.isNull() || addr.isLinkLocal() || addr.isMulticast() || addr.isBroadcast())
-            return false;
-        bool isV4 = false;
-        quint32 v4 = addr.toIPv4Address(&isV4);
-        if (isV4) {
-            const quint8 b0 = static_cast<quint8>((v4 >> 24) & 0xFF);
-            const quint8 b1 = static_cast<quint8>((v4 >> 16) & 0xFF);
-            if (b0 == 0 || b0 == 10 || b0 == 127 || (b0 == 169 && b1 == 254) ||
-                (b0 == 172 && b1 >= 16 && b1 <= 31) || (b0 == 192 && b1 == 168) ||
-                (b0 == 100 && b1 >= 64 && b1 <= 127)) {
-                return false;
-            }
-        } else if (addr.protocol() == QAbstractSocket::IPv6Protocol) {
-            const auto ipv6 = addr.toIPv6Address();
-            if ((ipv6[0] & 0xFE) == 0xFC || (ipv6[0] == 0xFE && (ipv6[1] & 0xC0) == 0x80))
-                return false;
-        }
-    }
-    return true;
-}
-
 void MapCoverLoader::startBrowser()
 {
-    // 仅允许外部 http/https 封面进入 --disable-web-security 的无头浏览器页面（拦截内网/回环防 SSRF）
+    // 仅允许外部 http/https 封面进入 --disable-web-security 的无头浏览器页面（复用统一 SSRF 校验）
     for (int i = m_browserQueue.size() - 1; i >= 0; --i) {
         const QString rawUrl = m_browserQueue.at(i);
         const QUrl u(rawUrl);
-        if (!isSafeExternalCoverUrl(u)) {
+        if (!BrowserFetch::isSafeExternalHttpUrl(u)) {
             m_browserQueue.removeAt(i);
             failUrl(rawUrl, tr("网络通道取图失败"));
         }
@@ -756,6 +726,7 @@ void MapCoverLoader::startBrowser()
                                                   .arg(QCoreApplication::applicationPid())
                                                   .arg(++counter);
     QDir().mkpath(m_browserProfile);
+    QFile::setPermissions(m_browserProfile, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
 
     const auto pagePath = QDir(m_browserProfile).filePath(QStringLiteral("covers.html"));
     QFile page(pagePath);

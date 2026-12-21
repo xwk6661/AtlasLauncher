@@ -47,9 +47,25 @@ constexpr const char* CACHE_FILE = "hall-cache.json";
  * 未定义行为（审查 P0-1）。现在：锁只保护"命中判断 / 整体换入"，解析在锁外，
  * 所以 UI 不会被 3.6 MB 的解析按住。
  */
+struct CacheStamp {
+    qint64 mtimeMs = -1;
+    qint64 size = -1;
+    quint64 saveGen = 0;
+    bool operator==(const CacheStamp& other) const
+    {
+        return mtimeMs == other.mtimeMs && size == other.size && saveGen == other.saveGen;
+    }
+};
+
+quint64 g_saveGen = 0;
+CacheStamp stampFor(const QFileInfo& info, quint64 gen)
+{
+    return CacheStamp{ info.lastModified().toMSecsSinceEpoch(), info.size(), gen };
+}
+
 QMutex g_indexMutex;
 QHash<QString, QJsonObject> g_index;
-QDateTime g_indexStamp;
+CacheStamp g_indexStamp;
 
 /**
  * 整份快照的进程内缓存（2026-12-06 加）。
@@ -66,7 +82,7 @@ QDateTime g_indexStamp;
  */
 QMutex g_snapshotMutex;
 HallSnapshot g_snapshot;
-QDateTime g_snapshotStamp;
+CacheStamp g_snapshotStamp;
 bool g_snapshotCached = false;
 
 QHash<QString, QJsonObject> buildIndex(const HallSnapshot& snapshot)
@@ -90,27 +106,33 @@ QString HallCache::path()
     return FS::PathCombine(root, "maps", QString::fromLatin1(CACHE_FILE));
 }
 
-HallSnapshot HallCache::load()
+static HallSnapshot loadWithStamp(CacheStamp* outStamp)
 {
-    const QFileInfo info(path());
+    const QFileInfo info(HallCache::path());
     if (!info.exists()) {
         QMutexLocker lock(&g_snapshotMutex);
         g_snapshot = HallSnapshot{};
-        g_snapshotStamp = QDateTime();
+        g_snapshotStamp = CacheStamp{};
         g_snapshotCached = false;
+        if (outStamp != nullptr)
+            *outStamp = CacheStamp{};
         return {};
     }
 
     // 文件没变就直接给内存里那份：43 ms 的解析只在"真的换了文件"时付一次
-    const QDateTime stamp = info.lastModified();
+    CacheStamp stamp;
     {
         QMutexLocker lock(&g_snapshotMutex);
-        if (g_snapshotCached && stamp == g_snapshotStamp)
+        stamp = stampFor(info, g_saveGen);
+        if (g_snapshotCached && stamp == g_snapshotStamp) {
+            if (outStamp != nullptr)
+                *outStamp = g_snapshotStamp;
             return g_snapshot;
+        }
     }
 
     HallSnapshot snapshot;
-    QFile file(path());
+    QFile file(HallCache::path());
     if (!file.open(QIODevice::ReadOnly))
         return snapshot;
 
@@ -129,15 +151,24 @@ HallSnapshot HallCache::load()
     snapshot.userRows = root.value(QStringLiteral("users")).toArray();
     snapshot.reviewRows = root.value(QStringLiteral("reviews")).toArray();
 
-    // 存的时候仍用读之前那个 stamp：解析期间文件若被换掉，下一次调用会因 mtime
-    // 不同而重新解析，不会把旧内容当成新内容。
+    // 仅当解析期间未发生更新的 save()（g_saveGen 未前进）时才写回内存快照，
+    // 避免旧读线程覆盖掉新保存的快照。
     {
         QMutexLocker lock(&g_snapshotMutex);
-        g_snapshot = snapshot;
-        g_snapshotStamp = stamp;
-        g_snapshotCached = snapshot.isValid();
+        if (g_saveGen == stamp.saveGen) {
+            g_snapshot = snapshot;
+            g_snapshotStamp = stamp;
+            g_snapshotCached = snapshot.isValid();
+        }
     }
+    if (outStamp != nullptr)
+        *outStamp = stamp;
     return snapshot;
+}
+
+HallSnapshot HallCache::load()
+{
+    return loadWithStamp(nullptr);
 }
 
 bool HallCache::detailsCoverList(const HallSnapshot& snapshot)
@@ -187,11 +218,13 @@ bool HallCache::save(const HallSnapshot& snapshot, QString* error)
 
     // 刚写进去的就是最新内容：快照与 slug 索引同步刷新，省掉下一次 UI 线程解析与重建
     // 锁顺序与 clear() 一致：先 g_indexMutex，再 g_snapshotMutex
-    const QDateTime savedStamp = QFileInfo(target).lastModified();
+    const QFileInfo savedInfo(target);
     QHash<QString, QJsonObject> builtIndex = snapshot.isValid() ? buildIndex(snapshot) : QHash<QString, QJsonObject>{};
     {
         QMutexLocker indexLock(&g_indexMutex);
         QMutexLocker snapLock(&g_snapshotMutex);
+        ++g_saveGen;
+        const CacheStamp savedStamp = stampFor(savedInfo, g_saveGen);
         g_index = std::move(builtIndex);
         g_indexStamp = savedStamp;
         g_snapshot = snapshot;
@@ -210,23 +243,32 @@ QJsonObject HallCache::findListRow(const QString& slug)
     if (!info.exists()) {
         QMutexLocker lock(&g_indexMutex);
         g_index.clear();
-        g_indexStamp = QDateTime();
+        g_indexStamp = CacheStamp{};
         return {};
     }
 
-    // 文件被同步流程整体换掉时 mtime 会变，此时重建成索引
-    const QDateTime stamp = info.lastModified();
+    // 文件被同步流程整体换掉时 mtime/size/saveGen 会变，此时重建成索引
     {
-        QMutexLocker lock(&g_indexMutex);
+        QMutexLocker indexLock(&g_indexMutex);
+        QMutexLocker snapLock(&g_snapshotMutex);
+        const CacheStamp stamp = stampFor(info, g_saveGen);
         if (!g_index.isEmpty() && stamp == g_indexStamp)
             return g_index.value(slug);
     }
 
-    const HallSnapshot snapshot = load();
-    QMutexLocker lock(&g_indexMutex);
-    g_index = buildIndex(snapshot);
-    g_indexStamp = stamp;
-    return g_index.value(slug);
+    CacheStamp loadedStamp;
+    const HallSnapshot snapshot = loadWithStamp(&loadedStamp);
+    if (!snapshot.isValid())
+        return {};
+    QHash<QString, QJsonObject> built = buildIndex(snapshot);
+    const QJsonObject found = built.value(slug);
+    QMutexLocker indexLock(&g_indexMutex);
+    QMutexLocker snapLock(&g_snapshotMutex);
+    if (loadedStamp.saveGen == g_saveGen && loadedStamp == g_snapshotStamp) {
+        g_index = std::move(built);
+        g_indexStamp = loadedStamp;
+    }
+    return found;
 }
 
 void HallCache::warm()
@@ -235,21 +277,27 @@ void HallCache::warm()
     if (!info.exists())
         return;
 
-    const QDateTime stamp = info.lastModified();
     {
-        QMutexLocker lock(&g_indexMutex);
+        QMutexLocker indexLock(&g_indexMutex);
+        QMutexLocker snapLock(&g_snapshotMutex);
+        const CacheStamp stamp = stampFor(info, g_saveGen);
         if (!g_index.isEmpty() && stamp == g_indexStamp)
             return;
     }
 
-    // load() 会顺带把整份快照放进进程内缓存：预热之后 UI 侧再调 load() 只花一次 stat
-    const HallSnapshot snapshot = load();
+    // loadWithStamp() 会顺带把整份快照放进进程内缓存：预热之后 UI 侧再调 load() 只花一次 stat
+    CacheStamp loadedStamp;
+    const HallSnapshot snapshot = loadWithStamp(&loadedStamp);
     if (!snapshot.isValid())
         return;
 
-    QMutexLocker lock(&g_indexMutex);
-    g_index = buildIndex(snapshot);
-    g_indexStamp = stamp;
+    QHash<QString, QJsonObject> built = buildIndex(snapshot);
+    QMutexLocker indexLock(&g_indexMutex);
+    QMutexLocker snapLock(&g_snapshotMutex);
+    if (loadedStamp.saveGen == g_saveGen && loadedStamp == g_snapshotStamp) {
+        g_index = std::move(built);
+        g_indexStamp = loadedStamp;
+    }
 }
 
 void HallCache::warmAsync()
@@ -264,11 +312,12 @@ void HallCache::clear()
     QFile::remove(path());
     QMutexLocker lock(&g_indexMutex);
     g_index.clear();
-    g_indexStamp = QDateTime();
+    g_indexStamp = CacheStamp{};
     {
         QMutexLocker snapshotLock(&g_snapshotMutex);
+        ++g_saveGen;
         g_snapshot = HallSnapshot{};
-        g_snapshotStamp = QDateTime();
+        g_snapshotStamp = CacheStamp{};
         g_snapshotCached = false;
     }
 }

@@ -23,6 +23,8 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonObject>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QSet>
 
 #include <algorithm>
@@ -62,30 +64,38 @@ QString libraryFileForMeta(const MapMeta& meta)
  */
 QSet<QString> knownHallSlugs(bool* cacheValid)
 {
+    static QMutex s_mutex;
     static QString cachedKey;
     static QSet<QString> cached;
 
     const QFileInfo info(HallCache::path());
     const QString key = QStringLiteral("%1|%2").arg(info.lastModified().toMSecsSinceEpoch()).arg(info.size());
-    if (key == cachedKey) {
-        if (cacheValid != nullptr)
-            *cacheValid = !cached.isEmpty();
-        return cached;
+    {
+        QMutexLocker lock(&s_mutex);
+        if (key == cachedKey) {
+            if (cacheValid != nullptr)
+                *cacheValid = !cached.isEmpty();
+            return cached;
+        }
     }
 
     const HallSnapshot snapshot = HallCache::load();
-    cached.clear();
+    QSet<QString> rebuilt;
     if (snapshot.isValid()) {
         for (const auto& value : snapshot.listRows) {
             const QString slug = value.toObject().value(QStringLiteral("slug")).toString();
             if (!slug.isEmpty())
-                cached.insert(slug);
+                rebuilt.insert(slug);
         }
     }
-    cachedKey = key;
-    if (cacheValid != nullptr)
-        *cacheValid = snapshot.isValid();
-    return cached;
+    {
+        QMutexLocker lock(&s_mutex);
+        cached = std::move(rebuilt);
+        cachedKey = key;
+        if (cacheValid != nullptr)
+            *cacheValid = snapshot.isValid();
+        return cached;
+    }
 }
 
 }  // namespace
@@ -332,7 +342,8 @@ MapLinkService::Result MapLinkService::linkLibraryFiles(const QStringList& files
         result.error = linkError;
     }
 
-    emit changed();
+    if (result.changed > 0)
+        emit changed();
     return result;
 }
 
@@ -363,7 +374,8 @@ MapLinkService::Result MapLinkService::unlinkLibraryFiles(const QStringList& fil
         result.error = linkError;
     }
 
-    emit changed();
+    if (result.changed > 0)
+        emit changed();
     return result;
 }
 

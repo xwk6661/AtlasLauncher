@@ -80,8 +80,14 @@ Result<> ArchiveWriter::open()
         }
     }
 
+#ifdef Q_OS_WIN
     auto archiveNameW = m_filename.toStdWString();
-    if (archive_write_open_filename_w(m_archive, archiveNameW.data()) != ARCHIVE_OK) {
+    const int openRes = archive_write_open_filename_w(m_archive, archiveNameW.data());
+#else
+    const QByteArray encodedName = QFile::encodeName(m_filename);
+    const int openRes = archive_write_open_filename(m_archive, encodedName.constData());
+#endif
+    if (openRes != ARCHIVE_OK) {
         return std::unexpected{ QString("Could not open archive %1 for writing: %2").arg(m_filename, archive_error_string(m_archive)) };
     }
 

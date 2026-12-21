@@ -17,11 +17,21 @@
  */
 #include "ExportToZipTask.h"
 
+#include <QMetaObject>
 #include <QtConcurrent>
 
 #include "FileSystem.h"
 
 namespace MMCZip {
+ExportToZipTask::~ExportToZipTask()
+{
+    m_buildZipWatcher.disconnect(this);
+    if (m_buildZipFuture.isRunning()) {
+        m_buildZipFuture.cancel();
+        m_buildZipFuture.waitForFinished();
+    }
+}
+
 void ExportToZipTask::executeTask()
 {
     setStatus("Adding files...");
@@ -48,14 +58,20 @@ auto ExportToZipTask::exportZip() -> Result<>
         }
     }
 
+    const qint64 totalFiles = m_files.length();
+    qint64 processedFiles = 0;
     for (const QFileInfo& file : m_files) {
         if (m_buildZipFuture.isCanceled())
             return {};
 
         auto absolute = file.absoluteFilePath();
         auto relative = m_dir.relativeFilePath(absolute);
-        setStatus("Compressing: " + relative);
-        setProgress(m_progress + 1, m_progressTotal);
+        const qint64 current = ++processedFiles;
+        const QString statusText = "Compressing: " + relative;
+        QMetaObject::invokeMethod(this, [this, statusText, current, totalFiles] {
+            setStatus(statusText);
+            setProgress(current, totalFiles);
+        }, Qt::QueuedConnection);
         if (m_followSymlinks) {
             if (file.isSymLink())
                 absolute = file.symLinkTarget();

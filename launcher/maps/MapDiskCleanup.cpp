@@ -101,8 +101,9 @@ CleanupStats MapDiskCleanup::cleanDirectoryTree(const QString& rootDir, int maxA
         static const QRegularExpression kPrivatePartRe(QStringLiteral("\\.part-[0-9a-fA-F]+(\\.parallel)?$"));
         if (fileName.endsWith(QStringLiteral(".part.parallel")) || kPrivatePartRe.match(fileName).hasMatch()) {
             const QDateTime mtime = it.fileInfo().lastModified();
-            constexpr qint64 kParallelGraceSecs = 3600;
-            if (maxAgeDays <= 0 || (mtime.isValid() && mtime.secsTo(now) >= kParallelGraceSecs)) {
+            // 即使手动清理传 maxAgeDays <= 0，也保留 10 分钟保护窗口，避免误删正在写入的活跃分片
+            const qint64 graceSecs = maxAgeDays <= 0 ? 600 : 3600;
+            if (mtime.isValid() && mtime.secsTo(now) >= graceSecs) {
                 const qint64 size = it.fileInfo().size();
                 if (QFile::remove(filePath)) {
                     stats.removedParallelPartFiles++;

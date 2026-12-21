@@ -86,6 +86,7 @@ class OptiFineDialog : public QDialog {
     QString m_loaderName;
     QNetworkAccessManager* m_nam = nullptr;
     QPointer<QNetworkReply> m_activeReply;
+    quint64 m_requestGen = 0;
 
     QList<Build> m_builds;
     Build m_pending;      // 正在下载的那一个

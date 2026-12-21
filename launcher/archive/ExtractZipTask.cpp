@@ -17,12 +17,22 @@
  */
 #include "ExtractZipTask.h"
 #include <QFileInfo>
+#include <QMetaObject>
 #include <QtConcurrent>
 #include "FileSystem.h"
 #include "archive/ArchiveReader.h"
 #include "archive/ArchiveWriter.h"
 
 namespace MMCZip {
+
+ExtractZipTask::~ExtractZipTask()
+{
+    m_zipWatcher.disconnect(this);
+    if (m_zipFuture.isRunning()) {
+        m_zipFuture.cancel();
+        m_zipFuture.waitForFinished();
+    }
+}
 
 void ExtractZipTask::executeTask()
 {
@@ -49,8 +59,12 @@ auto ExtractZipTask::extractZip() -> Result<>
     auto extPtr = ArchiveWriter::createDiskWriter();
     auto ext = extPtr.get();
 
-    setStatus("Extracting files...");
-    setProgress(0, m_input.getFiles().count());
+    const qint64 totalEntries = m_input.getFiles().count();
+    qint64 processedEntries = 0;
+    QMetaObject::invokeMethod(this, [this, totalEntries] {
+        setStatus("Extracting files...");
+        setProgress(0, totalEntries);
+    }, Qt::QueuedConnection);
     auto fileName = m_input.getZipName();
     constexpr qint64 kMaxTotalExtractBytes = 16LL * 1024 * 1024 * 1024;  // 16 GiB
     constexpr int kMaxExtractEntries = 200000;
@@ -60,10 +74,13 @@ auto ExtractZipTask::extractZip() -> Result<>
     const QString rootPrefix = cleanRoot.endsWith(QLatin1Char('/')) ? cleanRoot : (cleanRoot + QLatin1Char('/'));
 
     if (const auto result = m_input.parse([this, &target, &target_top_dir, &cleanRoot, &rootPrefix, ext, &extracted,
-                                           &cumulativeBytes, &entryCount](ArchiveReader::File* f) -> Result<> {
+                                           &cumulativeBytes, &entryCount, &processedEntries, totalEntries](ArchiveReader::File* f) -> Result<> {
             if (m_zipFuture.isCanceled())
                 return std::unexpected{ "Cancelled" };
-            setProgress(m_progress + 1, m_progressTotal);
+            const qint64 current = ++processedEntries;
+            QMetaObject::invokeMethod(this, [this, current, totalEntries] {
+                setProgress(current, totalEntries);
+            }, Qt::QueuedConnection);
             QString file_name = f->filename();
             if (!file_name.startsWith(m_subdirectory)) {
                 return f->skip();
@@ -78,7 +95,10 @@ auto ExtractZipTask::extractZip() -> Result<>
 
             auto relative_file_name = QDir::fromNativeSeparators(file_name.mid(m_subdirectory.size()));
             auto original_name = relative_file_name;
-            setStatus("Unpacking: " + relative_file_name);
+            const QString unpackStatus = "Unpacking: " + relative_file_name;
+            QMetaObject::invokeMethod(this, [this, unpackStatus] {
+                setStatus(unpackStatus);
+            }, Qt::QueuedConnection);
 
             // Normalize backslash separators before path-escape checks on all platforms
             relative_file_name.replace(QLatin1Char('\\'), QLatin1Char('/'));

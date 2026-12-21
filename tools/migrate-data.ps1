@@ -160,10 +160,11 @@ foreach ($f in @('atlas.cfg', 'mod-presets.json')) {
 
 $escapedDst = $dstFwd.Replace('$', '$$')
 $escapedDstNative = $dst.Replace('$', '$$')
+$boundary = '(?=$|[\\/"'']|\r|\n)'
 $patterns = @(
-    @{ Find = [regex]::Escape($srcFwd); Replace = $escapedDst },
-    @{ Find = [regex]::Escape($src); Replace = $escapedDstNative },
-    @{ Find = [regex]::Escape($src.Replace('\', '\\')); Replace = ($escapedDstNative.Replace('\', '\\')) }
+    @{ Find = [regex]::Escape($srcFwd) + $boundary; Replace = $escapedDst },
+    @{ Find = [regex]::Escape($src) + $boundary; Replace = $escapedDstNative },
+    @{ Find = [regex]::Escape($src.Replace('\', '\\')) + $boundary; Replace = ($escapedDstNative.Replace('\', '\\')) }
 )
 
 if (-not $VerifyOnly) {
@@ -234,9 +235,11 @@ else {
     Write-Output 'shared library : (not set - assets / libraries / java fall back to the data root)'
 }
 
+$verifyWarnings = 0
 $expectedInstanceDir = $dstFwd + '/instances'
 if ($instanceDirCfg -and ((Normalize $instanceDirCfg) -ine $expectedInstanceDir)) {
     Write-Output "WARNING: atlas.cfg InstanceDir still points elsewhere: $instanceDirCfg"
+    $verifyWarnings++
 }
 
 $assetsRoot = if ($shared) { Join-Path $shared 'assets' } else { Join-Path $dst 'assets' }
@@ -246,6 +249,7 @@ Write-Output ("instances      : {0}" -f $instanceDirs.Count)
 
 if (-not (Test-Path -LiteralPath (Join-Path $dst 'metacache'))) {
     Write-Output 'WARNING: metacache is missing - libraries/ will be re-downloaded in full'
+    $verifyWarnings++
 }
 
 $rows = @()
@@ -297,28 +301,38 @@ Write-Output 'from the shared library. Non-zero means that version needs a downl
 # artifacts stay behind, so the source root is still a usable UI-test sandbox.
 if ($Move -and -not $VerifyOnly) {
     Write-Output ''
-    Write-Output '=== move: removing the copied items from the source ==='
-    # portable.txt stays: without --dir a bare atlas.exe run must remain a self-contained
-    # (empty) sandbox instead of falling back to %APPDATA%.
-    $keepOnMove = @('portable.txt')
-    $removed = 0
-    foreach ($item in $items) {
-        if ($keepOnMove -contains $item) {
-            Write-Output ("  kept        {0} (keeps the source self-contained)" -f $item)
-            continue
+    if ($verifyWarnings -gt 0) {
+        Write-Output ("=== move: skipped removing source items due to {0} verification warning(s) ===" -f $verifyWarnings)
+    }
+    else {
+        Write-Output '=== move: removing the copied items from the source ==='
+        # portable.txt stays: without --dir a bare atlas.exe run must remain a self-contained
+        # (empty) sandbox instead of falling back to %APPDATA%.
+        $keepOnMove = @('portable.txt')
+        $removed = 0
+        $removeFailed = 0
+        foreach ($item in $items) {
+            if ($keepOnMove -contains $item) {
+                Write-Output ("  kept        {0} (keeps the source self-contained)" -f $item)
+                continue
+            }
+            $p = Join-Path $src $item
+            if (-not (Test-Path -LiteralPath $p)) { continue }
+            try {
+                Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop
+                Write-Output ("  removed     {0}" -f $p)
+                $removed++
+            }
+            catch {
+                Write-Output ("  FAILED      {0} ({1})" -f $p, $_.Exception.Message)
+                $removeFailed++
+            }
         }
-        $p = Join-Path $src $item
-        if (-not (Test-Path -LiteralPath $p)) { continue }
-        try {
-            Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop
-            Write-Output ("  removed     {0}" -f $p)
-            $removed++
-        }
-        catch {
-            Write-Output ("  FAILED      {0} ({1})" -f $p, $_.Exception.Message)
+        Write-Output ("  {0} item(s) removed; source now keeps only binaries / logs-moved / build artifacts" -f $removed)
+        if ($removeFailed -gt 0) {
+            throw ("Failed to remove {0} source item(s) during -Move" -f $removeFailed)
         }
     }
-    Write-Output ("  {0} item(s) removed; source now keeps only binaries / logs-moved / build artifacts" -f $removed)
 }
 
 Write-Output ''

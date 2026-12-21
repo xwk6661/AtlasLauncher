@@ -191,10 +191,10 @@ Result<QStringList> extractSubDir(ArchiveReader* zip, const QString& subdir, con
     if (const auto result = zip->parse([&subdir, &target, &target_top_dir, ext, &extracted, &newlyExtracted, &progress, totalEntries, &cumulativeBytes](ArchiveReader::File* f) -> Result<> {
             QString file_name = f->filename();
             file_name.replace(QLatin1Char('\\'), QLatin1Char('/'));
-            file_name = FS::RemoveInvalidPathChars(file_name);
             if (!file_name.startsWith(subdir)) {
                 return f->skip();
             }
+            file_name = subdir + FS::RemoveInvalidPathChars(file_name.mid(subdir.size()));
             constexpr int kMaxExtractEntries = 200000;
             if (extracted.size() >= kMaxExtractEntries) {
                 return std::unexpected{ QStringLiteral("Archive exceeds maximum allowed entry count (%1)").arg(kMaxExtractEntries) };

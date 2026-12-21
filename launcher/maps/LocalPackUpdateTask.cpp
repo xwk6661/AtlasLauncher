@@ -242,12 +242,21 @@ bool rollbackFromJournal(const QString& txDir)
             allOk = false;
             continue;
         }
+        const QString tmpRestore = orig + QStringLiteral(".rollback.tmp");
+        QFile::remove(tmpRestore);
+        if (!QFile::copy(bak, tmpRestore)) {
+            qWarning() << "LocalPackUpdateTask: 回滚复制备份到临时文件失败:" << orig;
+            allOk = false;
+            continue;
+        }
         if (QFileInfo::exists(orig) && !QFile::remove(orig)) {
+            QFile::remove(tmpRestore);
             qWarning() << "LocalPackUpdateTask: 回滚清理目标文件失败:" << orig;
             allOk = false;
             continue;
         }
-        if (!QFile::copy(bak, orig)) {
+        if (!QFile::rename(tmpRestore, orig)) {
+            QFile::remove(tmpRestore);
             qWarning() << "LocalPackUpdateTask: 回滚恢复备份失败:" << orig;
             allOk = false;
         }
@@ -407,13 +416,23 @@ class UpdateTransaction {
                 allOk = false;
                 continue;
             }
+            const QString tmpRestore = entry.originalPath + QStringLiteral(".rollback.tmp");
+            QFile::remove(tmpRestore);
+            if (!QFile::copy(entry.backupPath, tmpRestore)) {
+                qWarning() << "LocalPackUpdateTask: 回滚复制备份到临时文件失败:" << entry.originalPath;
+                remainingBackups.prepend(entry);
+                allOk = false;
+                continue;
+            }
             if (QFileInfo::exists(entry.originalPath) && !QFile::remove(entry.originalPath)) {
+                QFile::remove(tmpRestore);
                 qWarning() << "LocalPackUpdateTask: 回滚移除目标文件失败:" << entry.originalPath;
                 remainingBackups.prepend(entry);
                 allOk = false;
                 continue;
             }
-            if (!QFile::copy(entry.backupPath, entry.originalPath)) {
+            if (!QFile::rename(tmpRestore, entry.originalPath)) {
+                QFile::remove(tmpRestore);
                 qWarning() << "LocalPackUpdateTask: 回滚恢复备份文件失败:" << entry.originalPath;
                 remainingBackups.prepend(entry);
                 allOk = false;
@@ -623,8 +642,8 @@ Result<Stats> applyExtractedPackDir(const QString& instanceRoot,
         return std::unexpected{ QStringLiteral("无法创建目标游戏目录：%1").arg(gameRoot) };
 
     const QString targetGameCanonical = QFileInfo(gameRoot).canonicalFilePath();
-    const QString targetGameAbs = QDir(gameRoot).absolutePath();
-    const QString targetGamePrefix = targetGameAbs + QLatin1Char('/');
+    const QString targetGameAbs = QDir::cleanPath(QDir(gameRoot).absolutePath());
+    const QString targetGamePrefix = targetGameAbs.endsWith(QLatin1Char('/')) ? targetGameAbs : (targetGameAbs + QLatin1Char('/'));
 
     UpdateTransaction tx;
     QString txError;
@@ -650,13 +669,19 @@ Result<Stats> applyExtractedPackDir(const QString& instanceRoot,
                 continue;
 
             const QString dstPath = QDir(gameRoot).filePath(rel);
+#ifdef Q_OS_WIN
+            constexpr Qt::CaseSensitivity kLocalFsCase = Qt::CaseInsensitive;
+            const QString managedKey = rel.toLower();
+#else
+            constexpr Qt::CaseSensitivity kLocalFsCase = Qt::CaseSensitive;
+            const QString managedKey = rel;
+#endif
             const QString dstClean = QDir::cleanPath(QFileInfo(dstPath).absoluteFilePath());
-            if (!dstClean.startsWith(targetGamePrefix, Qt::CaseInsensitive) || !isWithinCanonicalRoot(dstPath, targetGameCanonical))
+            if (!dstClean.startsWith(targetGamePrefix, kLocalFsCase) || !isWithinCanonicalRoot(dstPath, targetGameCanonical))
                 continue;
 
-            const QString lowerKey = rel.toLower();
-            if (!newManagedKeys.contains(lowerKey)) {
-                newManagedKeys.insert(lowerKey);
+            if (!newManagedKeys.contains(managedKey)) {
+                newManagedKeys.insert(managedKey);
                 newManagedFiles.append(rel);
             }
 
@@ -679,12 +704,19 @@ Result<Stats> applyExtractedPackDir(const QString& instanceRoot,
 
             if (!isSafeRelativePath(oldRel) || isProtectedUserPath(oldRel) || !isCleanableManagedPath(oldRel))
                 continue;
-            if (newManagedKeys.contains(oldRel.toLower()))
+#ifdef Q_OS_WIN
+            constexpr Qt::CaseSensitivity kLocalFsCase = Qt::CaseInsensitive;
+            const QString oldManagedKey = oldRel.toLower();
+#else
+            constexpr Qt::CaseSensitivity kLocalFsCase = Qt::CaseSensitive;
+            const QString oldManagedKey = oldRel;
+#endif
+            if (newManagedKeys.contains(oldManagedKey))
                 continue;
 
             const QString oldPath = QDir(gameRoot).filePath(oldRel);
             const QString oldClean = QDir::cleanPath(QFileInfo(oldPath).absoluteFilePath());
-            if (!oldClean.startsWith(targetGamePrefix, Qt::CaseInsensitive) || !isWithinCanonicalRoot(oldPath, targetGameCanonical))
+            if (!oldClean.startsWith(targetGamePrefix, kLocalFsCase) || !isWithinCanonicalRoot(oldPath, targetGameCanonical))
                 continue;
             if (tx.removeFile(oldPath, nullptr))
                 ++stats.removedStaleFiles;

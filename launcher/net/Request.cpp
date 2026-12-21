@@ -43,6 +43,7 @@
 #include <QTimeZone>
 #include <QFileInfo>
 #include <QHash>
+#include <QHostAddress>
 #include <QHttpMultiPart>
 #include <QIODevice>
 #include <QLocale>
@@ -223,6 +224,12 @@ void Request::addValidator(Validator* v)
 void Request::executeTask()
 {
     ++m_generation;
+    // NetJob 会在 429 失败后将同一个 Request 重新入队：必须重置终态与计数标志，
+    // 否则后续非 429 失败会被 downloadFinished() 中的 if (m_rateLimitFailed) 静默吞掉导致任务挂死。
+    if (m_rateLimitFailed) {
+        m_rateLimitFailed = false;
+        m_retryCount = 0;
+    }
     // 记下"用户真正想要的地址"，供镜像彻底不可用时回落官方源使用。
     // 只在第一轮记：重定向之后 m_url 已经是节点地址，不能拿它当回落目标。
     if (m_officialUrl.isEmpty())
@@ -556,11 +563,16 @@ auto Request::handleRedirect() -> bool
             redirectStr = m_reply->url().scheme() + ":" + redirectStr;
         } else if (redirectStr.startsWith("/")) {
             /*
-             * IF the URL begins with /, we need to process it as a relative URL
+             * IF the URL begins with /, resolve against origin only so old query/fragment/userinfo
+             * cannot leak onto the redirected path and query parameters inside redirectStr are parsed.
              */
-            auto url = m_reply->url();
-            url.setPath(redirectStr, QUrl::TolerantMode);
-            redirectStr = url.toString();
+            const QUrl prevUrl = m_reply->url();
+            QUrl origin;
+            origin.setScheme(prevUrl.scheme());
+            origin.setHost(prevUrl.host());
+            if (prevUrl.port() != -1)
+                origin.setPort(prevUrl.port());
+            redirectStr = origin.toString() + redirectStr;
         }
 
         /*
@@ -582,8 +594,90 @@ auto Request::handleRedirect() -> bool
     QUrl resolved = redirect.isRelative() ? m_reply->url().resolved(redirect) : redirect;
     const QString prevScheme = m_reply->url().scheme().toLower();
     const QString nextScheme = resolved.scheme().toLower();
-    if (!resolved.isValid() || (nextScheme != QLatin1String("http") && nextScheme != QLatin1String("https")) ||
-        (prevScheme == QLatin1String("https") && nextScheme == QLatin1String("http"))) {
+    auto isPrivateV4 = [](quint32 v4) -> bool {
+        const quint8 b0 = static_cast<quint8>((v4 >> 24) & 0xFF);
+        const quint8 b1 = static_cast<quint8>((v4 >> 16) & 0xFF);
+        return b0 == 0 || b0 == 10 || b0 == 127 || b0 >= 224 ||
+               (b0 == 169 && b1 == 254) || (b0 == 172 && b1 >= 16 && b1 <= 31) ||
+               (b0 == 192 && b1 == 168) || (b0 == 100 && b1 >= 64 && b1 <= 127);
+    };
+    auto isNonCanonicalIpv4 = [](const QString& h) -> bool {
+        const QStringList parts = h.split(QLatin1Char('.'), Qt::KeepEmptyParts);
+        if (parts.isEmpty() || parts.size() > 4)
+            return false;
+        bool nonCanon = (parts.size() != 4);
+        for (const QString& p : parts) {
+            if (p.isEmpty())
+                return true;
+            if (p.startsWith(QLatin1String("0x"))) {
+                if (p.size() <= 2)
+                    return false;
+                for (int i = 2; i < p.size(); ++i) {
+                    const QChar c = p.at(i);
+                    if (!((c >= QLatin1Char('0') && c <= QLatin1Char('9')) ||
+                          (c >= QLatin1Char('a') && c <= QLatin1Char('f'))))
+                        return false;
+                }
+                nonCanon = true;
+                continue;
+            }
+            for (int i = 0; i < p.size(); ++i) {
+                if (p.at(i) < QLatin1Char('0') || p.at(i) > QLatin1Char('9'))
+                    return false;
+            }
+            if (p.size() > 1 && p.startsWith(QLatin1Char('0')))
+                nonCanon = true;
+        }
+        return nonCanon;
+    };
+    auto isLocalOrPrivateHost = [&](const QUrl& u) -> bool {
+        QString h = u.host().trimmed().toLower();
+        while (h.endsWith(QLatin1Char('.')))
+            h.chop(1);
+        if (h.startsWith(QLatin1Char('[')) && h.endsWith(QLatin1Char(']')))
+            h = h.mid(1, h.size() - 2);
+        if (h.isEmpty() || h == QLatin1String("localhost") || h.endsWith(QLatin1String(".localhost")) ||
+            h.endsWith(QLatin1String(".local")) || h.endsWith(QLatin1String(".internal")) ||
+            h.endsWith(QLatin1String(".home.arpa")) || h.contains(QLatin1Char('%')) || isNonCanonicalIpv4(h))
+            return true;
+        QHostAddress addr;
+        if (addr.setAddress(h)) {
+            if (addr.isLoopback() || addr.isNull() || addr.isLinkLocal() || addr.isMulticast() || addr.isBroadcast())
+                return true;
+            bool isV4 = false;
+            const quint32 v4 = addr.toIPv4Address(&isV4);
+            if (isV4)
+                return isPrivateV4(v4);
+            if (addr.protocol() == QAbstractSocket::IPv6Protocol) {
+                const auto v6 = addr.toIPv6Address();
+                if ((v6[0] & 0xFE) == 0xFC || (v6[0] == 0xFE && (v6[1] & 0xC0) == 0x80) ||
+                    (v6[0] == 0x00 && v6[1] == 0x64 && v6[2] == 0xFF && v6[3] == 0x9B) ||
+                    (v6[0] == 0x20 && v6[1] == 0x01 && v6[2] == 0x00 && v6[3] == 0x00))
+                    return true;
+                if (v6[0] == 0x20 && v6[1] == 0x02) {
+                    const quint32 embedded = (static_cast<quint32>(v6[2]) << 24) |
+                                             (static_cast<quint32>(v6[3]) << 16) |
+                                             (static_cast<quint32>(v6[4]) << 8) | static_cast<quint32>(v6[5]);
+                    if (isPrivateV4(embedded))
+                        return true;
+                }
+                bool prefix96Zero = true;
+                for (int i = 0; i < 12; ++i) {
+                    if (v6[i] != 0) {
+                        prefix96Zero = false;
+                        break;
+                    }
+                }
+                if (prefix96Zero)
+                    return true;
+            }
+        }
+        return false;
+    };
+    const bool crossBoundarySsrf = !isLocalOrPrivateHost(m_reply->url()) && isLocalOrPrivateHost(resolved);
+    if (!resolved.isValid() || !resolved.userInfo().isEmpty() ||
+        (nextScheme != QLatin1String("http") && nextScheme != QLatin1String("https")) ||
+        (prevScheme == QLatin1String("https") && nextScheme == QLatin1String("http")) || crossBoundarySsrf) {
         qCWarning(m_logCat) << getUid().toString() << "Rejected unsafe redirect URL:" << resolved.toString();
         m_sink->abort();
         emitFailed(tr("Unsafe redirect"));
@@ -626,7 +720,10 @@ void Request::handleAutoRetry(int64_t delay)
                        .arg(retryAfter.toLocalTime().toString(QLocale::system().dateTimeFormat(QLocale::ShortFormat))));
         return;
     }
-    // 429 响应可能附带了 JSON/HTML 错误正文并已写入 FileSink，重试前必须清空防止续传拼接损坏文件
+    // 429 响应可能附带了 JSON/HTML 错误正文并已写入 FileSink，重试前必须清空防止续传拼接损坏文件；
+    // 同时停掉空闲/低速看门狗，避免最长 60s 的退避等待期间误触停滞判定。
+    m_idleTimer.stop();
+    m_speedTimer.stop();
     if (m_sink)
         m_sink->abort();
     qCDebug(m_logCat) << getUid().toString() << "Retyring Request in" << delay << "seconds";
@@ -1348,9 +1445,17 @@ void Request::onChunkReadyRead(int index, QNetworkReply* reply)
     if (!m_parallel || index < 0 || index >= m_chunks.size())
         return;
     auto& chunk = m_chunks[index];
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     auto data = reply->readAll();
     if (data.isEmpty())
         return;
+    // 仅允许 206 Partial Content 写入分片偏移：4xx/5xx/3xx/200 错误或整包正文直接丢弃，不污染 .part.parallel；
+    // 不置 m_chunkFailed（保留给本地写盘错误），让 onChunkFinished 正常执行 429 限流/单片重试/200 降级。
+    if (status != 0 && status != 206) {
+        if (status == 200)
+            reply->abort();
+        return;
+    }
 
     // 服务器不认 Range 时会把整个文件塞回来；截到本片应有的长度，并标记失败（随后降级）
     const qint64 capacity = chunk.end - chunk.start + 1 - chunk.received;
@@ -1426,9 +1531,12 @@ void Request::onChunkFinished(int index, QNetworkReply* reply)
         return;
     auto& chunk = m_chunks[index];
 
-    // 收尾时把残留数据读干净
+    // 状态码必须取分片自己的 reply —— 并行模式下 m_reply 已经丢了；必须在写残留数据之前检查
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+
+    // 收尾时把残留数据读干净，但仅在 206 Partial Content 时写入目标偏移
     auto data = reply->readAll();
-    if (!data.isEmpty()) {
+    if (!data.isEmpty() && (status == 206 || status == 0)) {
         const qint64 capacity = chunk.end - chunk.start + 1 - chunk.received;
         if (data.size() > capacity)
             data.truncate(static_cast<int>(qMax<qint64>(0, capacity)));
@@ -1437,9 +1545,6 @@ void Request::onChunkFinished(int index, QNetworkReply* reply)
         else
             chunk.received += data.size();
     }
-
-    // 状态码必须取分片自己的 reply —— 并行模式下 m_reply 已经丢了
-    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
 
     // 200 说明服务器根本没理会 Range（把整个文件塞回来了）：别再傻重试，直接降级
     if (status == 200) {
@@ -1812,8 +1917,15 @@ void Request::downloadReadyRead()
         }
 
         auto data = m_reply->readAll();
-        if (replyStatusCode() >= 400) {
-            m_errorResponse.append(data);
+        const int statusCode = replyStatusCode();
+        // 3xx 重定向响应体（如 CDN 返回的 HTML 提示页）绝不可写入 FileSink 污染续传偏移
+        if (statusCode >= 300 && statusCode < 400)
+            return;
+        if (statusCode >= 400) {
+            static constexpr qsizetype kMaxErrorResponseBytes = 64 * 1024;
+            if (m_errorResponse.size() < kMaxErrorResponseBytes) {
+                m_errorResponse.append(data.left(kMaxErrorResponseBytes - m_errorResponse.size()));
+            }
             if (m_sink->supportsResume())
                 return;
         }
@@ -1843,6 +1955,8 @@ auto Request::abort() -> bool
         disconnect(m_reply.get(), &QNetworkReply::readyRead, this, nullptr);
         disconnect(m_reply.get(), &QNetworkReply::metaDataChanged, this, nullptr);
         disconnect(m_reply.get(), &QNetworkReply::downloadProgress, this, nullptr);
+        disconnect(m_reply.get(), &QNetworkReply::uploadProgress, this, nullptr);
+        disconnect(m_reply.get(), &QNetworkReply::sslErrors, this, nullptr);
         m_reply->abort();
     } else {
         emit aborted();

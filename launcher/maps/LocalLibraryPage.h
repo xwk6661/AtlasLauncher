@@ -44,6 +44,7 @@ class LocalLibraryPage : public QWidget, public BasePage {
 
    public:
     explicit LocalLibraryPage(NewInstanceDialog* dialog, QWidget* parent = nullptr);
+    ~LocalLibraryPage() override;
 
     QString id() const override { return QStringLiteral("maplibrary"); }
     QString displayName() const override { return tr("本地库"); }
@@ -62,6 +63,7 @@ class LocalLibraryPage : public QWidget, public BasePage {
     QPushButton* m_reviewButton = nullptr;
     /// 自动关联每次运行只做一遍（结果已落进索引，重复扫没有意义）
     bool m_autoLinkedOnce = false;
+    int m_pendingScans = 0;
 };
 
 }  // namespace maps

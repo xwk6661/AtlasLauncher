@@ -235,12 +235,41 @@ bool MapLibrary::removeItems(const QStringList& files, QString* error)
         return false;
     }
 
+    auto isSafeLeaf = [](const QString& name) -> bool {
+        return !name.isEmpty() && name != QLatin1String(".") && name != QLatin1String("..") &&
+               !name.contains(QLatin1Char('/')) && !name.contains(QLatin1Char('\\')) &&
+               !name.contains(QLatin1Char(':')) && !name.contains(QLatin1Char('\0')) &&
+               QFileInfo(name).fileName() == name;
+    };
     const QString dir = libraryDir();
+    const QString cleanDir = QDir::cleanPath(QDir(dir).absolutePath());
+    const QString dirPrefix = cleanDir.endsWith(QLatin1Char('/')) ? cleanDir : (cleanDir + QLatin1Char('/'));
+    // 先全量校验待删除项路径，再执行任何磁盘删除，避免前几项已删、后一项被拒时索引失步
+    for (const auto& item : m_items) {
+        if (!targets.contains(item.file))
+            continue;
+        if (!isSafeLeaf(item.file)) {
+            if (error != nullptr)
+                *error = QCoreApplication::translate("MapLibrary", "非法文件名，已拒绝删除：%1").arg(item.file);
+            return false;
+        }
+        const QString path = QDir::cleanPath(FS::PathCombine(cleanDir, item.file));
+#ifdef Q_OS_WIN
+        const bool inLib = path.startsWith(dirPrefix, Qt::CaseInsensitive);
+#else
+        const bool inLib = path.startsWith(dirPrefix, Qt::CaseSensitive);
+#endif
+        if (!inLib || QFileInfo(path).isSymLink()) {
+            if (error != nullptr)
+                *error = QCoreApplication::translate("MapLibrary", "路径越界，已拒绝删除：%1").arg(item.file);
+            return false;
+        }
+    }
     QStringList removed;
     for (const auto& item : m_items) {
         if (!targets.contains(item.file))
             continue;
-        const QString path = FS::PathCombine(dir, item.file);
+        const QString path = QDir::cleanPath(FS::PathCombine(cleanDir, item.file));
         if (QFile::exists(path) && !QFile::remove(path)) {
             if (!removed.isEmpty()) {
                 const QSet<QString> partialDrop(removed.begin(), removed.end());
@@ -436,22 +465,62 @@ int MapLibrary::normalizeFileNames(QString* error)
     if (plans.isEmpty())
         return 0;
 
-    int renamed = 0;
+    auto isSafeLeaf = [](const QString& name) -> bool {
+        return !name.isEmpty() && name != QLatin1String(".") && name != QLatin1String("..") &&
+               !name.contains(QLatin1Char('/')) && !name.contains(QLatin1Char('\\')) &&
+               !name.contains(QLatin1Char(':')) && !name.contains(QLatin1Char('\0')) &&
+               QFileInfo(name).fileName() == name;
+    };
+    struct CompletedRename {
+        int index = -1;
+        QString from;
+        QString to;
+        QString fromPath;
+        QString toPath;
+    };
+    QList<CompletedRename> completed;
+    bool failedRename = false;
     for (const auto& plan : plans) {
+        if (!isSafeLeaf(plan.from) || !isSafeLeaf(plan.to)) {
+            if (error != nullptr)
+                *error = QCoreApplication::translate("MapLibrary", "非法文件名，已拒绝改名：%1 → %2")
+                             .arg(plan.from, plan.to);
+            failedRename = true;
+            break;
+        }
         const QString from = FS::PathCombine(dir, plan.from);
         const QString to = FS::PathCombine(dir, plan.to);
         if (!QFile::rename(from, to)) {
             if (error != nullptr)
                 *error = QCoreApplication::translate("MapLibrary", "改名失败：%1 → %2")
                              .arg(QDir::toNativeSeparators(from), QDir::toNativeSeparators(to));
+            failedRename = true;
             break;
         }
 
         m_items[plan.index].file = plan.to;
         m_items[plan.index].path = to;
+        completed.append({ plan.index, plan.from, plan.to, from, to });
+    }
 
-        // 实例侧：map.json 里存的绝对路径跟着改，否则重装会说"找不到来源压缩包"
-        if (APPLICATION != nullptr && APPLICATION->instances() != nullptr) {
+    int renamed = completed.size();
+    if (renamed > 0) {
+        const bool indexSaved = saveIndex();
+        if (!indexSaved) {
+            // 索引写入失败：回滚已改名的文件与内存条目（此时尚未改写实例 map.json，不会产生悬空路径）
+            for (int i = completed.size() - 1; i >= 0; --i) {
+                const auto& c = completed.at(i);
+                if (QFile::rename(c.toPath, c.fromPath)) {
+                    m_items[c.index].file = c.from;
+                    m_items[c.index].path = c.fromPath;
+                    --renamed;
+                }
+            }
+            if (error != nullptr)
+                *error = QCoreApplication::translate("MapLibrary", "索引写不进去，已尝试回滚改名：%1")
+                             .arg(QDir::toNativeSeparators(indexPath()));
+        } else if (APPLICATION != nullptr && APPLICATION->instances() != nullptr) {
+            // 索引落盘成功后，再同步更新实例侧 map.json 里的来源归档路径
             auto* instances = APPLICATION->instances();
             for (int i = 0; i < instances->count(); ++i) {
                 auto* instance = instances->at(i);
@@ -465,13 +534,15 @@ int MapLibrary::normalizeFileNames(QString* error)
                 if (!loadError.isEmpty())
                     continue;
                 bool touched = false;
-                if (!meta.archive.libraryCopy.isEmpty() && QFileInfo(meta.archive.libraryCopy) == QFileInfo(from)) {
-                    meta.archive.libraryCopy = to;
-                    touched = true;
-                }
-                if (!meta.archive.path.isEmpty() && QFileInfo(meta.archive.path) == QFileInfo(from)) {
-                    meta.archive.path = to;
-                    touched = true;
+                for (const auto& c : completed) {
+                    if (!meta.archive.libraryCopy.isEmpty() && QFileInfo(meta.archive.libraryCopy) == QFileInfo(c.fromPath)) {
+                        meta.archive.libraryCopy = c.toPath;
+                        touched = true;
+                    }
+                    if (!meta.archive.path.isEmpty() && QFileInfo(meta.archive.path) == QFileInfo(c.fromPath)) {
+                        meta.archive.path = c.toPath;
+                        touched = true;
+                    }
                 }
                 if (touched) {
                     QString saveError;
@@ -480,16 +551,7 @@ int MapLibrary::normalizeFileNames(QString* error)
                 }
             }
         }
-
-        ++renamed;
-    }
-
-    if (renamed > 0) {
-        if (!saveIndex()) {
-            if (error != nullptr)
-                *error = QCoreApplication::translate("MapLibrary", "文件已改名，但索引写不进去：%1")
-                             .arg(QDir::toNativeSeparators(indexPath()));
-        }
+        Q_UNUSED(failedRename);
         emit changed();
     }
     return renamed;

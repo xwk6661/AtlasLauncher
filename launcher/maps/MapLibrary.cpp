@@ -182,12 +182,25 @@ QStringList MapLibrary::archiveSuffixes()
 
 namespace {
 
+static bool isSafeLibraryLeaf(const QString& file)
+{
+    if (file.isEmpty() || file == QLatin1String(".") || file == QLatin1String(".."))
+        return false;
+    if (file.contains(QLatin1Char('/')) || file.contains(QLatin1Char('\\')) ||
+        file.contains(QLatin1Char(':')) || file.contains(QLatin1Char('\0')))
+        return false;
+    return QFileInfo(file).fileName() == file;
+}
+
 /// 索引里的一条 → 内存条目
 LibraryItem itemFromJson(const QJsonObject& object, const QString& dir)
 {
     LibraryItem item;
-    item.file = object.value("file").toString();
-    item.path = FS::PathCombine(dir, item.file);
+    const QString rawFile = object.value("file").toString();
+    if (isSafeLibraryLeaf(rawFile)) {
+        item.file = rawFile;
+        item.path = FS::PathCombine(dir, item.file);
+    }
     item.category = object.value("category").toString().trimmed().toLower();
     if (item.category.isEmpty())
         item.category = QStringLiteral("other");
@@ -279,7 +292,9 @@ QJsonObject readIndexObjectUnlocked(const QString& path, bool* corrupted = nullp
         // 备份损坏索引，防止后续写操作静默清空用户分类与元数据
         const QString backupPath =
             QStringLiteral("%1.corrupt-%2").arg(path, QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz")));
-        QFile::copy(path, backupPath);
+        // 优先改名隔离损坏索引，避免每次刷新重复堆积 .corrupt-* 备份文件
+        if (!QFile::rename(path, backupPath))
+            QFile::copy(path, backupPath);
         return {};
     }
     return document.object();

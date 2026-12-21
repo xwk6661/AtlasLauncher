@@ -26,6 +26,7 @@
 
 #include "archive/ArchiveReader.h"
 #include "maps/AgentBootstrap.h"
+#include "maps/BrowserFetch.h"
 #include "maps/MapDiagnostics.h"
 
 /// 「导出诊断包」：收什么、截断怎么标记、不碰什么、zip 能不能读回来
@@ -435,8 +436,12 @@ class MapDiagnosticsTest : public QObject {
         QVERIFY(logFile.open(QIODevice::WriteOnly));
         logFile.write(
             "Path: C:\\Users\\John Doe\\AppData\\Roaming\\Atlas\n"
+            "KeepUrl: https://example.com/api/users/settings?ok=1\n"
             "Proxy: http://secret_proxy_tok@127.0.0.1:7890\n"
             "Authorization: Token ghp_secret_token_val\n"
+            "Authorization: CustomScheme custom_raw_secret_123\n"
+            "Signed: https://cdn.example.com/a.zip?X-Amz-Signature=amz_sig_999&sig=sas_sig_888&key=my_api_key_777\n"
+            "Contact: player.secret@example.org\n"
             "Args: --xuid 2535400011223344 --clientId=cid_secret_8899\n");
         logFile.close();
 
@@ -458,6 +463,23 @@ class MapDiagnosticsTest : public QObject {
         QVERIFY(!logText.contains(QStringLiteral("2535400011223344")));
         QVERIFY(!logText.contains(QStringLiteral("cid_secret_8899")));
         QVERIFY(logText.contains(QStringLiteral("C:\\Users\\<user>\\AppData")));
+        QVERIFY(logText.contains(QStringLiteral("https://example.com/api/users/settings?ok=1")));
+        QVERIFY(!logText.contains(QStringLiteral("custom_raw_secret_123")));
+        QVERIFY(!logText.contains(QStringLiteral("amz_sig_999")));
+        QVERIFY(!logText.contains(QStringLiteral("sas_sig_888")));
+        QVERIFY(!logText.contains(QStringLiteral("my_api_key_777")));
+        QVERIFY(!logText.contains(QStringLiteral("player.secret@example.org")));
+
+        // SSRF 校验回归：非标准 IPv4 编码、内网后缀、userinfo 与 IPv6 过渡段均须拦截
+        QVERIFY(maps::BrowserFetch::isSafeExternalHttpUrl(QUrl(QStringLiteral("https://www.ctmmaps.com/maps"))));
+        QVERIFY(!maps::BrowserFetch::isSafeExternalHttpUrl(QUrl(QStringLiteral("http://2130706433/"))));
+        QVERIFY(!maps::BrowserFetch::isSafeExternalHttpUrl(QUrl(QStringLiteral("http://0x7f000001/"))));
+        QVERIFY(!maps::BrowserFetch::isSafeExternalHttpUrl(QUrl(QStringLiteral("http://0177.0.0.1/"))));
+        QVERIFY(!maps::BrowserFetch::isSafeExternalHttpUrl(QUrl(QStringLiteral("http://127.1/"))));
+        QVERIFY(!maps::BrowserFetch::isSafeExternalHttpUrl(QUrl(QStringLiteral("http://[64:ff9b::127.0.0.1]/"))));
+        QVERIFY(!maps::BrowserFetch::isSafeExternalHttpUrl(QUrl(QStringLiteral("http://[2002:7f00:0001::1]/"))));
+        QVERIFY(!maps::BrowserFetch::isSafeExternalHttpUrl(QUrl(QStringLiteral("https://user:pass@example.com/"))));
+        QVERIFY(!maps::BrowserFetch::isSafeExternalHttpUrl(QUrl(QStringLiteral("http://metadata.internal/"))));
     }
 };
 

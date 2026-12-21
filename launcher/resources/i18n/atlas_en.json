@@ -576,7 +576,6 @@
   "整组 %1 个语言版本会一起锚到同一条目上。": "All %1 language versions in this group are anchored to the same entry.",
   "文件名已符合规范": "File names already follow the convention",
   "文件已删除，但索引写不进去：%1": "Files were deleted, but the index could not be written: %1",
-  "文件已改名，但索引写不进去：%1": "Files were renamed, but the index could not be written: %1",
   "新分类名称：": "New category name:",
   "新建": "New",
   "新建分类": "New category",
@@ -1088,5 +1087,10 @@
   "拒绝访问非 HTTP/HTTPS 协议地址": "Refused non-HTTP/HTTPS URL scheme",
   "下载内容超出允许大小上限（64 MB）": "Downloaded payload exceeds the 64 MB size limit",
   "下载到的文件不是有效的 JAR/ZIP 归档": "Downloaded file is not a valid JAR/ZIP archive",
-  "官网页面返回的下载链接与目标文件不匹配（%1）。": "Download link returned by official site does not match target file (%1)."
+  "官网页面返回的下载链接与目标文件不匹配（%1）。": "Download link returned by official site does not match target file (%1).",
+  "已拦截不安全的封面地址": "Blocked unsafe cover URL",
+  "非法文件名，已拒绝删除：%1": "Invalid filename, deletion refused: %1",
+  "路径越界，已拒绝删除：%1": "Path escapes library directory, deletion refused: %1",
+  "非法文件名，已拒绝改名：%1 → %2": "Invalid filename, rename refused: %1 → %2",
+  "索引写不进去，已尝试回滚改名：%1": "Could not write index; attempted to roll back renames: %1"
 }

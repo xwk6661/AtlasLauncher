@@ -4,6 +4,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.concurrent.Callable;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -51,15 +52,15 @@ public final class Hook {
      * 此时结束进程不会再丢任何东西，也就不用再等客户端把标题画面画出来。
      */
     private static volatile boolean serverStopped = false;
-    /** 状态机是否已给出结论（避免重复 halt） */
-    private static volatile boolean finished = false;
+    /** 状态机是否已给出结论（AtomicBoolean 防多线程重复 halt） */
+    private static final AtomicBoolean finished = new AtomicBoolean(false);
     /**
      * 退出是谁发起的：launcher = 外部信号文件；player = 玩家自己点了 Save and Quit。
      * 只影响日志与「谁来收尾」，判定条件（主菜单 + 落盘）两者一致。
      */
     private static volatile boolean quitByPlayer = false;
-    private static volatile boolean watchdogStarted = false;
-    private static volatile boolean graceStarted = false;
+    private static final AtomicBoolean watchdogStarted = new AtomicBoolean(false);
+    private static final AtomicBoolean graceStarted = new AtomicBoolean(false);
     /** 缓存的客户端 Minecraft 实例 */
     private static volatile Object cachedMinecraft = null;
 
@@ -271,7 +272,7 @@ public final class Hook {
      * 并没有保证，死等主菜单会让手快的玩家判定落空。
      */
     private static void maybeFinish(final Config cfg) {
-        if (finished) return;
+        if (finished.get()) return;
         if (!saveDone) {
             startWatchdog(cfg);
             return;
@@ -293,18 +294,17 @@ public final class Hook {
     }
 
     private static void finishSafe(final Config cfg, final String why) {
-        if (finished) return;
+        if (!finished.compareAndSet(false, true)) return;
         Log.info("EXIT_SAFE menu2=" + (menu2Seen ? "yes" : "no")
                 + " stopped=" + (serverStopped ? "yes" : "no")
                 + " saved=yes entered=" + enteredOnce
                 + " by=" + (quitByPlayer ? "player" : "launcher")
                 + " via=" + why);
         if (cfg.getBool("haltOnSafe") || cfg.getBool("haltOnMenu2")) {
-            finished = true;
             try {
                 terminateJvm(0);
             } catch (Throwable t) {
-                finished = false;
+                finished.set(false);
                 Log.info("WARN terminateJvm failed: " + t);
             }
         }
@@ -314,7 +314,6 @@ public final class Hook {
      * 强行终止 JVM，对各种模组环境（特别是 Forge 的 TerminalTransformer 和 FMLSecurityManager）做全套防御。
      */
     private static void terminateJvm(int status) {
-        Log.close();
 
         // 1. Forge 官方退出入口（FMLCommonHandler.exitJava）。
         // Forge 的 TerminalTransformer 特许 FMLCommonHandler，且 FMLSecurityManager 允许
@@ -360,12 +359,14 @@ public final class Hook {
             try { Thread.sleep(300); } catch (InterruptedException ignored) {}
         }
 
-        // 3. 优先走 System.exit 让 JVM Shutdown Hook（日志/模组配置刷盘）有机会执行
+        // 3. 刷盘并关闭日志文件后再退出，避免提前关日志丢失退出链路上的诊断信息
+        Log.close();
+        // 4. 优先走 System.exit 让 JVM Shutdown Hook（日志/模组配置刷盘）有机会执行
         try {
             System.exit(status);
         } catch (Throwable ignored) {}
 
-        // 4. 若 System.exit 被 SecurityManager 拦截，回落到 Runtime.halt 兜底
+        // 5. 若 System.exit 被 SecurityManager 拦截，回落到 Runtime.halt 兜底
         try {
             Runtime.getRuntime().halt(status);
         } catch (Throwable ignored) {}
@@ -377,13 +378,12 @@ public final class Hook {
      * 对着标题画面不知道发生了什么。
      */
     private static void startGrace(final Config cfg, final int ms) {
-        if (graceStarted) return;
-        graceStarted = true;
+        if (!graceStarted.compareAndSet(false, true)) return;
         daemon("mcml-exit-grace", new ThrowingRunnable() {
             @Override
             public void run() throws Throwable {
                 Thread.sleep(ms);
-                if (!finished && saveDone) finishSafe(cfg, "grace-" + ms + "ms");
+                if (!finished.get() && saveDone) finishSafe(cfg, "grace-" + ms + "ms");
             }
         });
     }
@@ -393,8 +393,7 @@ public final class Hook {
      * 「不安全」而不是无限等。典型原因是符号名不对（钩子挂到了别的重载上）。
      */
     private static void startWatchdog(final Config cfg) {
-        if (watchdogStarted) return;
-        watchdogStarted = true;
+        if (!watchdogStarted.compareAndSet(false, true)) return;
         final int waitMs = cfg.getInt("saveWaitMs", 8000);
         daemon("mcml-save-watchdog", new ThrowingRunnable() {
             @Override
@@ -612,14 +611,16 @@ public final class Hook {
     private static void showMainMenu(Object mc, Config cfg) {
         try {
             String menuClassName = cfg.get("menu", "blr");
+            ClassLoader gameCl = mc != null ? mc.getClass().getClassLoader() : Thread.currentThread().getContextClassLoader();
+            if (gameCl == null) gameCl = Hook.class.getClassLoader();
             Class<?> menuClass = null;
             try {
-                menuClass = Class.forName(menuClassName);
+                menuClass = Class.forName(menuClassName, false, gameCl);
             } catch (Throwable t) {
                 try {
-                    menuClass = Class.forName("net.minecraft.client.gui.GuiMainMenu");
+                    menuClass = Class.forName("net.minecraft.client.gui.GuiMainMenu", false, gameCl);
                 } catch (Throwable t2) {
-                    menuClass = Class.forName("net.minecraft.client.gui.screens.TitleScreen");
+                    menuClass = Class.forName("net.minecraft.client.gui.screens.TitleScreen", false, gameCl);
                 }
             }
             Object menu = menuClass.getDeclaredConstructor().newInstance();
@@ -664,21 +665,23 @@ public final class Hook {
                 }
             }
         }
+        ClassLoader gameCl = screen != null ? screen.getClass().getClassLoader() : Thread.currentThread().getContextClassLoader();
+        if (gameCl == null) gameCl = Hook.class.getClassLoader();
         try {
-            Class<?> mcCls = Class.forName("net.minecraft.client.Minecraft");
+            Class<?> mcCls = Class.forName("net.minecraft.client.Minecraft", false, gameCl);
             Method m = mcCls.getMethod("getMinecraft");
             Object obj = m.invoke(null);
             if (obj != null) return obj;
         } catch (Throwable ignored) {}
         try {
-            Class<?> mcCls = Class.forName("net.minecraft.client.Minecraft");
+            Class<?> mcCls = Class.forName("net.minecraft.client.Minecraft", false, gameCl);
             Method m = mcCls.getMethod("getInstance");
             Object obj = m.invoke(null);
             if (obj != null) return obj;
         } catch (Throwable ignored) {}
         if (!mcClassDot.isEmpty()) {
             try {
-                Class<?> mcCls = Class.forName(mcClassDot);
+                Class<?> mcCls = Class.forName(mcClassDot, false, gameCl);
                 for (Method m : mcCls.getDeclaredMethods()) {
                     if (java.lang.reflect.Modifier.isStatic(m.getModifiers())
                             && m.getReturnType() == mcCls
