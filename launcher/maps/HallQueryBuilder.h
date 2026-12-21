@@ -39,8 +39,8 @@ struct HallQueryBuilder {
     /// 整库同步四步（列表 / 详情 / 用户 / 评论）
     static QUrl syncList(const QString& endpoint, int offset);
     static QUrl syncDetails(const QString& endpoint, int offset);
-    static QUrl syncUsers(const QString& endpoint);
-    static QUrl syncReviews(const QString& endpoint);
+    static QUrl syncUsers(const QString& endpoint, int offset = 0);
+    static QUrl syncReviews(const QString& endpoint, int offset = 0);
 
     /// 单张图：详情 / 评论分页 / 用户名补齐 / facets
     static QUrl detail(const QString& endpoint, const QString& slug);

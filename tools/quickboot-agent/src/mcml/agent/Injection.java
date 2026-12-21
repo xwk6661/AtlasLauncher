@@ -293,17 +293,30 @@ final class Injection implements ClassFileTransformer {
                         || (name.equals("func_71267_a") && desc.equals("(Z)V"))
                         || (name.equals("saveAllWorlds") && desc.equals("(Z)V"))
                         || (name.equals("saveAllChunks") && desc.equals(saveDesc))
+                        || (name.equals("saveEverything") && desc.equals("(ZZZ)Z"))
+                        // Forge 1.17-1.19.4 新 SRG 与 Fabric intermediary
+                        || ((name.equals("m_129885_") || name.equals("m_195514_")
+                             || name.equals("method_3723") || name.equals("method_39218"))
+                            && desc.equals("(ZZZ)Z"))
                         || (!hasExplicitSave && desc.equals("(Z)V") && name.equals("a"))
                     );
                     if (matchSave) {
                         savePatched[0] = true;
+                        final boolean returnsBool = desc.endsWith(")Z");
                         return new AdviceAdapter(Opcodes.ASM9, mv, access, name, desc) {
                             @Override
                             protected void onMethodExit(int opcode) {
                                 if (opcode == Opcodes.ATHROW) return;
                                 exits[0]++;
-                                visitMethodInsn(Opcodes.INVOKESTATIC, "mcml/agent/Hook",
-                                        "onSaveDone", "()V", false);
+                                if (returnsBool && opcode == Opcodes.IRETURN) {
+                                    // 复制栈顶 boolean 返回值传给 Hook.onSaveDone(Z)V，避免保存返回 false 时误杀进程
+                                    visitInsn(Opcodes.DUP);
+                                    visitMethodInsn(Opcodes.INVOKESTATIC, "mcml/agent/Hook",
+                                            "onSaveDone", "(Z)V", false);
+                                } else {
+                                    visitMethodInsn(Opcodes.INVOKESTATIC, "mcml/agent/Hook",
+                                            "onSaveDone", "()V", false);
+                                }
                             }
                         };
                     }
@@ -313,6 +326,8 @@ final class Injection implements ClassFileTransformer {
                         (hasExplicitStop && name.equals(stopMethod) && desc.equals(stopDesc))
                         || (name.equals("func_71260_j") && desc.equals("()V"))
                         || (name.equals("stopServer") && desc.equals("()V"))
+                        // Forge 1.17-1.19.4 新 SRG 与 Fabric intermediary
+                        || ((name.equals("m_7041_") || name.equals("method_3782")) && desc.equals("()V"))
                         || (!hasExplicitStop && desc.equals("()V") && (name.equals("u") || name.equals("t")))
                     );
                     if (matchStop) {

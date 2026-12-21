@@ -240,6 +240,8 @@ QString joinCandidates(const QList<Candidate>& candidates)
 MapVersionDetector::NormalizedVersion MapVersionDetector::normalizeVersion(const QString& raw)
 {
     static const QRegularExpression snapshotPattern(QStringLiteral("^\\d{2}w\\d{2}[a-z]$"));
+    static const QRegularExpression prereleasePattern(
+        QStringLiteral("(?i)^\\d{1,2}\\.\\d{1,2}(?:\\.\\d{1,2})?(?:-(?:pre-?\\d*|rc-?\\d*|snapshot-?\\d+)|\\s+(?:pre-?release|release\\s+candidate)\\s*\\d*)$"));
     static const QRegularExpression releaseFragment(QStringLiteral("\\b\\d{1,2}\\.\\d{1,2}(?:\\.\\d{1,2})?\\b"));
 
     NormalizedVersion result;
@@ -262,11 +264,11 @@ MapVersionDetector::NormalizedVersion MapVersionDetector::normalizeVersion(const
         return result;
     }
 
-    // 2) 快照名（23w14a）
-    if (snapshotPattern.match(cleaned).hasMatch()) {
+    // 2) 快照 / 预发布 / RC（23w14a、1.21.5-rc1、1.21.5-pre2、26.1-snapshot-1）
+    if (snapshotPattern.match(cleaned).hasMatch() || prereleasePattern.match(cleaned).hasMatch()) {
         result.value = cleaned;
         result.kind = QStringLiteral("unknown");
-        result.note = QStringLiteral("快照 %1 不在对照表中").arg(cleaned);
+        result.note = QStringLiteral("快照/预发布版 %1 不在对照表中").arg(cleaned);
         return result;
     }
 
@@ -352,7 +354,7 @@ void collectExplicitCandidates(const LevelDatFacts& level, QList<Candidate>& can
     }
 }
 
-/// L1 的结果收敛：冲突裁决顺序固定（外部旁证 → DataVersion → 取最低），再写证据与置信度
+/// L1 的结果收敛：冲突裁决顺序固定（DataVersion → 外部旁证 → 取最低），再写证据与置信度
 VersionGuess resolveExplicitCandidates(const MapDetectInput& input,
                                        const QList<Candidate>& candidates,
                                        const QList<Mention>& mentions,
@@ -391,7 +393,12 @@ VersionGuess resolveExplicitCandidates(const MapDetectInput& input,
             }
         }
 
-        if (corroborated.size() == 1) {
+        if (!dataVersionCandidate.isEmpty()) {
+            chosen = dataVersionCandidate;
+            guess.warnings.append(QStringLiteral("存档内嵌版本字段互相冲突（%1），已按 Data.DataVersion"
+                                                 "（DFU 实际读取的格式标记）判定为 %2。")
+                                      .arg(joinCandidates(candidates), chosen));
+        } else if (corroborated.size() == 1) {
             chosen = corroborated.first();
             QString sourceName;
             for (const auto& mention : mentions) {
@@ -402,11 +409,6 @@ VersionGuess resolveExplicitCandidates(const MapDetectInput& input,
             }
             guess.warnings.append(QStringLiteral("存档内嵌版本字段互相冲突（%1），已依据外部旁证（%2）判定为 %3。")
                                       .arg(joinCandidates(candidates), sourceName, chosen));
-        } else if (!dataVersionCandidate.isEmpty()) {
-            chosen = dataVersionCandidate;
-            guess.warnings.append(QStringLiteral("存档内嵌版本字段互相冲突（%1），已按 Data.DataVersion"
-                                                 "（DFU 实际读取的格式标记）判定为 %2。")
-                                      .arg(joinCandidates(candidates), chosen));
         } else {
             chosen = distinct.first();
             for (const auto& value : distinct) {

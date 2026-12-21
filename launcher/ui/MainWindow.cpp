@@ -73,6 +73,7 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QCoreApplication>
+#include <QEventLoop>
 #include <QProgressDialog>
 #include <QUuid>
 #include <QShortcut>
@@ -159,7 +160,9 @@
 #include "modplatform/ModIndex.h"
 #include "icons/IconUtils.h"
 #include "modplatform/PackIconFetcher.h"
+#include "modplatform/flame/FileResolvingTask.h"
 #include "modplatform/flame/FlameAPI.h"
+#include "modplatform/flame/PackManifest.h"
 #include "modplatform/flame/FlameModIndex.h"
 #include "modplatform/modrinth/ModrinthAPI.h"
 
@@ -2640,7 +2643,53 @@ void MainWindow::cleanupSelectedInstance()
     progress.show();
     QCoreApplication::processEvents();
 
-    const auto result = maps::archive::archive(instance, previousGroup);
+    // 归档整合包前先向 CurseForge 校验可下载性：作者禁用第三方分发的模组绝不删除，避免重装时只能手动补下
+    QSet<QString> excludedRelPaths;
+    int skippedBlockedFlame = 0;
+    const bool isMapInstance = QFileInfo::exists(FS::PathCombine(root, maps::MapMeta::fileName()));
+    if (!isMapInstance) {
+        const auto candidates = maps::archive::archivablePackMods(root);
+        QList<maps::archive::OfficialFile> flameMods;
+        for (const auto& mod : candidates) {
+            if (mod.provider == QLatin1String("curseforge") && mod.projectId > 0 && mod.fileId > 0)
+                flameMods.append(mod);
+        }
+        if (!flameMods.isEmpty()) {
+            Flame::Manifest manifest;
+            for (const auto& mod : flameMods) {
+                Flame::File entry;
+                entry.projectId = mod.projectId;
+                entry.fileId = mod.fileId;
+                entry.required = true;
+                manifest.files.insert(mod.fileId, entry);
+            }
+            auto resolver = makeShared<Flame::FileResolvingTask>(manifest);
+            QEventLoop loop;
+            QObject::connect(resolver.get(), &Task::finished, &loop, &QEventLoop::quit);
+            resolver->start();
+            if (!resolver->isFinished())
+                loop.exec();
+
+            if (resolver->wasSuccessful()) {
+                const auto resolved = resolver->getResults().files;
+                for (const auto& mod : flameMods) {
+                    const auto it = resolved.constFind(mod.fileId);
+                    if (it == resolved.constEnd() || it->version.downloadUrl.isEmpty()) {
+                        excludedRelPaths.insert(mod.path);
+                        ++skippedBlockedFlame;
+                    }
+                }
+            } else {
+                // 离线或 CurseForge API 失败时保守保留全部 CurseForge 模组，防止删除后无法重装
+                for (const auto& mod : flameMods) {
+                    excludedRelPaths.insert(mod.path);
+                    ++skippedBlockedFlame;
+                }
+            }
+        }
+    }
+
+    const auto result = maps::archive::archive(instance, previousGroup, excludedRelPaths);
     progress.close();
 
     if (!result) {
@@ -2655,8 +2704,10 @@ void MainWindow::cleanupSelectedInstance()
     const QString group = maps::archive::archivedGroup(hall);
     moveToArchivedGroup(instance, group, true);
 
-    statusBar()->showMessage(tr("已归档「%1」，释放 %2 MiB。").arg(instance->name()).arg(result->freedBytes / (1024.0 * 1024.0), 0, 'f', 1),
-                             8000);
+    QString msg = tr("已归档「%1」，释放 %2 MiB。").arg(instance->name()).arg(result->freedBytes / (1024.0 * 1024.0), 0, 'f', 1);
+    if (skippedBlockedFlame > 0)
+        msg += QStringLiteral("（保留 %1 个不可自动重下的 CurseForge 模组）").arg(skippedBlockedFlame);
+    statusBar()->showMessage(msg, 8000);
 }
 
 void MainWindow::moveToArchivedGroup(MinecraftInstance* instance, const QString& group, bool collapse)

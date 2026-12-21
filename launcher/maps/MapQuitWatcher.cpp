@@ -47,7 +47,7 @@ constexpr int ARM_MAX_WAIT_MS = 120000;
 /// 决定要关之后给日志/自动存档留的余量
 constexpr int FIRE_DELAY_MS = 700;
 /// 发了 WM_CLOSE / SIGTERM 还赖着不走，就强制结束
-constexpr int FORCE_KILL_MS = 8000;
+constexpr int FORCE_KILL_MS = 25000;
 
 bool isChatLogLine(const QString& line)
 {
@@ -214,10 +214,12 @@ void MapQuitWatcher::onArmTimeout()
 {
     if (!m_armed || m_fired || !m_instance->isRunning())
         return;
-    // 未观测到明确落盘完成标记时仅尝试优雅关窗，绝不触发强制强杀（避免大型整合包写区块中途损坏存档）
+    // 仍未观测到明确落盘完成标记：绝不向进程发送 WM_CLOSE / SIGTERM，直接撤防让玩家自行退出，彻底避免落盘中途被中断丢档
     qWarning() << "Map quit watcher: no save marker in time (elapsed" << m_armedAt.elapsed()
-               << "ms), requesting graceful close only (no force-kill)";
-    fire();
+               << "ms), disarming without closing game to avoid interrupting an active save";
+    m_armed = false;
+    if (m_armTimer)
+        m_armTimer->stop();
 }
 
 void MapQuitWatcher::onGameLogLine(const QString& line)

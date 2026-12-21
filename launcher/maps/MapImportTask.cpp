@@ -587,11 +587,9 @@ Result<> MapImportTask::writeMetadata()
     if (m_abortRequested.load())
         return std::unexpected{ QStringLiteral("导入已取消") };
 
-    // 把压缩包归入地图库：原路径可能是下载目录 / U 盘，删掉就再也装不回来了
-    const QString libraryCopy = MapRepository::importIntoLibrary(m_scan.archivePath);
-    if (!libraryCopy.isEmpty()) {
-        meta.archive.libraryCopy = libraryCopy;
-        m_archivePath = libraryCopy;
+    // 准备入库元数据，但不在后台线程提前移走用户原压缩包；
+    // 真正调用 MapRepository::importIntoLibrary 推迟到 onExtractionFinished 确认无取消、无错误之后。
+    {
         const QString worldName = text::stripFormattingCodes(primary.level.levelName);
         bool hasChinese = false;
         for (const auto ch : worldName) {
@@ -601,17 +599,12 @@ Result<> MapImportTask::writeMetadata()
             }
         }
         m_libraryRegistration.valid = true;
-        m_libraryRegistration.archiveCopy = libraryCopy;
         m_libraryRegistration.mcVersion = primary.version.mcVersion;
         m_libraryRegistration.englishName = hasChinese ? QString() : worldName;
         m_libraryRegistration.chineseName = hasChinese ? worldName : QString();
         m_libraryRegistration.hallSlug = m_options.hallSlug;
         m_libraryRegistration.hallVerified = m_options.hallVerified;
         m_libraryRegistration.variant = m_options.variant;
-
-        QString updateError;
-        if (!meta.save(instanceRoot(), &updateError))
-            return std::unexpected{ updateError };
     }
 
     return {};
@@ -651,6 +644,26 @@ void MapImportTask::registerInLibrary()
     if (!m_libraryRegistration.valid)
         return;
     m_libraryRegistration.valid = false;
+
+    // 仅在解压与元数据写入全部成功且未被取消后，才将用户原压缩包归入地图库
+    if (m_libraryRegistration.archiveCopy.isEmpty() && !m_scan.archivePath.isEmpty()) {
+        const QString libraryCopy = MapRepository::importIntoLibrary(m_scan.archivePath);
+        if (!libraryCopy.isEmpty()) {
+            m_libraryRegistration.archiveCopy = libraryCopy;
+            m_archivePath = libraryCopy;
+            MapMeta meta = MapMeta::load(instanceRoot());
+            if (!meta.worlds.isEmpty()) {
+                meta.archive.libraryCopy = libraryCopy;
+                QString updateError;
+                if (!meta.save(instanceRoot(), &updateError))
+                    qWarning() << "Map import: update libraryCopy in map.json failed:" << updateError;
+            }
+        }
+    }
+
+    if (m_libraryRegistration.archiveCopy.isEmpty())
+        return;
+
     MapLibrary::rememberImported(m_libraryRegistration.archiveCopy, m_libraryRegistration.mcVersion,
                                  m_libraryRegistration.englishName, m_libraryRegistration.chineseName,
                                  m_libraryRegistration.hallSlug, m_libraryRegistration.variant,

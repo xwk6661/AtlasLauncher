@@ -112,6 +112,49 @@ QString agentPathForJvm(const QString& path)
         qInfo().noquote() << "Agent: javaagent path has non-ASCII characters, using 8.3 short path:" << shortPath;
         return shortPath;
     }
+    // 8.3 短名被禁用时，若目标是 JAR 文件，尝试复制到纯 ASCII 的公共目录（如 %ProgramData%\AtlasLaunchergents）
+    // 以彻底规避 Java 8 `-javaagent:` 遇到中文路径直接崩溃的问题。
+    const QFileInfo fi(path);
+    if (fi.isFile() && fi.suffix().compare(QLatin1String("jar"), Qt::CaseInsensitive) == 0) {
+        auto isPureAsciiSafe = [](const QString& s) {
+            return !s.isEmpty() && std::none_of(s.begin(), s.end(), [](QChar c) {
+                return c.unicode() > 127 || c == QLatin1Char('=') || c == QLatin1Char(',');
+            });
+        };
+        const QStringList candidates = {
+            FS::PathCombine(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation), QStringLiteral("AtlasLauncher/agents")),
+            FS::PathCombine(QDir::tempPath(), QStringLiteral("AtlasLauncher/agents")),
+        };
+        for (const QString& dirPath : candidates) {
+            if (!isPureAsciiSafe(dirPath))
+                continue;
+            if (!FS::ensureFolderPathExists(dirPath))
+                continue;
+            const QString asciiTarget = FS::PathCombine(dirPath, fi.fileName());
+            if (!isPureAsciiSafe(asciiTarget))
+                continue;
+            QFile src(path);
+            if (!src.open(QIODevice::ReadOnly))
+                break;
+            const QByteArray bytes = src.readAll();
+            bool upToDate = false;
+            if (QFile::exists(asciiTarget)) {
+                QFile dst(asciiTarget);
+                if (dst.open(QIODevice::ReadOnly) && dst.readAll() == bytes)
+                    upToDate = true;
+            }
+            if (!upToDate) {
+                QSaveFile out(asciiTarget);
+                if (out.open(QIODevice::WriteOnly | QIODevice::Truncate) && out.write(bytes) == bytes.size() && out.commit())
+                    upToDate = true;
+            }
+            if (upToDate) {
+                const QString nativeAscii = QDir::toNativeSeparators(asciiTarget);
+                qInfo().noquote() << "Agent: 8.3 short name unavailable, copied agent JAR to ASCII fallback path:" << nativeAscii;
+                return nativeAscii;
+            }
+        }
+    }
     qWarning().noquote() << "Agent: javaagent path has non-ASCII characters and 8.3 short names are unavailable"
                          << "(check `fsutil 8dot3name query`) - passing the long path; an old JVM may fail to parse it:"
                          << native;
@@ -138,52 +181,61 @@ QString introSkipJarTargetPath()
     return FS::PathCombine(dataRoot(), "introskip.jar");
 }
 
-/// 把随包的 jar 释放到数据目录（-javaagent 只认真实文件，读不了 qrc）
-bool copyBundledJar(const QString& resource, const QString& target)
+/// 把随包的 jar 释放到数据目录（-javaagent 只认真实文件，读不了 qrc）。
+/// 返回实际可用的目标路径；若默认文件正被旧游戏进程锁定且内容已过期，改为写入带哈希后缀的新文件，避免版本错配。
+QString copyBundledJar(const QString& resource, const QString& target)
 {
     QFile bundled(resource);
     if (!bundled.exists())
-        return false;
+        return {};
 
     if (!FS::ensureFolderPathExists(dataRoot()))
-        return false;
+        return {};
     if (!bundled.open(QIODevice::ReadOnly))
-        return false;
+        return {};
 
     const QByteArray bundledBytes = bundled.readAll();
     if (QFile::exists(target)) {
         QFile existing(target);
         if (existing.open(QIODevice::ReadOnly) && existing.readAll() == bundledBytes)
-            return true;
+            return target;
     }
 
     QSaveFile out(target);
-    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        return false;
-    if (out.write(bundledBytes) != bundledBytes.size()) {
-        out.cancelWriting();
-        return false;
+    if (out.open(QIODevice::WriteOnly | QIODevice::Truncate) && out.write(bundledBytes) == bundledBytes.size() && out.commit())
+        return target;
+
+    // 默认路径被旧游戏进程锁定时，写入带内容哈希后缀的同级 JAR，确保新启动实例拿到与当前启动器匹配的字节码
+    const QFileInfo fi(target);
+    const QString hashPrefix = QString::fromLatin1(QCryptographicHash::hash(bundledBytes, QCryptographicHash::Sha256).toHex().left(8));
+    const QString versionedTarget = FS::PathCombine(fi.absolutePath(), QStringLiteral("%1-%2.jar").arg(fi.completeBaseName(), hashPrefix));
+    if (QFile::exists(versionedTarget)) {
+        QFile existing(versionedTarget);
+        if (existing.open(QIODevice::ReadOnly) && existing.readAll() == bundledBytes)
+            return versionedTarget;
     }
-    if (out.commit())
-        return true;
-    // Windows 下若有另一个 Minecraft 实例正加载同一 jar，QSaveFile::commit() 会因文件锁失败；
-    // 已有可读旧 jar 时记录告警并复用，避免误报「找不到 Agent jar」导致启动静默降级。
+    QSaveFile altOut(versionedTarget);
+    if (altOut.open(QIODevice::WriteOnly | QIODevice::Truncate) && altOut.write(bundledBytes) == bundledBytes.size() && altOut.commit()) {
+        qInfo() << "AgentBootstrap: target jar locked, using versioned copy:" << versionedTarget;
+        return versionedTarget;
+    }
+
     if (QFile::exists(target)) {
         QFile fallback(target);
         if (fallback.open(QIODevice::ReadOnly) && fallback.size() > 0) {
-            qWarning() << "AgentBootstrap: target jar is locked, reusing existing file:" << target;
-            return true;
+            qWarning() << "AgentBootstrap: target jar is locked and versioned copy failed, reusing existing file:" << target;
+            return target;
         }
     }
-    return false;
+    return {};
 }
 
-bool ensureAgentJar()
+QString ensureAgentJar()
 {
     return copyBundledJar(QStringLiteral(":/agents/quickboot.jar"), jarTargetPath());
 }
 
-bool ensureIntroSkipJar()
+QString ensureIntroSkipJar()
 {
     return copyBundledJar(QStringLiteral(":/agents/introskip.jar"), introSkipJarTargetPath());
 }
@@ -261,6 +313,18 @@ std::optional<IntroSkipRule> AgentBootstrap::introSkipRule(const QString& mcVers
     rule.loadLevelSlot = item.value(QStringLiteral("index")).toInt(3);
     rule.defer = item.value(QStringLiteral("defer")).toBool(false);
     if (rule.className.isEmpty() || rule.method.isEmpty() || rule.descriptor.isEmpty()) {
+        // MC 26.x+ 起官方不再混淆，直接回落到明文 Mojang 类名；未命中时 Agent 自动无侵入跳过
+        bool okMajor = false;
+        const int major = mcVersion.section(QLatin1Char('.'), 0, 0).toInt(&okMajor);
+        if (okMajor && major >= 26) {
+            rule.className = QStringLiteral("net/minecraft/client/gui/screens/worldselection/WorldOpenFlows");
+            rule.method = QStringLiteral("confirmWorldCreation");
+            rule.descriptor = QStringLiteral(
+                "(Lnet/minecraft/world/level/storage/LevelStorageSource$LevelStorageAccess;ZLjava/lang/Runnable;Ljava/lang/Runnable;)V");
+            rule.loadLevelSlot = 3;
+            rule.defer = false;
+            return rule;
+        }
         if (error != nullptr)
             *error = QStringLiteral("%1 没有「实验性设置确认页」的签名（只影响少点一次，不影响进图）").arg(mcVersion);
         return std::nullopt;
@@ -444,8 +508,23 @@ bool matchesAgentJarPrefix(const QString& arg, const QString& jarPath)
     const QString jvmPrefix = QStringLiteral("-javaagent:%1=").arg(agentPathForJvm(jarPath));
     const QString nativePrefix = QStringLiteral("-javaagent:%1=").arg(QDir::toNativeSeparators(jarPath));
     const QString rawPrefix = QStringLiteral("-javaagent:%1=").arg(jarPath);
-    return arg.startsWith(jvmPrefix, Qt::CaseInsensitive) || arg.startsWith(nativePrefix, Qt::CaseInsensitive) ||
-           arg.startsWith(rawPrefix, Qt::CaseInsensitive);
+    if (arg.startsWith(jvmPrefix, Qt::CaseInsensitive) || arg.startsWith(nativePrefix, Qt::CaseInsensitive) ||
+        arg.startsWith(rawPrefix, Qt::CaseInsensitive))
+        return true;
+
+    // 兼容锁文件时生成的带哈希后缀副本（如 quickboot-a1b2c3d4.jar）或 ASCII 回落副本
+    if (arg.startsWith(QLatin1String("-javaagent:"), Qt::CaseInsensitive)) {
+        const int eq = arg.indexOf(QLatin1Char('='));
+        if (eq > 11) {
+            const QString argFile = QFileInfo(arg.mid(11, eq - 11)).fileName();
+            const QString stem = QFileInfo(jarPath).completeBaseName();
+            if (!stem.isEmpty() && (argFile.compare(stem + QLatin1String(".jar"), Qt::CaseInsensitive) == 0 ||
+                                    (argFile.startsWith(stem + QLatin1Char('-'), Qt::CaseInsensitive) &&
+                                     argFile.endsWith(QLatin1String(".jar"), Qt::CaseInsensitive))))
+                return true;
+        }
+    }
+    return false;
 }
 
 void setMapAgent(MinecraftInstance* instance, const QString& jarPath, const QString& agentArgs)
@@ -467,10 +546,11 @@ Result<> AgentBootstrap::injectAgent(MinecraftInstance* instance, const QString&
         return std::unexpected{ QStringLiteral("实例为空，无法注入 Agent") };
     if (agentArgs.isEmpty())
         return std::unexpected{ QStringLiteral("Agent 参数为空") };
-    if (!ensureAgentJar())
+    const QString jarPath = ensureAgentJar();
+    if (jarPath.isEmpty())
         return std::unexpected{ QStringLiteral("找不到 Agent jar（resources/agents/quickboot.jar）") };
 
-    setMapAgent(instance, jarTargetPath(), agentArgs);
+    setMapAgent(instance, jarPath, agentArgs);
     return {};
 }
 
@@ -478,7 +558,8 @@ Result<> AgentBootstrap::injectIntroSkip(MinecraftInstance* instance, const Intr
 {
     if (instance == nullptr)
         return std::unexpected{ QStringLiteral("实例为空，无法注入 Agent") };
-    if (!ensureIntroSkipJar())
+    const QString introJarPath = ensureIntroSkipJar();
+    if (introJarPath.isEmpty())
         return std::unexpected{ QStringLiteral("找不到 introskip.jar（resources/agents/introskip.jar）") };
 
     auto escapeValue = [](QString v) -> QString {
@@ -497,7 +578,7 @@ Result<> AgentBootstrap::injectIntroSkip(MinecraftInstance* instance, const Intr
     if (!logPath.isEmpty())
         args += QStringLiteral(",log=%1").arg(escapeValue(jvmSafeFilePath(logPath)));
 
-    setMapAgent(instance, introSkipJarTargetPath(), args);
+    setMapAgent(instance, introJarPath, args);
     return {};
 }
 
@@ -558,6 +639,8 @@ AgentBootstrap::Event AgentBootstrap::parseEvent(const QString& line, int* saveS
         return Event::EnteredWorld;
     if (line.contains(QLatin1String("MENU_2_SEEN")))
         return Event::Menu2Seen;
+    if (line.contains(QLatin1String("SAVE_DONE_FALSE")))
+        return Event::Unknown;
     if (line.contains(QLatin1String("SAVE_DONE"))) {
         static const QRegularExpression sequence(QStringLiteral("SAVE_DONE #(\\d+)"));
         if (saveSequence != nullptr) {

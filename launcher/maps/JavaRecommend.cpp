@@ -424,6 +424,10 @@ bool applyToInstance(MinecraftInstance* instance, const JavaCandidate& candidate
     const SettingsObject::Lock lock(settings);
     settings->set("OverrideJavaLocation", true);
     settings->set("JavaPath", resolved);
+    if (!candidate.version.isEmpty())
+        settings->set("JavaVersion", candidate.version);
+    else if (candidate.major > 0)
+        settings->set("JavaVersion", QString::number(candidate.major));
     // 记住来源：true 表示"这是按版本自动选的"，下次版本变了可以换；
     // 玩家在 Java 设置页手改路径会把它置回 false（上游既有行为）。
     settings->set("AutomaticJava", automatic);

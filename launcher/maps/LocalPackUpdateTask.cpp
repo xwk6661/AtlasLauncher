@@ -160,18 +160,21 @@ PackLayout detectPackLayout(const QString& extractedRoot)
     PackLayout layout;
     QString candidateRoot = extractedRoot;
 
-    // 常见压缩包会多套一层顶级目录（例如 MyPack-v2/minecraft/...），自动下钻一层
-    const QDir topDir(candidateRoot);
-    const QFileInfoList topEntries = topDir.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden);
-    if (topEntries.size() == 1 && topEntries.first().isDir()) {
-        const QString onlySub = topEntries.first().absoluteFilePath();
-        if (QFileInfo::exists(FS::PathCombine(onlySub, QStringLiteral("mmc-pack.json"))) ||
-            QFileInfo(FS::PathCombine(onlySub, QStringLiteral(".minecraft"))).isDir() ||
-            QFileInfo(FS::PathCombine(onlySub, QStringLiteral("minecraft"))).isDir() ||
-            QFileInfo(FS::PathCombine(onlySub, QStringLiteral("overrides"))).isDir() ||
-            hasPackContentDirs(onlySub)) {
-            candidateRoot = onlySub;
-        }
+    // 常见压缩包会多套 1~3 层目录，或与主目录并排放置 README.txt/更新日志.txt；
+    // 当当前层本身不含整合包内容目录且仅有唯一子目录时自动下钻。
+    auto looksLikePackRoot = [](const QString& dir) {
+        return QFileInfo::exists(FS::PathCombine(dir, QStringLiteral("mmc-pack.json"))) ||
+               QFileInfo(FS::PathCombine(dir, QStringLiteral(".minecraft"))).isDir() ||
+               QFileInfo(FS::PathCombine(dir, QStringLiteral("minecraft"))).isDir() ||
+               QFileInfo(FS::PathCombine(dir, QStringLiteral("overrides"))).isDir() ||
+               hasPackContentDirs(dir);
+    };
+    for (int depth = 0; depth < 3 && !looksLikePackRoot(candidateRoot); ++depth) {
+        const QDir curDir(candidateRoot);
+        const QFileInfoList dirs = curDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden);
+        if (dirs.size() != 1)
+            break;
+        candidateRoot = dirs.first().absoluteFilePath();
     }
 
     layout.packRoot = candidateRoot;

@@ -44,6 +44,16 @@ public final class Log {
         } catch (IOException e) {
             openFailures++;
             System.out.println("[mcml-agent] 无法写入日志文件 " + path + ": " + e);
+            // 与 introskip-agent 保持一致：主路径不可写时回落到 java.io.tmpdir，防止 Forge 下 stdout 被 log4j 吞掉而失明
+            try {
+                File fallback = new File(System.getProperty("java.io.tmpdir", "."), "atlas-quickboot.log");
+                if (!fallback.getAbsolutePath().equals(new File(path).getAbsolutePath())) {
+                    file = new OutputStreamWriter(new FileOutputStream(fallback, true), StandardCharsets.UTF_8);
+                    openFailures = 0;
+                    System.out.println("[mcml-agent] 已回落日志文件至 " + fallback.getAbsolutePath());
+                }
+            } catch (IOException ignored) {
+            }
         }
     }
 

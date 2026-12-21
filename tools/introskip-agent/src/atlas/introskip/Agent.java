@@ -225,8 +225,39 @@ public final class Agent {
             @Override
             public void run() {
                 try {
-                    Thread.sleep(150);
+                    Thread.sleep(250);
                 } catch (InterruptedException ignored) {}
+                // 若已知存档目录，主动轮询 session.lock 是否已释放（上限 3000ms），避免低配机/杀软扫描撞文件锁
+                String worldDir = System.getProperty("atlas.introskip.worldDir");
+                if (worldDir != null && !worldDir.isEmpty()) {
+                    java.io.File lockFile = new java.io.File(worldDir, "session.lock");
+                    long deadline = System.currentTimeMillis() + 3000L;
+                    while (lockFile.isFile() && System.currentTimeMillis() < deadline) {
+                        java.io.RandomAccessFile raf = null;
+                        java.nio.channels.FileLock fl = null;
+                        try {
+                            raf = new java.io.RandomAccessFile(lockFile, "rw");
+                            fl = raf.getChannel().tryLock();
+                            if (fl != null) {
+                                fl.release();
+                                break;
+                            }
+                        } catch (Throwable ignored) {
+                        } finally {
+                            if (fl != null) {
+                                try { fl.release(); } catch (Throwable ignored) {}
+                            }
+                            if (raf != null) {
+                                try { raf.close(); } catch (Throwable ignored) {}
+                            }
+                        }
+                        try {
+                            Thread.sleep(50);
+                        } catch (InterruptedException ignored) {
+                            break;
+                        }
+                    }
+                }
                 try {
                     java.util.concurrent.Executor exec = null;
                     if (mc instanceof java.util.concurrent.Executor) {

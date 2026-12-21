@@ -336,6 +336,45 @@ class MapOptionsTxtTest : public QObject {
         QVERIFY(!again.changed);
     }
 
+    /// 回归：1.12.2 及更早版本（Format::Legacy）本身没有 version: 键，
+    /// 每次启动调用 repairOptionsTxt 时绝不能因为 hadVersion==false 覆盖玩家设置。
+    void repairDoesNotOverwriteLegacyUserSettings()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("options.txt"));
+
+        {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            file.write("lang:en_us\n"
+                       "key_key.sneak:42\n"
+                       "key_key.sprint:29\n"
+                       "renderDistance:16\n"
+                       "fullscreen:false\n");
+        }
+
+        Defaults restore;
+        restore.setChinese = true;
+        restore.swapSprintSneak = true;
+        restore.setFullscreen = true;
+        restore.fullscreen = true;
+        restore.renderDistance = 8;
+
+        const auto result = repairOptionsTxt(path, QStringLiteral("1.12.2"), 1343, false, restore);
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QVERIFY(!result.hadVersion);
+        QVERIFY(!result.defaults);
+        QVERIFY(!result.changed);
+
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QString content = QString::fromUtf8(file.readAll());
+        QVERIFY(content.contains(QStringLiteral("lang:en_us")));
+        QVERIFY(content.contains(QStringLiteral("renderDistance:16")));
+        QVERIFY(content.contains(QStringLiteral("fullscreen:false")));
+    }
+
     void repairFileReportsMissingFile()
     {
         QTemporaryDir dir;

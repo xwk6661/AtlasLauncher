@@ -175,6 +175,8 @@ class HallAPI : public QObject {
     int m_syncListOffset = 0;
     /// 同步详情页的分页游标（maps 表按 slug 翻页，直到覆盖列表里所有 slug）
     int m_syncDetailOffset = 0;
+    int m_syncUsersOffset = 0;
+    int m_syncReviewsOffset = 0;
     bool m_libraryIncomplete = false;
     /// 快照载入后建索引（列表项 / 详情 / 用户名 / 按图分组的评论）
     void applySnapshot(const HallSnapshot& snapshot);

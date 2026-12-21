@@ -336,8 +336,9 @@ RepairResult repairOptionsTxt(const QString& path, const QString& mcVersion, int
     result.version = putVersionStamp(lines, *format, dataVersion);
     if (fixOnboarding)
         result.onboarding = disableOnboarding(lines);
-    // 从没被游戏读过的那份文件：当初写进去的中文/键位已经丢了，顺手补回来
-    if (!result.hadVersion && !restoreDefaults.isEmpty())
+    // 仅 Modern（1.13+）存在 version: 键；1.12 及更早版本本就不写 version:，
+    // 不能因为 hadVersion 为 false 就每次启动都用全局默认值覆盖玩家在游戏内修改过的设置。
+    if (*format == Format::Modern && !result.hadVersion && !restoreDefaults.isEmpty())
         result.defaults = applyDefaults(lines, *format, mcVersion, restoreDefaults) > 0;
     result.changed = result.version || result.onboarding || result.defaults;
     if (!result.changed)
