@@ -222,13 +222,27 @@ class MapArchiveScanTest : public QObject {
         f5.write("user-file");
         f5.close();
 
-        // 重新打开并设 stale.part 的修改时间为 5 天前
+        // 活跃分片（刚写入，未过 1 小时保护期）不应被误删
+        const QString pActiveParallel = dir.filePath(QStringLiteral("downloading.jar.part.parallel"));
+        QFile fActive(pActiveParallel);
+        QVERIFY(fActive.open(QIODevice::WriteOnly));
+        fActive.write("downloading");
+        fActive.close();
+
+        // 将残留分片 p1/p2 设为 2 小时前，stale.part 设为 5 天前
+        QVERIFY(f1.open(QIODevice::ReadWrite));
+        QVERIFY(f1.setFileTime(QDateTime::currentDateTime().addSecs(-7200), QFileDevice::FileModificationTime));
+        f1.close();
+        QVERIFY(f2.open(QIODevice::ReadWrite));
+        QVERIFY(f2.setFileTime(QDateTime::currentDateTime().addSecs(-7200), QFileDevice::FileModificationTime));
+        f2.close();
         QVERIFY(f4.open(QIODevice::ReadWrite));
         QVERIFY(f4.setFileTime(QDateTime::currentDateTime().addDays(-5), QFileDevice::FileModificationTime));
         f4.close();
 
         const auto stats = MapDiskCleanup::cleanDirectoryTree(dir.path(), 3);
         QCOMPARE(stats.removedParallelPartFiles, 2);  // p1 and p2
+        QVERIFY(QFileInfo::exists(pActiveParallel));  // 活跃分片在保护期内不可被误删
         QVERIFY(QFileInfo::exists(p5));  // 用户合法文件 my-map.part-1.zip 不可被误删
         QCOMPARE(stats.removedStalePartFiles, 1);     // p4
         QVERIFY(!QFile::exists(p1));

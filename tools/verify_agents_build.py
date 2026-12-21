@@ -221,7 +221,7 @@ def compare_with_bundled(name: str, built: Path, bundled: Path) -> None:
             f"  in bundled but not source ({len(extra)}): {extra[:10]}"
         )
     prefix = "mcml/agent/" if name == "quickboot.jar" else "atlas/introskip/"
-    built_own = {c for c in built_classes if c.startswith(prefix)}
+    built_own = {c for c in built_classes if c.startswith(prefix) and not c.startswith(prefix + "shaded/")}
 
     built_mf = jar_manifest_map(built)
     bundled_mf = jar_manifest_map(bundled)
@@ -251,7 +251,17 @@ def compare_with_bundled(name: str, built: Path, bundled: Path) -> None:
                 f"Rebuild bundled JAR via: python tools/verify_agents_build.py --update-bundled"
             )
 
-    print(f"[OK] {name}: compiled {len(built_own)} agent classes, bytecode matches bundled JAR ({bundled.stat().st_size:,} bytes)")
+    # 同步校验所有 shaded 第三方类（ASM）的原始字节哈希，防止随包 JAR 中第三方依赖被篡改
+    shaded = sorted(built_classes - built_own)
+    with zipfile.ZipFile(built, "r") as z_built, zipfile.ZipFile(bundled, "r") as z_bundled:
+        for cls in shaded:
+            if hashlib.sha256(z_built.read(cls)).digest() != hashlib.sha256(z_bundled.read(cls)).digest():
+                raise SystemExit(
+                    f"[FAIL] {name} shaded class drift detected in {cls}! "
+                    f"Rebuild bundled JAR via: python tools/verify_agents_build.py --update-bundled"
+                )
+
+    print(f"[OK] {name}: compiled {len(built_own)} agent classes + {len(shaded)} shaded classes verified ({bundled.stat().st_size:,} bytes)")
 
 
 def main() -> int:

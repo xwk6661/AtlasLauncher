@@ -423,6 +423,42 @@ class MapDiagnosticsTest : public QObject {
         QVERIFY(logText.contains(QStringLiteral("<redacted>")));
         QVERIFY(logText.contains(QStringLiteral("<redacted-jwt>")));
     }
+
+    /// 扩展凭据（--xuid / --clientId / Token 鉴权 / token-only 代理）、含空格用户名路径与实例目录均须脱敏
+    void redactsExtendedTokensSpaceUsernamesAndInstanceFacts()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString logDir = QDir(root.path()).filePath(QStringLiteral("logs"));
+        QVERIFY(QDir().mkpath(logDir));
+        QFile logFile(QDir(logDir).filePath(QStringLiteral("Atlas-0.log")));
+        QVERIFY(logFile.open(QIODevice::WriteOnly));
+        logFile.write(
+            "Path: C:\\Users\\John Doe\\AppData\\Roaming\\Atlas\n"
+            "Proxy: http://secret_proxy_tok@127.0.0.1:7890\n"
+            "Authorization: Token ghp_secret_token_val\n"
+            "Args: --xuid 2535400011223344 --clientId=cid_secret_8899\n");
+        logFile.close();
+
+        maps::MapDiagnostics::Input input;
+        input.dataRoot = root.path();
+
+        const auto plan = maps::MapDiagnostics::plan(input);
+        QByteArray logPayload;
+        for (const auto& entry : plan.entries) {
+            if (entry.zipPath == QStringLiteral("logs/Atlas-0.log")) {
+                logPayload = entry.data;
+                break;
+            }
+        }
+        const QString logText = QString::fromUtf8(logPayload);
+        QVERIFY(!logText.contains(QStringLiteral("John Doe")));
+        QVERIFY(!logText.contains(QStringLiteral("secret_proxy_tok")));
+        QVERIFY(!logText.contains(QStringLiteral("ghp_secret_token_val")));
+        QVERIFY(!logText.contains(QStringLiteral("2535400011223344")));
+        QVERIFY(!logText.contains(QStringLiteral("cid_secret_8899")));
+        QVERIFY(logText.contains(QStringLiteral("C:\\Users\\<user>\\AppData")));
+    }
 };
 
 QTEST_GUILESS_MAIN(MapDiagnosticsTest)
