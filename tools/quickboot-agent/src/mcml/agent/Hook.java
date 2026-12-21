@@ -573,10 +573,7 @@ public final class Hook {
                 if (nameMatch) {
                     if (!desc.isEmpty()) {
                         String actual = "(" + org.objectweb.asm.Type.getDescriptor(ps[0]) + ")V";
-                        if (actual.equals(desc)) {
-                            target = m;
-                            break;
-                        }
+                        if (!actual.equals(desc)) continue;
                     }
                     target = m;
                     break;

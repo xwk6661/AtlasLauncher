@@ -209,7 +209,9 @@ QString MapRepository::importIntoLibrary(const QString& archivePath)
         // 先比大小：几百 MB 的地图做两次全量 SHA1 会明显卡住导入流程，
         // 大小不同就直接当成另一个包，大小相同才值得算哈希。
         const QFileInfo existing(target);
-        if (existing.size() == source.size() && sha1OfFile(target) == sha1OfFile(source.absoluteFilePath())) {
+        const QString targetHash = existing.size() == source.size() ? sha1OfFile(target) : QString();
+        const QString sourceHash = !targetHash.isEmpty() ? sha1OfFile(source.absoluteFilePath()) : QString();
+        if (!targetHash.isEmpty() && targetHash == sourceHash) {
             // 同一个包已经在库里了：直接复用库里的那份，并把外面的原件清掉 ——
             // 留两份只会让人分不清该删哪个（用户明确要求"不要库副本，直接移动"）
             if (source.absoluteFilePath() != target)

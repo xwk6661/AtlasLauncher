@@ -98,6 +98,7 @@ class BrowserFetch : public QObject {
     int m_candidateIndex = 0;
     QString m_profileDir;
     bool m_timedOut = false;
+    quint64 m_generation = 0;
 };
 
 }  // namespace maps

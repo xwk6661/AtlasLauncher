@@ -337,9 +337,11 @@ void MapHallPage::refreshMineTab()
             *gridOut = grid;
         return card;
     };
-    const auto addRow = [](QGridLayout* grid, QWidget* parent, int row, const QString& key, const QString& value) {
+    const auto addRow = [](QGridLayout* grid, QWidget* parent, int row, const QString& key, const QString& value,
+                           bool richText = false) {
         grid->addWidget(ui::makeKeyLabel(key, parent), row, 0, Qt::AlignTop);
         auto* label = new QLabel(value, parent);
+        label->setTextFormat(richText ? Qt::RichText : Qt::PlainText);
         label->setWordWrap(true);
         label->setTextInteractionFlags(Qt::TextSelectableByMouse);
         grid->addWidget(label, row, 1);
@@ -401,7 +403,7 @@ void MapHallPage::refreshMineTab()
     QWidget* linkCard = addCard(tr("关联实例"), &linkGrid);
     int line = 0;
     addRow(linkGrid, linkCard, line++, tr("实例"),
-           QStringLiteral("<b>%1</b>").arg(linked->name().toHtmlEscaped()));
+           QStringLiteral("<b>%1</b>").arg(linked->name().toHtmlEscaped()), true);
     if (link.title != item.title)
         addRow(linkGrid, linkCard, line++, tr("关联标题"), link.title);
     addRow(linkGrid, linkCard, line++, tr("目录"), linked->instanceRoot());

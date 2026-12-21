@@ -22,6 +22,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QSizePolicy>
+#include <QTextDocument>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -52,6 +53,7 @@ QWidget* makeReviewCard(QWidget* parent, const HallReview& review, QLabel** name
 
     const QString displayName = review.userName.isEmpty() ? QObject::tr("匿名玩家") : review.userName;
     auto* name = new QLabel(displayName, card);
+    name->setTextFormat(Qt::PlainText);
     name->setFont(ui::cardTitleFont(name->font()));
     head->addWidget(name);
     if (nameLabel != nullptr)
@@ -89,13 +91,14 @@ QWidget* makeReviewCard(QWidget* parent, const HallReview& review, QLabel** name
     const int limit = 480;
     const bool clipped = bodyText.size() > limit;
     auto* body = new QLabel(clipped ? bodyText.left(limit) + QStringLiteral("…") : bodyText, card);
+    body->setTextFormat(Qt::PlainText);
     body->setWordWrap(true);
     body->setTextInteractionFlags(Qt::TextSelectableByMouse);
     // 纵向用 Preferred 而非 Minimum：Minimum 会锁死窄宽度算出的 sizeHint 高度，
     // 导致宽窗口下 QScrollArea 底部出现大面积空白
     body->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     if (clipped) {
-        body->setToolTip(bodyText);
+        body->setToolTip(Qt::convertFromPlainText(bodyText));
         body->setCursor(Qt::WhatsThisCursor);
     }
     layout->addWidget(body);

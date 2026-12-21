@@ -307,6 +307,10 @@ void HallAPI::handlePostgrestError(const QJsonObject& object, const QByteArray& 
         const bool wouldDegradeExistingCache =
             !m_snapshot.detailRows.isEmpty() && m_pending.detailRows.isEmpty();
         if (!m_pending.listRows.isEmpty() && !wouldDegradeExistingCache) {
+            if (m_pending.userRows.isEmpty() && !m_snapshot.userRows.isEmpty())
+                m_pending.userRows = m_snapshot.userRows;
+            if (m_pending.reviewRows.isEmpty() && !m_snapshot.reviewRows.isEmpty())
+                m_pending.reviewRows = m_snapshot.reviewRows;
             startSyncStep(4);
             return;
         }
@@ -713,14 +717,16 @@ void HallAPI::userNames(const QStringList& uuids)
         }
     }
 
+    if (isSyncRequest()) {
+        QMetaObject::invokeMethod(this, [this] { emit userNamesDone({}); }, Qt::QueuedConnection);
+        return;
+    }
     m_kind = Request::Users;
     get(HallQueryBuilder::userNames(m_endpoint, uuids));
 }
 
 void HallAPI::facets()
 {
-    m_kind = Request::Facets;
-
     if (m_snapshot.isValid()) {
         HallFacets facets;
         const auto add = [](QStringList& list, const QString& value) {
@@ -740,6 +746,11 @@ void HallAPI::facets()
         QMetaObject::invokeMethod(this, [this, facets] { emit facetsDone(facets); }, Qt::QueuedConnection);
         return;
     }
+    if (isSyncRequest()) {
+        QMetaObject::invokeMethod(this, [this] { emit facetsDone({}); }, Qt::QueuedConnection);
+        return;
+    }
+    m_kind = Request::Facets;
 
     get(HallQueryBuilder::facets(m_endpoint));
 }

@@ -483,6 +483,10 @@ void HallAPI::finish(QNetworkReply* reply)
             const bool wouldDegradeExistingCache =
                 !m_snapshot.detailRows.isEmpty() && m_pending.detailRows.isEmpty();
             if (!m_pending.listRows.isEmpty() && !wouldDegradeExistingCache) {
+                if (m_pending.userRows.isEmpty() && !m_snapshot.userRows.isEmpty())
+                    m_pending.userRows = m_snapshot.userRows;
+                if (m_pending.reviewRows.isEmpty() && !m_snapshot.reviewRows.isEmpty())
+                    m_pending.reviewRows = m_snapshot.reviewRows;
                 startSyncStep(4);
                 return;
             }

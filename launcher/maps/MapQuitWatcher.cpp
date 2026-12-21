@@ -135,7 +135,7 @@ MapQuitWatcher::MapQuitWatcher(MinecraftInstance* instance) : QObject(instance),
     m_killTimer = new QTimer(this);
     m_killTimer->setSingleShot(true);
     connect(m_killTimer, &QTimer::timeout, this, [this] {
-        if (m_instance->isRunning()) {
+        if (m_fired && m_instance->isRunning()) {
             qDebug() << "Map quit watcher: game did not close by itself, killing" << m_instance->id();
             // 必须走非交互通道：交互版会在 GUI 线程上 exec() 一个「Kill Minecraft?」模态框，
             // 而这条路径本来就是「无人值守也要能关」的兜底

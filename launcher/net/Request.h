@@ -524,6 +524,7 @@ class Request : public Task {
     int m_transferTimeoutMs = 0;
 
     int m_redirectCount = 0;
+    quint64 m_generation = 0;
 
     HttpMethod m_httpMethod = HttpMethod::Get;
     PostData m_postData;

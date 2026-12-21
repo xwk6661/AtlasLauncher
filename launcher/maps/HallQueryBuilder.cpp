@@ -110,11 +110,14 @@ QUrl HallQueryBuilder::search(const QString& endpoint, const HallQuery& query)
     const QString text = query.text.trimmed();
     if (!text.isEmpty()) {
         QString pattern = text;
-        for (const auto* forbidden : { "%", ",", "(", ")", "*" })
+        for (const auto* forbidden : { "%", ",", "(", ")", "*", "\\", "\"" })
             pattern.remove(QLatin1String(forbidden));
-        const QString like = QStringLiteral("*%1*").arg(pattern);
-        params.addQueryItem(QStringLiteral("or"),
-                            QStringLiteral("(name.ilike.%1,series.ilike.%1,event.ilike.%1)").arg(like));
+        pattern = pattern.trimmed();
+        if (!pattern.isEmpty()) {
+            const QString like = QStringLiteral("*%1*").arg(pattern);
+            params.addQueryItem(QStringLiteral("or"),
+                                QStringLiteral("(name.ilike.%1,series.ilike.%1,event.ilike.%1)").arg(like));
+        }
     }
     if (!query.series.isEmpty())
         params.addQueryItem(QStringLiteral("series"), QStringLiteral("eq.%1").arg(query.series));
@@ -184,15 +187,17 @@ QUrl HallQueryBuilder::userNames(const QString& endpoint, const QStringList& uui
 {
     QStringList escaped;
     for (auto uuid : uuids) {
-        uuid.remove(QLatin1Char('('));
-        uuid.remove(QLatin1Char(')'));
-        uuid.remove(QLatin1Char(','));
-        escaped.append(uuid);
+        for (const char ch : { '(', ')', ',', '"', '\\', '*', '%' })
+            uuid.remove(QLatin1Char(ch));
+        uuid = uuid.trimmed();
+        if (!uuid.isEmpty())
+            escaped.append(uuid);
     }
 
     QUrlQuery params;
     params.addQueryItem(QStringLiteral("select"), QStringLiteral("*"));
-    params.addQueryItem(QStringLiteral("user_uuid"), QStringLiteral("in.(%1)").arg(escaped.join(QLatin1Char(','))));
+    if (!escaped.isEmpty())
+        params.addQueryItem(QStringLiteral("user_uuid"), QStringLiteral("in.(%1)").arg(escaped.join(QLatin1Char(','))));
     return restUrl(endpoint, "users", params);
 }
 

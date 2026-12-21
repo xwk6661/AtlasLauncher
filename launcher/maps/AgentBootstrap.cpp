@@ -386,12 +386,17 @@ AgentBootstrap::ArgsResult AgentBootstrap::buildAgentArgs(const AgentSymbolTable
         parts << QStringLiteral("stopDesc=%1").arg(stop.descriptor);
     }
 
+    const auto jvmSafeFilePath = [](const QString& filePath) -> QString {
+        const QFileInfo fi(filePath);
+        const QString parentShort = agentPathForJvm(fi.absolutePath());
+        return QDir::toNativeSeparators(QDir(parentShort).filePath(fi.fileName()));
+    };
     if (!options.agentLogPath.isEmpty()) {
-        parts << QStringLiteral("log=%1").arg(escapeAgentValue(options.agentLogPath));
+        parts << QStringLiteral("log=%1").arg(escapeAgentValue(jvmSafeFilePath(options.agentLogPath)));
     }
 
     if (!options.quitSignalPath.isEmpty() && result.canRequestQuit) {
-        parts << QStringLiteral("quitSignal=%1").arg(escapeAgentValue(options.quitSignalPath));
+        parts << QStringLiteral("quitSignal=%1").arg(escapeAgentValue(jvmSafeFilePath(options.quitSignalPath)));
         parts << QStringLiteral("quitSignalTimeout=86400000");
     }
 
@@ -526,7 +531,10 @@ void AgentBootstrap::clearMapAgents(MinecraftInstance* instance)
 
 AgentBootstrap::Event AgentBootstrap::parseEvent(const QString& line, int* saveSequence)
 {
-    if (!line.contains(QLatin1String(AGENT_MARKER)))
+    if (line.contains(QLatin1String("[CHAT]")))
+        return Event::Unknown;
+    static const QRegularExpression markerRe(QStringLiteral("(?:^|\\[STDOUT\\]:\\s*)\\[mcml-agent\\]"));
+    if (!markerRe.match(line.trimmed()).hasMatch())
         return Event::Unknown;
 
     if (line.contains(QLatin1String("EXIT_SAFE")))

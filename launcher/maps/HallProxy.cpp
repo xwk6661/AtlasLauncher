@@ -114,6 +114,12 @@ QString firstAlive(const QStringList& candidates)
                                     ? 1080
                                     : (parsed.scheme() == QLatin1String("https") ? 443 : 80);
         const int port = parsed.port(defaultPort);
+        if (port < 1 || port > 65535) {
+            sockets.removeLast();
+            --pending;
+            socket->deleteLater();
+            continue;
+        }
         socket->connectToHost(parsed.host(), static_cast<quint16>(port));
     }
 
@@ -255,9 +261,20 @@ bool shouldBypassProxy(const QString& host)
     return false;
 }
 
+static quint64 g_cacheEpoch = 0;
+
+QString sanitizeProxyUrlForNote(const QString& rawUrl)
+{
+    const QUrl parsed(rawUrl);
+    if (!parsed.isValid() || parsed.userInfo().isEmpty())
+        return rawUrl;
+    return parsed.toString(QUrl::RemoveUserInfo);
+}
+
 void invalidateHallProxyCache()
 {
     QMutexLocker locker(&g_cachedMutex);
+    ++g_cacheEpoch;
     g_cachedAt = 0;
     g_cachedKey.clear();
 }
@@ -296,7 +313,7 @@ HallProxyInfo resolveHallProxy(const QString& host)
         const QString url = normalizeProxyUrl(manualUrl);
         if (url.isEmpty())
             return remember(direct(QStringLiteral("none"), QStringLiteral("手动模式但没填地址，按直连处理")));
-        return remember(usingProxy(url, QStringLiteral("manual"), QStringLiteral("手动代理 %1").arg(url)));
+        return remember(usingProxy(url, QStringLiteral("manual"), QStringLiteral("手动代理 %1").arg(sanitizeProxyUrlForNote(url))));
     }
 
     // auto：环境变量 → 系统代理 → 本机常见端口，按这个优先级挑第一个真有人监听的。
@@ -319,9 +336,9 @@ HallProxyInfo resolveHallProxy(const QString& host)
     const QString alive = firstAlive(candidates);
     if (!alive.isEmpty()) {
         if (alive == env)
-            return remember(usingProxy(alive, QStringLiteral("env"), QStringLiteral("环境变量代理 %1").arg(alive)));
+            return remember(usingProxy(alive, QStringLiteral("env"), QStringLiteral("环境变量代理 %1").arg(sanitizeProxyUrlForNote(alive))));
         if (alive == system)
-            return remember(usingProxy(alive, QStringLiteral("system"), QStringLiteral("系统代理 %1").arg(alive)));
+            return remember(usingProxy(alive, QStringLiteral("system"), QStringLiteral("系统代理 %1").arg(sanitizeProxyUrlForNote(alive))));
         return remember(usingProxy(alive, QStringLiteral("local-port"),
                                    QStringLiteral("自动发现的本地代理 %1").arg(alive)));
     }
@@ -329,7 +346,7 @@ HallProxyInfo resolveHallProxy(const QString& host)
     const QString stale = env.isEmpty() ? system : env;
     return remember(direct(QStringLiteral("none"),
                            stale.isEmpty() ? QStringLiteral("没有检测到代理（直连）")
-                                           : QStringLiteral("检测到 %1 但连不上它，按直连处理").arg(stale)));
+                                           : QStringLiteral("检测到 %1 但连不上它，按直连处理").arg(sanitizeProxyUrlForNote(stale))));
 }
 
 void resolveHallProxyAsync(const QString& host, QObject* receiver, std::function<void(const HallProxyInfo&)> callback)
@@ -352,13 +369,15 @@ void resolveHallProxyAsync(const QString& host, QObject* receiver, std::function
         } else if (mode == QLatin1String("manual")) {
             const QString url = normalizeProxyUrl(manualUrl);
             info = url.isEmpty() ? direct(QStringLiteral("none"), QStringLiteral("手动模式但没填地址，按直连处理"))
-                                 : usingProxy(url, QStringLiteral("manual"), QStringLiteral("手动代理 %1").arg(url));
+                                 : usingProxy(url, QStringLiteral("manual"), QStringLiteral("手动代理 %1").arg(sanitizeProxyUrlForNote(url)));
         } else {
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
             bool hit = false;
             const QString cacheKey = mode + QLatin1Char('|') + manualUrl;
+            quint64 startEpoch = 0;
             {
                 QMutexLocker locker(&g_cachedMutex);
+                startEpoch = g_cacheEpoch;
                 if (g_cachedAt > 0 && now - g_cachedAt < 10000 && g_cachedKey == cacheKey) {
                     info = g_cachedProxy;
                     hit = true;
@@ -383,21 +402,23 @@ void resolveHallProxyAsync(const QString& host, QObject* receiver, std::function
                 const QString alive = firstAlive(candidates);
                 if (!alive.isEmpty()) {
                     if (alive == env)
-                        info = usingProxy(alive, QStringLiteral("env"), QStringLiteral("环境变量代理 %1").arg(alive));
+                        info = usingProxy(alive, QStringLiteral("env"), QStringLiteral("环境变量代理 %1").arg(sanitizeProxyUrlForNote(alive)));
                     else if (alive == system)
-                        info = usingProxy(alive, QStringLiteral("system"), QStringLiteral("系统代理 %1").arg(alive));
+                        info = usingProxy(alive, QStringLiteral("system"), QStringLiteral("系统代理 %1").arg(sanitizeProxyUrlForNote(alive)));
                     else
                         info = usingProxy(alive, QStringLiteral("local-port"), QStringLiteral("自动发现的本地代理 %1").arg(alive));
                 } else {
                     const QString stale = env.isEmpty() ? system : env;
                     info = direct(QStringLiteral("none"),
                                   stale.isEmpty() ? QStringLiteral("没有检测到代理（直连）")
-                                                  : QStringLiteral("检测到 %1 但连不上它，按直连处理").arg(stale));
+                                                  : QStringLiteral("检测到 %1 但连不上它，按直连处理").arg(sanitizeProxyUrlForNote(stale)));
                 }
                 QMutexLocker locker(&g_cachedMutex);
-                g_cachedProxy = info;
-                g_cachedKey = cacheKey;
-                g_cachedAt = now;
+                if (g_cacheEpoch == startEpoch) {
+                    g_cachedProxy = info;
+                    g_cachedKey = cacheKey;
+                    g_cachedAt = now;
+                }
             }
         }
         // 通过主线程 QCoreApplication 派发，再在主线程检查 QPointer，避免工作线程解引用已析构对象

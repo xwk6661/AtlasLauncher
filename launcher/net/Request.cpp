@@ -222,6 +222,7 @@ void Request::addValidator(Validator* v)
 
 void Request::executeTask()
 {
+    ++m_generation;
     // 记下"用户真正想要的地址"，供镜像彻底不可用时回落官方源使用。
     // 只在第一轮记：重定向之后 m_url 已经是节点地址，不能拿它当回落目标。
     if (m_officialUrl.isEmpty())
@@ -425,8 +426,9 @@ void Request::onProgress(qint64 bytesReceived, qint64 bytesTotal)
     // use milliseconds for speed precision
     auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed);
     auto bytesReceivedSince = bytesReceived - m_lastProgressBytes;
-    auto dlSpeedBps = static_cast<double>(bytesReceivedSince) / static_cast<double>(elapsedMs.count()) * 1000;
-    auto remainingTimeS = static_cast<double>(bytesTotal - bytesReceived) / dlSpeedBps;
+    const double dlSpeedBps = elapsedMs.count() > 0
+                                  ? static_cast<double>(bytesReceivedSince) / static_cast<double>(elapsedMs.count()) * 1000.0
+                                  : 0.0;
 
     //: Current amount of bytes downloaded, out of the total amount of bytes in the download
     QString dlProgress = tr("%1 / %2")
@@ -435,7 +437,11 @@ void Request::onProgress(qint64 bytesReceived, qint64 bytesTotal)
 
     QString dlSpeedStr;
     if (elapsedMs.count() > 0) {
-        auto strEta = bytesTotal > 0 ? Time::humanReadableDuration(remainingTimeS) : tr("unknown");
+        QString strEta = tr("unknown");
+        if (bytesTotal > 0 && dlSpeedBps > 0.0) {
+            const double remainingTimeS = static_cast<double>(qMax<qint64>(0, bytesTotal - bytesReceived)) / dlSpeedBps;
+            strEta = Time::humanReadableDuration(remainingTimeS);
+        }
         //: Download speed, in bytes per second (remaining download time in parenthesis)
         dlSpeedStr = tr("%1 /s (%2)").arg(StringUtils::humanReadableFileSize(dlSpeedBps)).arg(strEta);
     } else {
@@ -595,9 +601,10 @@ auto Request::handleRedirect() -> bool
     // 必须延后一拍再重开：此刻还在 QNetworkReply::finished 的槽里，立刻 executeTask()
     // 会在信号派发过程中 m_reply.reset()，把正在发信号的 reply 析构掉。
     // 重试路径（tryNetworkRetry）早就改用定时器规避了同一件事，这里以前漏改。
-    QTimer::singleShot(0, this, [this] {
-        // 这一拍的间隙里可能已经被 abort()：那边已经发过 aborted/finished，别再开一轮
-        if (getState() == Task::State::AbortedByUser)
+    const quint64 gen = m_generation;
+    QTimer::singleShot(0, this, [this, gen] {
+        // 这一拍的间隙里可能已经被 abort() 或重开新一轮：别跨代触发
+        if (m_generation != gen || getState() == Task::State::AbortedByUser)
             return;
         executeTask();
     });
@@ -1128,8 +1135,9 @@ void Request::tryStartParallel()
     launchPendingChunks(INITIAL_PARALLEL_BURST);
     if (hasPendingChunks()) {
         QPointer<Request> self(this);
-        QTimer::singleShot(PARALLEL_RAMP_DELAY_MS, this, [self] {
-            if (self)
+        const quint64 gen = m_generation;
+        QTimer::singleShot(PARALLEL_RAMP_DELAY_MS, this, [self, gen] {
+            if (self && self->m_generation == gen && self->m_parallel)
                 self->launchPendingChunks();
         });
     }
@@ -1403,8 +1411,9 @@ void Request::retryChunk(int index)
                       << (chunk.start + chunk.received) << m_url.toString();
 
     // 现在还在旧 reply 的信号里，下一轮事件循环再重开（startChunk 会替换并析构旧 reply）
-    QTimer::singleShot(300 * chunk.attempts, this, [this, index] {
-        if (m_parallel && index < m_chunks.size() && !m_chunks[index].done && m_chunks[index].active)
+    const quint64 gen = m_generation;
+    QTimer::singleShot(300 * chunk.attempts, this, [this, index, gen] {
+        if (m_generation == gen && m_parallel && index < m_chunks.size() && !m_chunks[index].done && m_chunks[index].active)
             startChunk(index);
     });
 }
@@ -1578,7 +1587,13 @@ auto Request::maybeFinishParallel() -> bool
     if (!allChunksDone())
         return true;
 
-    auto* reply = !m_chunkReplies.empty() && m_chunkReplies[0] ? m_chunkReplies[0].get() : m_lastChunkReply;
+    QNetworkReply* reply = nullptr;
+    for (const auto& candidate : m_chunkReplies) {
+        if (candidate) {
+            reply = candidate.get();
+            break;
+        }
+    }
     if (reply == nullptr) {
         releaseAllParallelSlots();
         m_sink->abort();
@@ -1672,9 +1687,12 @@ void Request::abortParallel()
     m_parallel = false;
     for (auto& chunk : m_chunks)
         chunk.active = false;
+    m_lastChunkReply = nullptr;
     for (auto& reply : m_chunkReplies) {
-        if (reply)
+        if (reply) {
+            disconnect(reply.get(), nullptr, this, nullptr);
             reply->abort();
+        }
     }
     releaseAllParallelSlots();
     if (m_sink)
@@ -1717,8 +1735,9 @@ void Request::downloadFinished()
         if (tryNetworkRetry(m_reply->error()))
             return;
         qCDebug(m_logCat) << getUid().toString() << "Request failed in previous step:" << m_url.toString();
-        // 半截文件留着：NetJob 还会重试这个 Request，下一轮能接着下（06 §36）
-        if (!m_sink->supportsResume())
+        // 半截文件留着：NetJob 还会重试这个 Request，下一轮能接着下（06 §36）；
+        // 但若收到 HTTP >= 400 错误响应，不可保留可能被错误正文污染的 .part
+        if (!m_sink->supportsResume() || replyStatusCode() >= 400)
             m_sink->abort();
         // 给用户一句能行动的话：Qt 把传输超时报成 "Operation canceled"，
         // 和"用户点了中止"长得一模一样，直接抛出去没人看得懂（06 §30）。
@@ -1791,10 +1810,12 @@ void Request::downloadReadyRead()
         }
 
         auto data = m_reply->readAll();
-        auto result = m_sink->write(data);
         if (replyStatusCode() >= 400) {
             m_errorResponse.append(data);
+            if (m_sink->supportsResume())
+                return;
         }
+        auto result = m_sink->write(data);
         if (!result) {
             m_state = Task::State::Failed;
             m_failReason = result.error();
@@ -1808,6 +1829,7 @@ void Request::downloadReadyRead()
 
 auto Request::abort() -> bool
 {
+    ++m_generation;
     m_retryTimer.stop();
     m_networkRetryTimer.stop();
     m_idleTimer.stop();
@@ -1815,7 +1837,10 @@ auto Request::abort() -> bool
     abortParallel();
     m_state = State::AbortedByUser;
     if (m_reply && !m_reply->isFinished()) {
-        disconnect(m_reply.get(), &QNetworkReply::errorOccurred, nullptr, nullptr);
+        disconnect(m_reply.get(), &QNetworkReply::errorOccurred, this, nullptr);
+        disconnect(m_reply.get(), &QNetworkReply::readyRead, this, nullptr);
+        disconnect(m_reply.get(), &QNetworkReply::metaDataChanged, this, nullptr);
+        disconnect(m_reply.get(), &QNetworkReply::downloadProgress, this, nullptr);
         m_reply->abort();
     } else {
         emit aborted();

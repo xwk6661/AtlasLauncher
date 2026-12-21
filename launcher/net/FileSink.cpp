@@ -112,7 +112,8 @@ auto FileSink::init(QNetworkRequest& request) -> InitResult
 
     // 分片模式的临时文件是**预分配**的（先 resize 到总长度），失败时留下的是"满尺寸但有空洞"
     // 的文件 —— 绝不能当成顺序下载的断点（会 Range 到文件末尾、或者把空洞当成数据）。
-    QFile::remove(m_filename + QStringLiteral(".part.parallel"));
+    if (m_ownsPart)
+        QFile::remove(m_filename + QStringLiteral(".part.parallel"));
 
     const qint64 existing = QFileInfo(m_partPath).size();
     m_resumeFrom = 0;
@@ -205,6 +206,8 @@ void FileSink::restartFromZero()
 {
     if (m_partFile.isOpen())
         m_partFile.close();
+    if (m_partPath.isEmpty())
+        return;
     QFile::remove(m_partPath);
 
     m_partFile.setFileName(m_partPath);

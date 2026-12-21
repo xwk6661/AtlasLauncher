@@ -189,8 +189,13 @@ static bool isPathInsideRoot(const QString& cleanRoot, const QString& candidateP
 
 static bool hasSymlinkAncestorWithinRoot(const QString& cleanRoot, const QString& cleanTarget)
 {
+#ifdef Q_OS_WIN
+    constexpr Qt::CaseSensitivity kFsCase = Qt::CaseInsensitive;
+#else
+    constexpr Qt::CaseSensitivity kFsCase = Qt::CaseSensitive;
+#endif
     QString current = cleanTarget;
-    while (!current.isEmpty() && current != cleanRoot) {
+    while (!current.isEmpty() && current.compare(cleanRoot, kFsCase) != 0) {
         const QFileInfo fi(current);
         if (fi.isSymLink())
             return true;
@@ -219,7 +224,7 @@ static bool willEscapeRoot(const QDir& root, archive_entry* entry)
     if (!isPathInsideRoot(cleanRoot, cleanEntryFullPath)) {
         return true;
     }
-    if (hasSymlinkAncestorWithinRoot(cleanRoot, QFileInfo(cleanEntryFullPath).path())) {
+    if (hasSymlinkAncestorWithinRoot(cleanRoot, cleanEntryFullPath)) {
         return true;
     }
 

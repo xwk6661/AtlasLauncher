@@ -196,7 +196,12 @@ std::optional<bool> verifyResourcePack(const QString& archivePath, const QString
     if (!tempDir.isValid())
         return std::nullopt;
 
-    const QString target = tempDir.filePath(baseName(entryPath));
+    QString safeLeaf = baseName(entryPath);
+    safeLeaf.replace(QLatin1Char('\\'), QLatin1Char('_'));
+    safeLeaf.replace(QLatin1Char(':'), QLatin1Char('_'));
+    const QString ext = QFileInfo(safeLeaf).suffix().toLower();
+    const QString tempName = ext.isEmpty() ? QStringLiteral("resourcepack.zip") : QStringLiteral("resourcepack.%1").arg(ext);
+    const QString target = tempDir.filePath(tempName);
     QFile out(target);
     if (!out.open(QIODevice::WriteOnly))
         return std::nullopt;
