@@ -30,7 +30,11 @@
 
 #include <QAccessible>
 #include <QCommandLineParser>
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QDirListing>
+#include <QRegularExpression>
+#include <QTimer>
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QNetworkProxy>
@@ -54,6 +58,33 @@
 #include "MMCZip.h"
 
 namespace {
+
+bool isSafeManifestGlob(const QString& glob)
+{
+    if (glob.isEmpty() || QDir::isAbsolutePath(glob))
+        return false;
+    QString normalized = glob;
+    normalized.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    const QStringList segs = normalized.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    for (const QString& seg : segs) {
+        if (seg == QLatin1String("..") || seg.contains(QLatin1Char(':')))
+            return false;
+    }
+    return true;
+}
+
+bool isPathStrictlyInside(const QString& rootPath, const QString& candidatePath)
+{
+    const QString cleanRoot = QDir::cleanPath(QFileInfo(rootPath).absoluteFilePath());
+    const QString cleanCandidate = QDir::cleanPath(QFileInfo(candidatePath).absoluteFilePath());
+    const QString rootPrefix = cleanRoot.endsWith(QLatin1Char('/')) ? cleanRoot : (cleanRoot + QLatin1Char('/'));
+#ifdef Q_OS_WIN
+    constexpr Qt::CaseSensitivity kFsCase = Qt::CaseInsensitive;
+#else
+    constexpr Qt::CaseSensitivity kFsCase = Qt::CaseSensitive;
+#endif
+    return cleanCandidate.startsWith(rootPrefix, kFsCase);
+}
 
 /** output to the log file */
 void appDebugOutput(QtMsgType type, const QMessageLogContext& context, const QString& msg)
@@ -337,13 +368,9 @@ AtlasUpdaterApp::AtlasUpdaterApp(int& argc, char** argv) : QApplication(argc, ar
             m_prsimVersionChannel = "stable";
         }
         auto versionParts = version.split('.');
-        m_prismVersionMajor = versionParts.takeFirst().toInt();
-        m_prismVersionMinor = versionParts.takeFirst().toInt();
-        if (!versionParts.isEmpty()) {
-            m_prismVersionPatch = versionParts.takeFirst().toInt();
-        } else {
-            m_prismVersionPatch = 0;
-        }
+        m_prismVersionMajor = !versionParts.isEmpty() ? versionParts.takeFirst().toInt() : 0;
+        m_prismVersionMinor = !versionParts.isEmpty() ? versionParts.takeFirst().toInt() : 0;
+        m_prismVersionPatch = !versionParts.isEmpty() ? versionParts.takeFirst().toInt() : 0;
     }
 
     m_allowPreRelease = parser.isSet("pre-release");
@@ -529,7 +556,7 @@ void AtlasUpdaterApp::moveAndFinishUpdate(const QDir& target)
 
     if (fileList.isEmpty()) {
         logUpdate(tr("Manifest empty, making best guess of the directory contents of %1").arg(m_rootPath));
-        auto entries = target.entryInfoList(QDir::NoDotAndDotDot | QDir::Files | QDir::Dirs);
+        auto entries = appDir.entryInfoList(QDir::NoDotAndDotDot | QDir::Files | QDir::Dirs | QDir::NoSymLinks);
         for (const auto& entry : entries) {
             fileList.append(entry.fileName());
         }
@@ -548,11 +575,24 @@ void AtlasUpdaterApp::moveAndFinishUpdate(const QDir& target)
     logUpdate(tr("Installing from %1").arg(m_rootPath));
 
     auto copy = [this, appDir, target](const QString& toInstallFile) {
+        const QFileInfo srcInfo(toInstallFile);
+        if (srcInfo.isSymLink() || !isPathStrictlyInside(appDir.absolutePath(), toInstallFile)) {
+            logUpdate(tr("Skipping unsafe update entry outside package root: %1").arg(toInstallFile));
+            return true;
+        }
         auto relPath = appDir.relativeFilePath(toInstallFile);
+        if (!isSafeManifestGlob(relPath)) {
+            logUpdate(tr("Skipping unsafe update entry outside package root: %1").arg(toInstallFile));
+            return true;
+        }
         auto installPath = FS::PathCombine(target.absolutePath(), relPath);
+        if (!isPathStrictlyInside(target.absolutePath(), installPath) || QFileInfo(installPath).isSymLink()) {
+            logUpdate(tr("Skipping unsafe install target outside install directory: %1").arg(installPath));
+            return true;
+        }
         logUpdate(tr("Installing %1 from %2").arg(installPath).arg(toInstallFile));
         FS::ensureFilePathExists(installPath);
-        auto result = FS::copy(toInstallFile, installPath).overwrite(true)();
+        auto result = FS::copy(toInstallFile, installPath).overwrite(true).followSymlinks(false)();
         if (!result) {
             logUpdate(tr("Failed copy %1 to %2").arg(toInstallFile).arg(installPath));
             return true;
@@ -564,8 +604,14 @@ void AtlasUpdaterApp::moveAndFinishUpdate(const QDir& target)
     for (const auto& glob : fileList) {
         progress.setValue(i);
         QCoreApplication::processEvents();
+        if (!isSafeManifestGlob(glob)) {
+            logUpdate(tr("Skipping unsafe manifest pattern: %1").arg(glob));
+            error = true;
+            i++;
+            continue;
+        }
         QList<QString> matches;
-        for (const auto& entry : QDirListing(m_rootPath, { glob }, QDirListing::IteratorFlag::ResolveSymlinks)) {
+        for (const auto& entry : QDirListing(m_rootPath, { glob }, QDirListing::IteratorFlag::Default)) {
             matches.append(entry.absoluteFilePath());
         }
         if (matches.isEmpty() && !glob.isEmpty()) {
@@ -780,14 +826,74 @@ void AtlasUpdaterApp::performUpdate(const GitHubRelease& release)
         return;
     }
 
+    // 若发布页附带了同名 .sha256 校验文件，强制核验下载产物 SHA-256
+    const QString expectedSidecarName = selectedAsset.name + QStringLiteral(".sha256");
+    for (const auto& candidate : release.assets) {
+        if (candidate.name.compare(expectedSidecarName, Qt::CaseInsensitive) != 0)
+            continue;
+        auto checksumFile = downloadAsset(candidate);
+        if (!checksumFile.exists()) {
+            QFile::remove(file.absoluteFilePath());
+            showFatalErrorMessage(tr("Failed to Download"), tr("Failed to download the checksum file for verification."));
+            return;
+        }
+        QFile cs(checksumFile.absoluteFilePath());
+        QString expectedHex;
+        if (cs.open(QIODevice::ReadOnly)) {
+            const QString content = QString::fromUtf8(cs.read(1024)).trimmed();
+            static const QRegularExpression kSha256Re(QStringLiteral("\\b([0-9a-fA-F]{64})\\b"));
+            const auto match = kSha256Re.match(content);
+            if (match.hasMatch())
+                expectedHex = match.captured(1).toLower();
+        }
+        QFile::remove(checksumFile.absoluteFilePath());
+        QDir(checksumFile.absolutePath()).removeRecursively();
+        if (expectedHex.isEmpty()) {
+            QFile::remove(file.absoluteFilePath());
+            showFatalErrorMessage(tr("Checksum Verification Failed"), tr("The release checksum file is invalid."));
+            return;
+        }
+        QFile assetFile(file.absoluteFilePath());
+        QCryptographicHash hasher(QCryptographicHash::Sha256);
+        if (!assetFile.open(QIODevice::ReadOnly) || !hasher.addData(&assetFile)) {
+            QFile::remove(file.absoluteFilePath());
+            showFatalErrorMessage(tr("Checksum Verification Failed"), tr("Failed to read downloaded update for verification."));
+            return;
+        }
+        const QString actualHex = QString::fromLatin1(hasher.result().toHex()).toLower();
+        if (actualHex != expectedHex) {
+            QFile::remove(file.absoluteFilePath());
+            showFatalErrorMessage(tr("Checksum Verification Failed"),
+                                  tr("Downloaded update SHA-256 mismatch (expected %1, got %2).").arg(expectedHex, actualHex));
+            return;
+        }
+        break;
+    }
+
     performInstall(file);
 }
 
 QFileInfo AtlasUpdaterApp::downloadAsset(const GitHubReleaseAsset& asset)
 {
-    auto tempDir = QDir::tempPath();
     auto fileUrl = QUrl(asset.browser_download_url);
-    auto outFilePath = FS::PathCombine(tempDir, fileUrl.fileName());
+    if (!fileUrl.isValid() || fileUrl.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) != 0) {
+        qWarning() << "Refusing to download update asset from non-HTTPS URL:" << fileUrl;
+        return {};
+    }
+    const QString safeName = QFileInfo(fileUrl.fileName()).fileName();
+    if (safeName.isEmpty() || safeName == QLatin1String(".") || safeName == QLatin1String("..") ||
+        safeName.contains(QLatin1Char('/')) || safeName.contains(QLatin1Char('\\')) || safeName.contains(QLatin1Char(':'))) {
+        qWarning() << "Refusing to download update asset with unsafe filename:" << fileUrl.fileName();
+        return {};
+    }
+    const QString tempDir = FS::PathCombine(
+        QDir::tempPath(),
+        QStringLiteral("atlas-update-%1-%2").arg(QCoreApplication::applicationPid()).arg(QDateTime::currentMSecsSinceEpoch()));
+    if (!FS::ensureFolderPathExists(tempDir)) {
+        qWarning() << "Failed to create isolated temp dir for update download:" << tempDir;
+        return {};
+    }
+    auto outFilePath = FS::PathCombine(tempDir, safeName);
 
     qDebug() << "downloading" << fileUrl << "to" << outFilePath;
     auto download = Net::Request::makeFile(fileUrl, outFilePath);
@@ -926,9 +1032,9 @@ void AtlasUpdaterApp::performInstall(const QFileInfo& file)
         msgBox.setMinimumWidth(460);
         msgBox.adjustSize();
         switch (msgBox.exec()) {
-            case QMessageBox::AcceptRole:
+            case QMessageBox::Ignore:
                 break;
-            case QMessageBox::RejectRole:
+            case QMessageBox::Cancel:
                 [[fallthrough]];
             default: {
                 showFatalErrorMessage(tr("Update Aborted"), tr("The update attempt was aborted"));
@@ -1069,11 +1175,24 @@ void AtlasUpdaterApp::backupAppDir()
     logUpdate(tr("Backing up install at %1").arg(m_rootPath));
 
     auto copy = [this, appDir, backupDir](const QString& toBakFile) {
+        const QFileInfo srcInfo(toBakFile);
+        if (srcInfo.isSymLink() || !isPathStrictlyInside(appDir.absolutePath(), toBakFile)) {
+            logUpdate(tr("Skipping unsafe backup entry outside app directory: %1").arg(toBakFile));
+            return;
+        }
         auto relPath = appDir.relativeFilePath(toBakFile);
+        if (!isSafeManifestGlob(relPath)) {
+            logUpdate(tr("Skipping unsafe backup entry outside app directory: %1").arg(toBakFile));
+            return;
+        }
         auto bakPath = FS::PathCombine(backupDir, relPath);
+        if (!isPathStrictlyInside(backupDir, bakPath)) {
+            logUpdate(tr("Skipping unsafe backup target outside backup directory: %1").arg(bakPath));
+            return;
+        }
         logUpdate(tr("Backing up and then removing %1").arg(toBakFile));
         FS::ensureFilePathExists(bakPath);
-        auto result = FS::copy(toBakFile, bakPath).overwrite(true)();
+        auto result = FS::copy(toBakFile, bakPath).overwrite(true).followSymlinks(false)();
         if (!result) {
             logUpdate(tr("Failed to backup %1 to %2").arg(toBakFile).arg(bakPath));
         } else {
@@ -1087,8 +1206,13 @@ void AtlasUpdaterApp::backupAppDir()
     for (const auto& glob : fileList) {
         progress.setValue(i);
         QCoreApplication::processEvents();
+        if (!isSafeManifestGlob(glob)) {
+            logUpdate(tr("Skipping unsafe manifest pattern during backup: %1").arg(glob));
+            i++;
+            continue;
+        }
         QList<QString> matches;
-        for (const auto& entry : QDirListing(appDir.absolutePath(), { glob }, QDirListing::IteratorFlag::ResolveSymlinks)) {
+        for (const auto& entry : QDirListing(appDir.absolutePath(), { glob }, QDirListing::IteratorFlag::Default)) {
             matches.append(entry.absoluteFilePath());
         }
         if (matches.isEmpty() && !glob.isEmpty()) {
@@ -1190,8 +1314,11 @@ void AtlasUpdaterApp::loadReleaseList()
         return;
     }
 
-    auto pathParts = githubRepo.path().split('/');
-    pathParts.removeFirst();  // empty segment from leading /
+    auto pathParts = githubRepo.path().split('/', Qt::SkipEmptyParts);
+    if (pathParts.size() < 2) {
+        fail("updating from a malformed github url is not supported");
+        return;
+    }
     auto repoOwner = pathParts.takeFirst();
     auto repoName = pathParts.takeFirst();
     auto apiUrl = QString("https://api.github.com/repos/%1/%2/releases").arg(repoOwner, repoName);
@@ -1224,16 +1351,17 @@ void AtlasUpdaterApp::downloadReleasePage(const QString& apiUrl, int page)
                               .arg(QString::fromStdString(response->toStdString()));
             fail(errMsg);
         } else if (!(numFound.value() < perPage)) {  // there may be more, fetch next page
-            downloadReleasePage(apiUrl, page + 1);
+            QTimer::singleShot(0, this, [this, apiUrl, nextPage = page + 1]() { downloadReleasePage(apiUrl, nextPage); });
         } else {
-            run();
+            QTimer::singleShot(0, this, &AtlasUpdaterApp::run);
         }
     });
     connect(download.get(), &Net::Request::failed, this, &AtlasUpdaterApp::downloadError);
 
+    const QString taskUid = download->getUid().toString();
     m_currentTask.reset(download);
     connect(download.get(), &Net::Request::finished, this,
-            [this]() { qDebug() << "Download" << m_currentTask->getUid().toString() << "finished"; });
+            [taskUid]() { qDebug() << "Download" << taskUid << "finished"; });
 
     QCoreApplication::processEvents();
 

@@ -100,23 +100,28 @@ void PackRestoreTask::executeTask()
         canonicalGame.isEmpty() ? QString()
                                 : (canonicalGame.endsWith(QLatin1Char('/')) ? canonicalGame : (canonicalGame + QLatin1Char('/')));
 
+#ifdef Q_OS_WIN
+    constexpr Qt::CaseSensitivity kFsCase = Qt::CaseInsensitive;
+#else
+    constexpr Qt::CaseSensitivity kFsCase = Qt::CaseSensitive;
+#endif
     auto isWithinGameRoot = [&](const QString& candidate) -> bool {
         const QString cleanTarget = QDir::cleanPath(QFileInfo(candidate).absoluteFilePath());
-        if (!cleanTarget.startsWith(gamePrefix, Qt::CaseInsensitive))
+        if (!cleanTarget.startsWith(gamePrefix, kFsCase))
             return false;
         if (canonicalGamePrefix.isEmpty())
             return true;
         // 检查目标及已存在祖先路径，防止符号链接/目录联接逃逸
         QString probe = cleanTarget;
-        while (!probe.isEmpty() && probe.compare(cleanGame, Qt::CaseInsensitive) != 0) {
+        while (!probe.isEmpty() && probe.compare(cleanGame, kFsCase) != 0) {
             const QFileInfo fi(probe);
             if (fi.isSymLink())
                 return false;
             if (fi.exists()) {
                 const QString canon = fi.canonicalFilePath();
                 if (canon.isEmpty() ||
-                    (canon.compare(canonicalGame, Qt::CaseInsensitive) != 0 &&
-                     !canon.startsWith(canonicalGamePrefix, Qt::CaseInsensitive))) {
+                    (canon.compare(canonicalGame, kFsCase) != 0 &&
+                     !canon.startsWith(canonicalGamePrefix, kFsCase))) {
                     return false;
                 }
                 break;
@@ -235,15 +240,62 @@ void PackRestoreTask::startDownloads(const QString& game, const QList<OfficialFi
     job->setAskRetry(false);
     job->setMaxTries(2);
 
+    const QString cleanGame = QDir::cleanPath(QFileInfo(game).absoluteFilePath());
+    const QString gamePrefix = cleanGame.endsWith(QLatin1Char('/')) ? cleanGame : (cleanGame + QLatin1Char('/'));
+    const QString canonicalGame = QFileInfo(game).canonicalFilePath();
+    const QString canonicalGamePrefix =
+        canonicalGame.isEmpty() ? QString()
+                                : (canonicalGame.endsWith(QLatin1Char('/')) ? canonicalGame : (canonicalGame + QLatin1Char('/')));
+#ifdef Q_OS_WIN
+    constexpr Qt::CaseSensitivity kFsCase = Qt::CaseInsensitive;
+#else
+    constexpr Qt::CaseSensitivity kFsCase = Qt::CaseSensitive;
+#endif
+    auto isWithinGameRoot = [&](const QString& candidate) -> bool {
+        const QString cleanTarget = QDir::cleanPath(QFileInfo(candidate).absoluteFilePath());
+        if (!cleanTarget.startsWith(gamePrefix, kFsCase))
+            return false;
+        if (canonicalGamePrefix.isEmpty())
+            return true;
+        QString probe = cleanTarget;
+        while (!probe.isEmpty() && probe.compare(cleanGame, kFsCase) != 0) {
+            const QFileInfo fi(probe);
+            if (fi.isSymLink())
+                return false;
+            if (fi.exists()) {
+                const QString canon = fi.canonicalFilePath();
+                if (canon.isEmpty() ||
+                    (canon.compare(canonicalGame, kFsCase) != 0 && !canon.startsWith(canonicalGamePrefix, kFsCase)))
+                    return false;
+                break;
+            }
+            const QString parent = fi.path();
+            if (parent == probe)
+                break;
+            probe = parent;
+        }
+        return true;
+    };
+
     int queued = 0;
     for (const auto& file : files) {
+        const QUrl downloadUrl(file.url);
+        const QString scheme = downloadUrl.scheme().toLower();
+        if (!downloadUrl.isValid() || (scheme != QLatin1String("http") && scheme != QLatin1String("https"))) {
+            emitFailed(tr("无法准备下载：%1").arg(file.path));
+            return;
+        }
         const QString target = QDir(game).filePath(file.path);
+        if (!isWithinGameRoot(target)) {
+            emitFailed(tr("无法准备下载：%1").arg(file.path));
+            return;
+        }
         if (!FS::ensureFolderPathExists(QFileInfo(target).absolutePath())) {
             emitFailed(tr("无法创建目录：%1").arg(QFileInfo(target).absolutePath()));
             return;
         }
 
-        auto request = Net::Request::makeFile(QUrl(file.url), target);
+        auto request = Net::Request::makeFile(downloadUrl, target);
         if (!file.sha1.isEmpty())
             request->addValidator(new Net::ChecksumValidator(QCryptographicHash::Sha1, file.sha1));
         if (!job->addNetAction(request)) {

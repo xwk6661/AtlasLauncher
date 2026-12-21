@@ -171,6 +171,7 @@ Result<QStringList> extractSubDir(ArchiveReader* zip, const QString& subdir, con
     auto target_top_dir = QUrl::fromLocalFile(target);
 
     QStringList extracted;
+    QStringList newlyExtracted;
     constexpr qint64 kMaxTotalExtractBytes = 16LL * 1024 * 1024 * 1024;  // 16 GiB cumulative guard
     qint64 cumulativeBytes = 0;
 
@@ -187,8 +188,9 @@ Result<QStringList> extractSubDir(ArchiveReader* zip, const QString& subdir, con
     auto extPtr = ArchiveWriter::createDiskWriter();
     auto ext = extPtr.get();
 
-    if (const auto result = zip->parse([&subdir, &target, &target_top_dir, ext, &extracted, &progress, totalEntries, &cumulativeBytes](ArchiveReader::File* f) -> Result<> {
+    if (const auto result = zip->parse([&subdir, &target, &target_top_dir, ext, &extracted, &newlyExtracted, &progress, totalEntries, &cumulativeBytes](ArchiveReader::File* f) -> Result<> {
             QString file_name = f->filename();
+            file_name.replace(QLatin1Char('\\'), QLatin1Char('/'));
             file_name = FS::RemoveInvalidPathChars(file_name);
             if (!file_name.startsWith(subdir)) {
                 return f->skip();
@@ -247,13 +249,12 @@ Result<QStringList> extractSubDir(ArchiveReader* zip, const QString& subdir, con
                                             .arg(relative_file_name, target) };
             }
 
-            if (!sub_path.isEmpty()) {
-                const QString subDirFull = QDir::cleanPath(FS::PathCombine(target, sub_path));
-                // Check existing ancestors for symlink/junction escape before creating dirs
-                QString probe = subDirFull;
+            // Check target leaf and all existing ancestors for symlink/junction escape before touching disk
+            {
+                QString probe = cleanTargetPath;
                 while (!probe.isEmpty() && probe.compare(cleanRoot, kFsCase) != 0) {
                     const QFileInfo fi(probe);
-                    if (fi.exists() && fi.isSymLink()) {
+                    if (fi.isSymLink()) {
                         return std::unexpected{ QString("Extracting %1 was cancelled, because a symlink ancestor escapes %2")
                                                     .arg(original_name, target) };
                     }
@@ -262,11 +263,17 @@ Result<QStringList> extractSubDir(ArchiveReader* zip, const QString& subdir, con
                         break;
                     probe = parent;
                 }
+            }
+            if (!sub_path.isEmpty()) {
+                const QString subDirFull = QDir::cleanPath(FS::PathCombine(target, sub_path));
                 FS::ensureFolderPathExists(subDirFull);
             }
 
+            const bool existedBefore = QFileInfo::exists(target_file_path);
             TRY(f->writeFile(ext, target_file_path, target, false, &cumulativeBytes, kMaxTotalExtractBytes))
             extracted.append(target_file_path);
+            if (!existedBefore)
+                newlyExtracted.append(target_file_path);
 
             qDebug() << "Extracted file" << relative_file_name << "to" << target_file_path;
 
@@ -276,7 +283,15 @@ Result<QStringList> extractSubDir(ArchiveReader* zip, const QString& subdir, con
             return {};
         });
         !result) {
-        FS::removeFiles(extracted);
+        // 逆序逐项清理新建的文件/目录（不短路，避免目录条目导致后续新建文件残留）
+        for (int i = newlyExtracted.size() - 1; i >= 0; --i) {
+            const QString& p = newlyExtracted.at(i);
+            const QFileInfo fi(p);
+            if (fi.isDir() && !fi.isSymLink())
+                QDir().rmdir(p);
+            else
+                QFile::remove(p);
+        }
         return std::unexpected{ result.error() };
     }
 

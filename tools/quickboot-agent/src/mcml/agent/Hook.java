@@ -335,11 +335,13 @@ public final class Hook {
                 if (inst != null) {
                     Method exitJava = fml.getMethod("exitJava", int.class, boolean.class);
                     exitJava.invoke(inst, status, status == 0);
+                    try { Thread.sleep(300); } catch (InterruptedException ignored) {}
                 }
             }
         } catch (Throwable ignored) {}
 
         // 2. 仅尝试调用明确的非混淆 Minecraft shutdown 方法，避免盲调混淆单字母方法误触发其他逻辑
+        boolean shutdownSignaled = false;
         try {
             Object mc = cachedMinecraft;
             if (mc != null) {
@@ -348,11 +350,15 @@ public final class Hook {
                         Method m = mc.getClass().getMethod(mName);
                         if (m.getReturnType() != void.class) continue;
                         m.invoke(mc);
+                        shutdownSignaled = true;
                         break;
                     } catch (NoSuchMethodException ignored) {}
                 }
             }
         } catch (Throwable ignored) {}
+        if (shutdownSignaled) {
+            try { Thread.sleep(300); } catch (InterruptedException ignored) {}
+        }
 
         // 3. 优先走 System.exit 让 JVM Shutdown Hook（日志/模组配置刷盘）有机会执行
         try {
@@ -569,7 +575,7 @@ public final class Hook {
                         || m.getName().equals("func_71403_a")
                         || m.getName().equals("loadWorld");
                 Class<?>[] ps = m.getParameterTypes();
-                if (ps.length != 1) continue;
+                if (ps.length != 1 || m.getReturnType() != void.class) continue;
                 if (nameMatch) {
                     if (!desc.isEmpty()) {
                         String actual = "(" + org.objectweb.asm.Type.getDescriptor(ps[0]) + ")V";

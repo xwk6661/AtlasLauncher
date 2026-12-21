@@ -685,21 +685,49 @@ Result<> MapImportTask::reinstallWorlds(const QString& instanceRoot, const MapMe
     if (!FS::ensureFolderPathExists(savesDir))
         return std::unexpected{ tr("无法创建 saves 目录：%1").arg(savesDir) };
 
-    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
-    const QString backupRoot = FS::PathCombine(savesDir, QStringLiteral(".mcml-backup"), stamp);
+    const QString baseStamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz"));
+    const QString backupBaseDir = FS::PathCombine(savesDir, QStringLiteral(".mcml-backup"));
+    QString backupRoot = FS::PathCombine(backupBaseDir, baseStamp);
+    for (int seq = 1; QFileInfo::exists(backupRoot); ++seq)
+        backupRoot = FS::PathCombine(backupBaseDir, QStringLiteral("%1-%2").arg(baseStamp).arg(seq));
 
     MMCZip::ArchiveReader reader(archivePath);
+
+    struct ReplacedWorld {
+        QString finalDir;
+        QString oldDir;
+        bool keepBackup = false;
+    };
+    QList<ReplacedWorld> replaced;
+
+    auto rollbackReplaced = [&replaced]() {
+        for (int i = replaced.size() - 1; i >= 0; --i) {
+            const auto& rw = replaced.at(i);
+            FS::deletePath(rw.finalDir);
+            if (!rw.oldDir.isEmpty() && QFileInfo::exists(rw.oldDir))
+                FS::move(rw.oldDir, rw.finalDir);
+        }
+        replaced.clear();
+    };
 
     for (const auto& world : meta.worlds) {
         if (world.folder.isEmpty())
             continue;
+        if (world.folder == QLatin1String(".") || world.folder == QLatin1String("..") ||
+            world.folder.contains(QLatin1Char('/')) || world.folder.contains(QLatin1Char('\\')) ||
+            world.folder.contains(QLatin1Char(':'))) {
+            rollbackReplaced();
+            return std::unexpected{ tr("重装时解压失败：%1").arg(world.folder) };
+        }
 
         const QString finalDir = FS::PathCombine(savesDir, world.folder);
         const QString tempDir = FS::PathCombine(savesDir, world.folder + QStringLiteral(".tmp-world"));
 
         FS::deletePath(tempDir);
-        if (!FS::ensureFolderPathExists(tempDir))
+        if (!FS::ensureFolderPathExists(tempDir)) {
+            rollbackReplaced();
             return std::unexpected{ tr("无法创建临时目录：%1").arg(tempDir) };
+        }
 
         const QString subDir = world.sourceRoot.isEmpty() ? QString() : world.sourceRoot + QLatin1Char('/');
         const auto keepAlive = [&progress](qint64 done, qint64 total) {
@@ -710,59 +738,77 @@ Result<> MapImportTask::reinstallWorlds(const QString& instanceRoot, const MapMe
         };
         if (const auto extracted = MMCZip::extractSubDir(&reader, subDir, tempDir, keepAlive); !extracted) {
             FS::deletePath(tempDir);
+            rollbackReplaced();
             return std::unexpected{ tr("重装时解压失败：%1").arg(extracted.error()) };
         }
         if (!QFile::exists(FS::PathCombine(tempDir, "level.dat"))) {
             FS::deletePath(tempDir);
+            rollbackReplaced();
             return std::unexpected{ tr("重装后没有找到 level.dat，压缩包可能已损坏：%1").arg(world.folder) };
         }
 
-        // 解压确认成功后再处置旧存档，保证解压失败时不损坏现有存档
-        QString movedBackupDir;
-        if (QFile::exists(FS::PathCombine(finalDir, "level.dat"))) {
-            if (backupExisting) {
+        // 解压确认成功后再移走旧存档（无备份模式也先暂存到 .old-world，全部成功后再清理，防止 move 失败丢档）
+        QString movedOldDir;
+        bool keepBackup = false;
+        if (QFileInfo::exists(finalDir)) {
+            if (backupExisting && QFile::exists(FS::PathCombine(finalDir, "level.dat"))) {
                 if (!FS::ensureFolderPathExists(backupRoot)) {
                     FS::deletePath(tempDir);
+                    rollbackReplaced();
                     return std::unexpected{ tr("无法创建备份目录：%1").arg(backupRoot) };
                 }
                 const QString backupDir = FS::PathCombine(backupRoot, world.folder);
                 FS::deletePath(backupDir);
                 if (!FS::move(finalDir, backupDir)) {
                     FS::deletePath(tempDir);
+                    rollbackReplaced();
                     return std::unexpected{ tr("无法把旧存档移动到备份目录：%1").arg(backupDir) };
                 }
-                movedBackupDir = backupDir;
+                movedOldDir = backupDir;
+                keepBackup = true;
             } else {
-                FS::deletePath(finalDir);
+                const QString stagingOld = FS::PathCombine(savesDir, world.folder + QStringLiteral(".old-world"));
+                FS::deletePath(stagingOld);
+                if (!FS::move(finalDir, stagingOld)) {
+                    FS::deletePath(tempDir);
+                    rollbackReplaced();
+                    return std::unexpected{ tr("无法把旧存档移动到备份目录：%1").arg(stagingOld) };
+                }
+                movedOldDir = stagingOld;
             }
-        } else {
-            FS::deletePath(finalDir);
         }
 
         if (!FS::move(tempDir, finalDir)) {
             FS::deletePath(tempDir);
-            if (!movedBackupDir.isEmpty())
-                FS::move(movedBackupDir, finalDir);
+            if (!movedOldDir.isEmpty())
+                FS::move(movedOldDir, finalDir);
+            rollbackReplaced();
             return std::unexpected{ tr("无法把解压结果移动到 %1").arg(finalDir) };
         }
+        replaced.append({ finalDir, movedOldDir, keepBackup });
+    }
+
+    // 全部世界替换成功后，再删除非备份的暂存旧存档
+    for (const auto& rw : replaced) {
+        if (!rw.keepBackup && !rw.oldDir.isEmpty())
+            FS::deletePath(rw.oldDir);
     }
 
     // 图标：06 §109 之前装出来的实例都没有 icon.png（导入时归档已被移走），而"重装"是玩家手上
     // 唯一会重新解一次包的动作，所以顺手补一次。**只在缺图标时补** —— 玩家自己换过的图标不覆盖。
     const QString iconTarget = FS::PathCombine(instanceRoot, "icon.png");
     if (!QFile::exists(iconTarget)) {
+        constexpr qint64 kMaxIconBytes = 16 * 1024 * 1024;
         for (const auto& world : meta.worlds) {
             // 与 MapArchiveScanner 一致：世界根为空时图标就在归档根上
             const QString entry =
                 world.sourceRoot.isEmpty() ? QStringLiteral("icon.png") : world.sourceRoot + QStringLiteral("/icon.png");
-            constexpr qint64 kMaxIconBytes = 16 * 1024 * 1024;
             const auto data = reader.readFile(entry, kMaxIconBytes);
             if (!data)
                 continue;
-            QFile out(iconTarget);
-            if (out.open(QIODevice::WriteOnly) && out.write(*data) == data->size())
+            QSaveFile out(iconTarget);
+            if (out.open(QIODevice::WriteOnly) && out.write(*data) == data->size() && out.commit())
                 break;
-            FS::deletePath(iconTarget);
         }
     }
 

@@ -18,6 +18,7 @@
 #include "MapNotes.h"
 
 #include <QFile>
+#include <QSaveFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -68,14 +69,18 @@ bool MapNotes::save(const QString& instanceRoot, QString* error) const
     root.insert(QStringLiteral("alias"), clean.alias);
     root.insert(QStringLiteral("updatedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
 
-    QFile file(FS::PathCombine(instanceRoot, fileName()));
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    QSaveFile file(FS::PathCombine(instanceRoot, fileName()));
+    if (!file.open(QIODevice::WriteOnly)) {
         if (error != nullptr)
             *error = QStringLiteral("无法写入 notes.json：%1").arg(file.errorString());
         return false;
     }
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    file.close();
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    if (file.write(payload) != payload.size() || !file.commit()) {
+        if (error != nullptr)
+            *error = QStringLiteral("无法写入 notes.json：%1").arg(file.errorString());
+        return false;
+    }
     return true;
 }
 

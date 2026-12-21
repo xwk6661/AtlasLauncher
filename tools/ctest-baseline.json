@@ -191,10 +191,10 @@
       "rc": 0
     },
     "MapPackAttach": {
-      "passed": 12,
+      "passed": 14,
       "failed": 0,
       "skipped": 0,
-      "total": 12,
+      "total": 14,
       "rc": 0
     },
     "ModPresets": {
@@ -240,10 +240,10 @@
       "rc": 0
     },
     "MapDiagnostics": {
-      "passed": 14,
+      "passed": 15,
       "failed": 0,
       "skipped": 0,
-      "total": 14,
+      "total": 15,
       "rc": 0
     },
     "MapProjectArchive": {
@@ -298,9 +298,9 @@
   },
   "totals": {
     "suites": 42,
-    "passed": 526,
+    "passed": 529,
     "failed": 0,
     "skipped": 11,
-    "total": 537
+    "total": 540
   }
 }

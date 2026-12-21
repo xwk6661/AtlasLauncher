@@ -118,7 +118,12 @@ HallAPI::HallAPI(QObject* parent) : QObject(parent)
     connect(m_browser, &BrowserFetch::finished, this, [this](bool ok, const QByteArray& body, const QString& error) {
         m_browserBusy = false;
         if (!ok) {
-            emit failed(HallError::Blocked, tr("浏览器通道也没拿到数据：%1").arg(error), m_lastUrl.toString());
+            const QString msg = tr("浏览器通道也没拿到数据：%1").arg(error);
+            if (isSyncRequest()) {
+                finishSync(false, msg);
+                return;
+            }
+            emit failed(HallError::Blocked, msg, m_lastUrl.toString());
             return;
         }
         m_browserPreferred = true;
@@ -481,7 +486,7 @@ void HallAPI::finish(QNetworkReply* reply)
              */
             // 若本地已有更完整的详情/评论缓存而本次中途失败，不覆盖已有完整缓存，直接报错保留旧快照
             const bool wouldDegradeExistingCache =
-                !m_snapshot.detailRows.isEmpty() && m_pending.detailRows.isEmpty();
+                !m_snapshot.detailRows.isEmpty() && m_pending.detailRows.size() < m_snapshot.detailRows.size();
             if (!m_pending.listRows.isEmpty() && !wouldDegradeExistingCache) {
                 if (m_pending.userRows.isEmpty() && !m_snapshot.userRows.isEmpty())
                     m_pending.userRows = m_snapshot.userRows;

@@ -617,6 +617,8 @@ void Request::handleAutoRetry(int64_t delay)
     m_retryCount++;
     if (delay > 60 || m_retryCount > 4) {
         /* 1 minute is too long to wait for retry, fail for now */
+        if (m_sink)
+            m_sink->abort();
         m_state = State::Failed;
         m_rateLimitFailed = true;
         auto retryAfter = QDateTime::currentDateTime().addSecs(delay);
