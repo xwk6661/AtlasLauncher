@@ -82,25 +82,41 @@ QString moveOne(const QString& name, const QString& dataRoot, const QString& sha
     if (QDir::cleanPath(local) == QDir::cleanPath(target))
         return {};
 
-    if (!FS::ensureFolderPathExists(target)) {
-        errors->append(QObject::tr("无法创建目录：%1").arg(target));
-        return {};
+    if (!QFileInfo::exists(local)) {
+        if (!FS::ensureFolderPathExists(target)) {
+            errors->append(QObject::tr("无法创建目录：%1").arg(target));
+            return {};
+        }
+        return QObject::tr("%1：目标目录已就绪（本地没有旧数据）").arg(name);
     }
 
-    if (!QFileInfo::exists(local))
-        return QObject::tr("%1：目标目录已就绪（本地没有旧数据）").arg(name);
-
-    if (!move)
+    if (!move) {
+        if (!FS::ensureFolderPathExists(target)) {
+            errors->append(QObject::tr("无法创建目录：%1").arg(target));
+            return {};
+        }
         return QObject::tr("%1：已切换路径（旧数据仍留在数据目录，可自行删除）").arg(name);
+    }
 
     if (QFileInfo(local).isSymLink()) {
         errors->append(QObject::tr("%1 是目录联接，请先手动删除它再迁移").arg(local));
         return {};
     }
 
-    // 同盘：整目录改名，瞬间完成
-    if (!QFileInfo::exists(target) && QDir().rename(local, target))
-        return QObject::tr("%1：已迁移").arg(name);
+    // 同盘且目标尚未存在：先保证父目录存在，直接整目录改名，瞬间完成
+    if (!QFileInfo::exists(target)) {
+        if (!FS::ensureFolderPathExists(QFileInfo(target).absolutePath())) {
+            errors->append(QObject::tr("无法创建目录：%1").arg(QFileInfo(target).absolutePath()));
+            return {};
+        }
+        if (QDir().rename(local, target))
+            return QObject::tr("%1：已迁移").arg(name);
+    }
+
+    if (!FS::ensureFolderPathExists(target)) {
+        errors->append(QObject::tr("无法创建目录：%1").arg(target));
+        return {};
+    }
 
     // 跨盘（或目标里已有同名目录）：逐个复制，成功后再删源
     const int total = countFiles(local);

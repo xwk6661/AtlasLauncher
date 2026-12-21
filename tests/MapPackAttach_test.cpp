@@ -181,6 +181,44 @@ class MapPackAttachTest : public QObject {
         QVERIFY2(attached.error().contains(QStringLiteral("options.txt")), qPrintable(attached.error()));
     }
 
+    void inspectRejectsTraversalPackId()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString zip = FS::PathCombine(tmp.path(), QStringLiteral("evil.zip"));
+        QVERIFY(makeZip(zip, { { QStringLiteral("../pack.mcmeta"), QByteArray("{}") } }));
+
+        const auto probe = maps::MapPackAttach::inspect(zip);
+        QVERIFY(!probe.valid);
+    }
+
+    void attachExtractsExactSubdirOnly()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString instanceRoot = FS::PathCombine(tmp.path(), QStringLiteral("inst"));
+        const QString mcDir = FS::PathCombine(instanceRoot, QStringLiteral(".minecraft"));
+        QVERIFY(FS::ensureFolderPathExists(mcDir));
+        const QString optionsPath = FS::PathCombine(mcDir, QStringLiteral("options.txt"));
+        {
+            QFile out(optionsPath);
+            QVERIFY(out.open(QIODevice::WriteOnly));
+            out.write("lang:zh_cn\n");
+        }
+
+        const QString zip = FS::PathCombine(tmp.path(), QStringLiteral("prefixed.zip"));
+        QVERIFY(makeZip(zip, {
+                                 { QStringLiteral("MyPack/pack.mcmeta"), QByteArray("{\"pack\":{}}") },
+                                 { QStringLiteral("MyPack_other/unrelated.txt"), QByteArray("nope") },
+                             }));
+
+        const auto attached = maps::MapPackAttach::attach(zip, instanceRoot);
+        QVERIFY2(attached.has_value(), qPrintable(attached.has_value() ? QString() : attached.error()));
+        QVERIFY(QFileInfo::exists(FS::PathCombine(mcDir, QStringLiteral("resourcepacks/MyPack/pack.mcmeta"))));
+        QVERIFY(!QFileInfo::exists(FS::PathCombine(mcDir, QStringLiteral("resourcepacks/MyPack/unrelated.txt"))));
+        QVERIFY(!QFileInfo::exists(FS::PathCombine(mcDir, QStringLiteral("resourcepacks/MyPack_other/unrelated.txt"))));
+    }
+
    private:
     static bool makeZip(const QString& path, const QList<QPair<QString, QByteArray>>& files)
     {

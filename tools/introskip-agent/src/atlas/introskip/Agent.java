@@ -75,7 +75,7 @@ public final class Agent {
      * {@code ftm} 而是 {@code net/minecraft/class_7196}，方法名也变成 {@code method_41898}。
      * 这里缓存翻译后的类名；非空即表示本次运行在重映射环境里。
      */
-    private static String targetClassRemapped;
+    private static volatile String targetClassRemapped;
 
     private Agent() {}
 
@@ -104,7 +104,7 @@ public final class Agent {
         log("待命：" + targetClass + "." + targetMethod + targetDesc + " loadLevel=local" + targetIndex
                 + (targetDefer ? " (defer=true)" : ""));
 
-        targetClassRemapped = remappedName(targetClass);
+        targetClassRemapped = remappedName(targetClass, null);
         if (targetClassRemapped != null) {
             log("检测到重映射环境（Fabric/intermediary）：" + targetClass + " → " + targetClassRemapped
                     + "，按描述符形状匹配方法");
@@ -120,14 +120,19 @@ public final class Agent {
      * <p>只查 CLASS 段：方法名同样会变，但我们不需要它 —— {@link #shapeOf(String)} 会按参数结构
      * 找到唯一那个方法（{@code (Screen, boolean, Runnable, Runnable)void}），类名翻过去就够了。
      */
-    private static String remappedName(String official) {
+    private static final java.util.Map<ClassLoader, Boolean> checkedLoaders = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<ClassLoader, Boolean>());
+
+    private static String remappedName(String official, ClassLoader extraLoader) {
         if (isBlank(official)) {
             return null;
         }
         InputStream in = null;
         try {
-            ClassLoader loader = Thread.currentThread().getContextClassLoader();
-            URL url = loader != null ? loader.getResource("mappings/mappings.tiny") : null;
+            URL url = extraLoader != null ? extraLoader.getResource("mappings/mappings.tiny") : null;
+            if (url == null) {
+                ClassLoader loader = Thread.currentThread().getContextClassLoader();
+                url = loader != null ? loader.getResource("mappings/mappings.tiny") : null;
+            }
             if (url == null) {
                 url = ClassLoader.getSystemClassLoader().getResource("mappings/mappings.tiny");
             }
@@ -209,13 +214,15 @@ public final class Agent {
                     if (mc instanceof java.util.concurrent.Executor) {
                         exec = (java.util.concurrent.Executor) mc;
                     } else if (mc != null) {
-                        for (java.lang.reflect.Field f : mc.getClass().getDeclaredFields()) {
-                            if (java.util.concurrent.Executor.class.isAssignableFrom(f.getType())) {
-                                f.setAccessible(true);
-                                Object val = f.get(mc);
-                                if (val instanceof java.util.concurrent.Executor) {
-                                    exec = (java.util.concurrent.Executor) val;
-                                    break;
+                        for (Class<?> c = mc.getClass(); c != null && exec == null; c = c.getSuperclass()) {
+                            for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                                if (java.util.concurrent.Executor.class.isAssignableFrom(f.getType())) {
+                                    f.setAccessible(true);
+                                    Object val = f.get(mc);
+                                    if (val instanceof java.util.concurrent.Executor) {
+                                        exec = (java.util.concurrent.Executor) val;
+                                        break;
+                                    }
                                 }
                             }
                         }
@@ -287,10 +294,15 @@ public final class Agent {
                     return super.visitMethod(access, name, desc, signature, exceptions);
                 }
                 found[0] = true;
+                final boolean isStatic = (access & Opcodes.ACC_STATIC) != 0;
                 MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions);
                 mv.visitCode();
                 if (deferExec) {
-                    mv.visitVarInsn(Opcodes.ALOAD, 0);
+                    if (isStatic) {
+                        mv.visitInsn(Opcodes.ACONST_NULL);
+                    } else {
+                        mv.visitVarInsn(Opcodes.ALOAD, 0);
+                    }
                     mv.visitVarInsn(Opcodes.ALOAD, slot);
                     mv.visitMethodInsn(Opcodes.INVOKESTATIC, "atlas/introskip/Agent", "defer", "(Ljava/lang/Object;Ljava/lang/Runnable;)V", false);
                 } else {
@@ -300,8 +312,8 @@ public final class Agent {
                 mv.visitInsn(Opcodes.RETURN);
                 // maxLocals 必须覆盖「所有参数」，哪怕我们只用到了其中一个：
                 // 只按 ALOAD 的槽位算会被 JVM 拒（ClassFormatError: Arguments can't fit into locals）
-                int argumentSlots = 1;  // this
-                for (Type type : Type.getArgumentTypes(descriptor)) {
+                int argumentSlots = isStatic ? 0 : 1;
+                for (Type type : Type.getArgumentTypes(desc)) {
                     argumentSlots += type.getSize();
                 }
                 mv.visitMaxs(deferExec ? 2 : 1, Math.max(slot + 1, argumentSlots));
@@ -338,6 +350,16 @@ public final class Agent {
                                 ProtectionDomain domain, byte[] classfileBuffer) {
             if (classfileBuffer == null || className == null) {
                 return null;
+            }
+            // 某些 Mod 加载器（Fabric Knot / Forge ModLauncher）在 premain 时映射 jar 尚未挂载到系统类加载器；
+            // 首次见到新的子类加载器时惰性再查一次 mappings/mappings.tiny。
+            if (targetClassRemapped == null && loader != null && checkedLoaders.put(loader, Boolean.TRUE) == null) {
+                String resolved = remappedName(targetClass, loader);
+                if (resolved != null) {
+                    targetClassRemapped = resolved;
+                    log("惰性检测到重映射环境（Fabric/intermediary）：" + targetClass + " → " + resolved
+                            + "，按描述符形状匹配方法");
+                }
             }
             // 原版：类名一致即可。重映射环境：类名已经换成 intermediary，方法名/描述符跟着变，
             // 只能按「参数形状」找方法（见 shapeOf）。

@@ -111,7 +111,8 @@ auto ArchiveReader::goToFile(const QString& filename) -> Result<std::unique_ptr<
         return std::unexpected{ QString("Failed to open archive file %1: %2").arg(m_archivePath, archive_error_string(a)) };
     }
 
-    while (f->readNextHeader() == ARCHIVE_OK) {
+    int r = ARCHIVE_OK;
+    while ((r = f->readNextHeader()) == ARCHIVE_OK || r == ARCHIVE_WARN) {
         if (f->filename() == filename) {
             return f;
         }
@@ -119,6 +120,9 @@ auto ArchiveReader::goToFile(const QString& filename) -> Result<std::unique_ptr<
     }
 
     archive_read_close(a);
+    if (r != ARCHIVE_EOF) {
+        return std::unexpected{ QString("Failed to read archive header: %1").arg(f->error()) };
+    }
     return std::unexpected{ "File not found" };
 }
 
@@ -313,14 +317,20 @@ Result<> ArchiveReader::parse(const std::function<Result<bool>(File*)>& doStuff)
         return std::unexpected{ QString("Failed to open archive file %1: %2").arg(m_archivePath, f->error()) };
     }
 
-    while (f->readNextHeader() == ARCHIVE_OK) {
+    int r = ARCHIVE_OK;
+    bool stoppedEarly = false;
+    while ((r = f->readNextHeader()) == ARCHIVE_OK || r == ARCHIVE_WARN) {
         TRY_INTO(const bool shouldStop, doStuff(f.get()))
         if (shouldStop) {
+            stoppedEarly = true;
             break;
         }
     }
 
     archive_read_close(a);
+    if (!stoppedEarly && r != ARCHIVE_EOF) {
+        return std::unexpected{ QString("Failed to read archive header: %1").arg(f->error()) };
+    }
     return {};
 }
 

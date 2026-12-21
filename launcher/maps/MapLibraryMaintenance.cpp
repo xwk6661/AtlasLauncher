@@ -413,8 +413,14 @@ int MapLibrary::normalizeFileNames(QString* error)
         // 同名（含与别人撞名）就加序号，别覆盖
         QString unique = target;
         int n = 2;
+#ifdef Q_OS_WIN
+        constexpr Qt::CaseSensitivity kFsCase = Qt::CaseInsensitive;
+#else
+        constexpr Qt::CaseSensitivity kFsCase = Qt::CaseSensitive;
+#endif
         while (used.contains(unique.toLower()) ||
-               (QFile::exists(FS::PathCombine(dir, unique)) && FS::PathCombine(dir, unique) != FS::PathCombine(dir, item.file))) {
+               (QFile::exists(FS::PathCombine(dir, unique)) &&
+                FS::PathCombine(dir, unique).compare(FS::PathCombine(dir, item.file), kFsCase) != 0)) {
             const QString numbered = suffix.isEmpty()
                                          ? QStringLiteral("%1 (%2)").arg(stem).arg(n)
                                          : QStringLiteral("%1 (%2).%3").arg(stem).arg(n).arg(suffix);

@@ -23,6 +23,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <QSet>
 
 #include "FileSystem.h"
 #include "MMCZip.h"
@@ -118,6 +119,41 @@ ResourcePackProbe MapPackAttach::inspect(const QString& archivePath)
     probe.rootFolder = slash < 0 ? QString() : best.left(slash);
     probe.packId = probe.rootFolder.isEmpty() ? QFileInfo(archivePath).completeBaseName()
                                               : baseNameOf(probe.rootFolder);
+
+    auto isSafePackName = [](const QString& name) -> bool {
+        if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String("..") ||
+            name.endsWith(QLatin1Char('.')) || name.endsWith(QLatin1Char(' ')))
+            return false;
+        static const QString kIllegal = QStringLiteral("/\\:<>\"|?*");
+        for (const QChar ch : name) {
+            if (ch.unicode() < 0x20 || ch.unicode() == 0x7F || kIllegal.contains(ch))
+                return false;
+        }
+        static const QSet<QString> kReserved = {
+            QStringLiteral("CON"),  QStringLiteral("PRN"),  QStringLiteral("AUX"),  QStringLiteral("NUL"),
+            QStringLiteral("COM1"), QStringLiteral("COM2"), QStringLiteral("COM3"), QStringLiteral("COM4"),
+            QStringLiteral("COM5"), QStringLiteral("COM6"), QStringLiteral("COM7"), QStringLiteral("COM8"),
+            QStringLiteral("COM9"), QStringLiteral("LPT1"), QStringLiteral("LPT2"), QStringLiteral("LPT3"),
+            QStringLiteral("LPT4"), QStringLiteral("LPT5"), QStringLiteral("LPT6"), QStringLiteral("LPT7"),
+            QStringLiteral("LPT8"), QStringLiteral("LPT9"),
+        };
+        const QString stem = name.section(QLatin1Char('.'), 0, 0).toUpper();
+        return !kReserved.contains(stem);
+    };
+    if (!probe.rootFolder.isEmpty()) {
+        const QStringList segs = probe.rootFolder.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+        for (const QString& seg : segs) {
+            if (!isSafePackName(seg)) {
+                probe.reason = QStringLiteral("资源包目录名包含非法路径片段，已拒绝");
+                return probe;
+            }
+        }
+    }
+    if (!isSafePackName(probe.packId)) {
+        probe.reason = QStringLiteral("资源包名称包含非法路径字符，已拒绝");
+        return probe;
+    }
+
     probe.valid = true;
     return probe;
 }
@@ -152,10 +188,18 @@ Result<QString> MapPackAttach::attach(const QString& archivePath, const QString&
         // false 有两种：已经启用过（好事）与写法认不出（不能动）。用是否已包含来区分。
         bool alreadyEnabled = false;
         for (const auto& line : lines) {
-            if (line.startsWith(QLatin1String("resourcePacks:")) && line.contains(packEntry)) {
-                alreadyEnabled = true;
-                break;
+            if (!line.startsWith(QLatin1String("resourcePacks:")))
+                continue;
+            const QJsonDocument doc = QJsonDocument::fromJson(line.mid(QStringLiteral("resourcePacks:").size()).trimmed().toUtf8());
+            if (doc.isArray()) {
+                for (const auto& v : doc.array()) {
+                    if (v.toString() == packEntry) {
+                        alreadyEnabled = true;
+                        break;
+                    }
+                }
             }
+            break;
         }
         if (!alreadyEnabled)
             return std::unexpected{
@@ -204,9 +248,14 @@ Result<QString> MapPackAttach::attach(const QString& archivePath, const QString&
         if (!QFileInfo::exists(target)) {
             if (!FS::ensureFolderPathExists(target))
                 return std::unexpected{ QStringLiteral("建不了目录：%1").arg(target) };
-            const auto extracted = MMCZip::extractDir(archivePath, probe.rootFolder, target);
-            if (!extracted)
+            const QString subDirPrefix = probe.rootFolder.endsWith(QLatin1Char('/'))
+                                             ? probe.rootFolder
+                                             : (probe.rootFolder + QLatin1Char('/'));
+            const auto extracted = MMCZip::extractDir(archivePath, subDirPrefix, target);
+            if (!extracted) {
+                FS::deletePath(target);
                 return std::unexpected{ QStringLiteral("解出资源包失败：%1").arg(extracted.error()) };
+            }
         }
     }
 

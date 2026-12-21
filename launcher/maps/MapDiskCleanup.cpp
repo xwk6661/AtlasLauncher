@@ -97,13 +97,17 @@ CleanupStats MapDiskCleanup::cleanDirectoryTree(const QString& rootDir, int maxA
         const QString filePath = it.filePath();
 
         // 1. *.part.parallel（分片临时空洞文件）或 *.part-<hex>[.parallel]（私有 Sink 临时占用文件）
-        // 严格匹配末尾后缀，避免误删实例目录下文件名含 ".part-" 的用户合法文件
+        // 严格匹配末尾后缀，且增加最小陈旧时间保护（>= 1 小时），避免并发下载时误删正在写入的分片
         static const QRegularExpression kPrivatePartRe(QStringLiteral("\\.part-[0-9a-fA-F]+(\\.parallel)?$"));
         if (fileName.endsWith(QStringLiteral(".part.parallel")) || kPrivatePartRe.match(fileName).hasMatch()) {
-            const qint64 size = it.fileInfo().size();
-            if (QFile::remove(filePath)) {
-                stats.removedParallelPartFiles++;
-                stats.freedBytes += size;
+            const QDateTime mtime = it.fileInfo().lastModified();
+            constexpr qint64 kParallelGraceSecs = 3600;
+            if (maxAgeDays <= 0 || (mtime.isValid() && mtime.secsTo(now) >= kParallelGraceSecs)) {
+                const qint64 size = it.fileInfo().size();
+                if (QFile::remove(filePath)) {
+                    stats.removedParallelPartFiles++;
+                    stats.freedBytes += size;
+                }
             }
             continue;
         }
@@ -142,13 +146,23 @@ CleanupStats MapDiskCleanup::cleanStaleResidues(const QStringList& targetDirs, c
             const QString canonicalTmp = tmpInfo.canonicalFilePath();
             const QString canonicalPrefix = canonicalTmp.endsWith(QLatin1Char('/')) ? canonicalTmp : (canonicalTmp + QLatin1Char('/'));
             QDir dir(tmpDir);
+            const QDateTime now = QDateTime::currentDateTime();
+            constexpr qint64 kTmpDirGraceSecs = 3600;
+#ifdef Q_OS_WIN
+            constexpr Qt::CaseSensitivity kFsCase = Qt::CaseInsensitive;
+#else
+            constexpr Qt::CaseSensitivity kFsCase = Qt::CaseSensitive;
+#endif
             const auto entries = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
             for (const auto& info : entries) {
                 if (info.isSymLink())
                     continue;
+                const QDateTime mtime = info.lastModified();
+                if (maxAgeDays > 0 && (!mtime.isValid() || mtime.secsTo(now) < kTmpDirGraceSecs))
+                    continue;
                 const QString canonicalEntry = info.canonicalFilePath();
                 if (!canonicalTmp.isEmpty() && !canonicalEntry.isEmpty() &&
-                    !canonicalEntry.startsWith(canonicalPrefix, Qt::CaseInsensitive)) {
+                    !canonicalEntry.startsWith(canonicalPrefix, kFsCase)) {
                     continue;
                 }
                 const qint64 size = calculateDirectorySize(info.absoluteFilePath());
