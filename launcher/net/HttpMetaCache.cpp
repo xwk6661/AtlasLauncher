@@ -100,12 +100,14 @@ auto HttpMetaCache::resolveEntry(QString base, QString resource_path, QString ex
     if (!finfo.isFile() || !finfo.isReadable()) {
         // if the file doesn't exist, we disown the entry
         selected_base.entry_list.remove(resource_path);
+        SaveEventually();
         return staleEntry(base, resource_path);
     }
 
     if (!expected_etag.isEmpty() && expected_etag != entry->m_etag) {
         // if the etag doesn't match expected, we disown the entry
         selected_base.entry_list.remove(resource_path);
+        SaveEventually();
         return staleEntry(base, resource_path);
     }
 
@@ -117,9 +119,15 @@ auto HttpMetaCache::resolveEntry(QString base, QString resource_path, QString ex
             qWarning() << "Failed to open file" << input.fileName() << "for reading:" << input.errorString();
             return staleEntry(base, resource_path);
         }
-        QString md5sum = QCryptographicHash::hash(input.readAll(), QCryptographicHash::Md5).toHex().constData();
+        QCryptographicHash hasher(QCryptographicHash::Md5);
+        if (!hasher.addData(&input)) {
+            qWarning() << "Failed to hash file" << input.fileName();
+            return staleEntry(base, resource_path);
+        }
+        QString md5sum = QString::fromLatin1(hasher.result().toHex());
         if (entry->m_md5sum != md5sum) {
             selected_base.entry_list.remove(resource_path);
+            SaveEventually();
             return staleEntry(base, resource_path);
         }
 

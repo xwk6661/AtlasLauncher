@@ -234,7 +234,9 @@ if ($Config -eq 'Release') {
 Copy-Item (Join-Path $repo 'launcher\qtlogging.ini') $out -Force
 $stray = Join-Path $repo 'install'
 if (Test-Path $stray) {
-    if ((Get-ChildItem $stray -Recurse -File | Measure-Object).Count -le 2) {
+    $strayFiles = @(Get-ChildItem $stray -Recurse -File)
+    $onlyQtLogging = ($strayFiles.Count -le 2) -and (@($strayFiles | Where-Object { $_.Name -ne 'qtlogging.ini' }).Count -eq 0)
+    if ($onlyQtLogging) {
         [System.IO.Directory]::Delete($stray, $true)
     }
 }

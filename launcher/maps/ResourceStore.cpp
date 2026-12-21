@@ -48,7 +48,7 @@ int copyMissing(const QString& src, const QString& dst, int total, int* done, co
                 QStringList* errors)
 {
     int copied = 0;
-    QDirIterator it(src, QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
+    QDirIterator it(src, QDir::Files | QDir::Hidden | QDir::System | QDir::NoSymLinks, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         const QString from = it.next();
         const QString rel = QDir(src).relativeFilePath(from);
@@ -168,9 +168,31 @@ QStringList ResourceStore::apply(const QString& sharedRoot, bool move, const Pro
     if (shared.isEmpty() || shared.compare(data, kPathCase) == 0)
         return errors;  // 空 = 用数据目录，什么都不用做
 
-    // 共享目录放在数据目录里面会把自己搬进自己
-    const QString dataPrefix = data.endsWith(QLatin1Char('/')) ? data : (data + QLatin1Char('/'));
-    if (shared.startsWith(dataPrefix, kPathCase)) {
+    // 共享目录放在数据目录里面（含软链指向数据目录内部）会把自己搬进自己
+    auto resolveCanonicalWithTail = [](const QString& p) -> QString {
+        QString probe = QDir::cleanPath(p);
+        QStringList tail;
+        while (!probe.isEmpty()) {
+            const QString canon = QFileInfo(probe).canonicalFilePath();
+            if (!canon.isEmpty()) {
+                QString out = canon;
+                for (qsizetype i = tail.size() - 1; i >= 0; --i)
+                    out = FS::PathCombine(out, tail.at(i));
+                return QDir::cleanPath(out);
+            }
+            const QFileInfo fi(probe);
+            const QString parent = QDir::cleanPath(fi.path());
+            if (parent == probe)
+                break;
+            tail.append(fi.fileName());
+            probe = parent;
+        }
+        return QDir::cleanPath(p);
+    };
+    const QString effectiveData = resolveCanonicalWithTail(data);
+    const QString effectiveShared = resolveCanonicalWithTail(shared);
+    const QString dataPrefix = effectiveData.endsWith(QLatin1Char('/')) ? effectiveData : (effectiveData + QLatin1Char('/'));
+    if (effectiveShared.compare(effectiveData, kPathCase) == 0 || effectiveShared.startsWith(dataPrefix, kPathCase)) {
         errors << QObject::tr("共享资源目录不能放在数据目录里");
         return errors;
     }

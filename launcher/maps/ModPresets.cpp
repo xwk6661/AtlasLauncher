@@ -264,7 +264,8 @@ QList<ModPreset> ModPresets::load()
         qWarning() << "ModPresets: 预设文件 JSON 损坏，已备份后回退内置预设:" << filePath << parseError.errorString();
         const QString backupPath =
             QStringLiteral("%1.corrupt-%2").arg(filePath, QString::number(QDateTime::currentSecsSinceEpoch()));
-        if (!QFile::copy(filePath, backupPath))
+        // 优先改名隔离损坏文件，避免后续每次刷新重复堆积 .corrupt-* 备份
+        if (!QFile::rename(filePath, backupPath) && !QFile::copy(filePath, backupPath))
             qWarning() << "ModPresets: 备份损坏预设文件失败:" << backupPath;
         return builtin();
     }
@@ -333,8 +334,11 @@ bool ModPresets::matchesLoader(const QString& presetLoader, const QString& insta
 
 ModPresetResolveTask::ModPresetResolveTask(QList<ModPresetEntry> entries, QString gameVersion, QStringList loaders,
                                            QObject* parent)
-    : Task(parent), m_gameVersion(std::move(gameVersion)), m_loaders(std::move(loaders))
+    : Task(true), m_gameVersion(std::move(gameVersion)), m_loaders(std::move(loaders))
 {
+    if (parent != nullptr)
+        setParent(parent);
+    setAbortable(true);
     for (const auto& item : entries) {
         Pending pending;
         pending.entry = item;
@@ -406,6 +410,8 @@ void ModPresetResolveTask::step()
     m_current = job;
 
     connect(job.get(), &Task::succeeded, this, [this, response, isCurse] {
+        if (m_aborted)
+            return;
         if (isCurse)
             parseCurseForge(m_index, *response);
         else
@@ -416,6 +422,8 @@ void ModPresetResolveTask::step()
         step();
     });
     connect(job.get(), &Task::failed, this, [this](const QString& reason) {
+        if (m_aborted)
+            return;
         m_results[m_index].error = reason.isEmpty() ? tr("查询失败") : reason;
         emit entryResolved(m_index);
         ++m_index;
@@ -626,6 +634,8 @@ void ModPresetResolveTask::enrichNames()
         job->addNetAction(action);
         m_current = job;
         connect(job.get(), &Task::succeeded, this, [this, response, curseCount] {
+            if (m_aborted)
+                return;
             applyEnriched(*response, QString::fromLatin1(modprovider::MODRINTH));
             if (curseCount > 0)
                 enrichCurse();
@@ -633,6 +643,8 @@ void ModPresetResolveTask::enrichNames()
                 finish();
         });
         connect(job.get(), &Task::failed, this, [this, curseCount] {
+            if (m_aborted)
+                return;
             if (curseCount > 0)
                 enrichCurse();
             else
@@ -676,10 +688,15 @@ void ModPresetResolveTask::enrichCurse()
     job->addNetAction(action);
     m_current = job;
     connect(job.get(), &Task::succeeded, this, [this, response] {
+        if (m_aborted)
+            return;
         applyEnriched(*response, QString::fromLatin1(modprovider::CURSEFORGE));
         finish();
     });
-    connect(job.get(), &Task::failed, this, [this] { finish(); });
+    connect(job.get(), &Task::failed, this, [this] {
+        if (!m_aborted)
+            finish();
+    });
     job->start();
 }
 
@@ -716,8 +733,35 @@ void ModPresetResolveTask::applyEnriched(const QByteArray& data, const QString& 
     }
 }
 
+ModPresetResolveTask::~ModPresetResolveTask()
+{
+    m_aborted = true;
+    if (m_current) {
+        m_current->disconnect(this);
+        m_current->abort();
+        m_current.reset();
+    }
+}
+
+bool ModPresetResolveTask::abort()
+{
+    if (m_aborted)
+        return true;
+    m_aborted = true;
+    if (m_current) {
+        m_current->disconnect(this);
+        m_current->abort();
+        m_current.reset();
+    }
+    if (isRunning())
+        emitAborted();
+    return true;
+}
+
 void ModPresetResolveTask::finish()
 {
+    if (m_aborted)
+        return;
     setProgress(m_pending.size(), m_pending.size());
     emitSucceeded();
 }
@@ -725,12 +769,40 @@ void ModPresetResolveTask::finish()
 // ───────────────────────────── 搜索 ─────────────────────────────
 
 ModSearchTask::ModSearchTask(QString provider, QString query, QString gameVersion, QString loader, QObject* parent)
-    : Task(parent)
+    : Task(true)
     , m_provider(std::move(provider))
     , m_query(std::move(query))
     , m_gameVersion(std::move(gameVersion))
     , m_loader(std::move(loader))
 {
+    if (parent != nullptr)
+        setParent(parent);
+    setAbortable(true);
+}
+
+ModSearchTask::~ModSearchTask()
+{
+    m_aborted = true;
+    if (m_current) {
+        m_current->disconnect(this);
+        m_current->abort();
+        m_current.reset();
+    }
+}
+
+bool ModSearchTask::abort()
+{
+    if (m_aborted)
+        return true;
+    m_aborted = true;
+    if (m_current) {
+        m_current->disconnect(this);
+        m_current->abort();
+        m_current.reset();
+    }
+    if (isRunning())
+        emitAborted();
+    return true;
 }
 
 void ModSearchTask::executeTask()
@@ -779,10 +851,15 @@ void ModSearchTask::executeTask()
     m_current = job;
 
     connect(job.get(), &Task::succeeded, this, [this, response] {
+        if (m_aborted)
+            return;
         parse(*response);
         emitSucceeded();
     });
-    connect(job.get(), &Task::failed, this, [this](const QString& reason) { emitFailed(reason); });
+    connect(job.get(), &Task::failed, this, [this](const QString& reason) {
+        if (!m_aborted)
+            emitFailed(reason);
+    });
 
     job->start();
 }

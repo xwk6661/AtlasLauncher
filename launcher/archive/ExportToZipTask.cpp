@@ -23,6 +23,15 @@
 #include "FileSystem.h"
 
 namespace MMCZip {
+ExportToZipTask::~ExportToZipTask()
+{
+    m_buildZipWatcher.disconnect(this);
+    if (m_buildZipFuture.isRunning()) {
+        m_buildZipFuture.cancel();
+        m_buildZipFuture.waitForFinished();
+    }
+}
+
 void ExportToZipTask::executeTask()
 {
     setStatus("Adding files...");

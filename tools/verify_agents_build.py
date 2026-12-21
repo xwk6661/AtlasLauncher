@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -68,14 +69,24 @@ def ensure_asm_jars(cache_dir: Path) -> dict[str, Path]:
         print(f"[download] {url}")
         tmp_dest = cache_dir / f"{jar_name}.part"
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=30) as resp, tmp_dest.open("wb") as out:
-            shutil.copyfileobj(resp, out)
-        actual_sha = sha256_file(tmp_dest)
-        if actual_sha != expected_sha:
-            tmp_dest.unlink(missing_ok=True)
-            raise SystemExit(
-                f"[FAIL] SHA-256 mismatch for {jar_name}: expected {expected_sha}, got {actual_sha}"
-            )
+        last_err = None
+        for attempt in range(1, 4):
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp, tmp_dest.open("wb") as out:
+                    shutil.copyfileobj(resp, out)
+                actual_sha = sha256_file(tmp_dest)
+                if actual_sha == expected_sha:
+                    last_err = None
+                    break
+                tmp_dest.unlink(missing_ok=True)
+                last_err = f"SHA-256 mismatch for {jar_name}: expected {expected_sha}, got {actual_sha}"
+            except Exception as exc:
+                tmp_dest.unlink(missing_ok=True)
+                last_err = str(exc)
+            if attempt < 3:
+                time.sleep(2 * attempt)
+        if last_err is not None:
+            raise SystemExit(f"[FAIL] {last_err}")
         tmp_dest.replace(dest)
         result[artifact] = dest
     return result

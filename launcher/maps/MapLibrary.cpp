@@ -292,7 +292,9 @@ QJsonObject readIndexObjectUnlocked(const QString& path, bool* corrupted = nullp
         // 备份损坏索引，防止后续写操作静默清空用户分类与元数据
         const QString backupPath =
             QStringLiteral("%1.corrupt-%2").arg(path, QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz")));
-        QFile::copy(path, backupPath);
+        // 优先改名隔离损坏索引，避免每次刷新重复堆积 .corrupt-* 备份文件
+        if (!QFile::rename(path, backupPath))
+            QFile::copy(path, backupPath);
         return {};
     }
     return document.object();

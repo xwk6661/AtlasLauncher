@@ -315,6 +315,7 @@ void HallCache::clear()
     g_indexStamp = CacheStamp{};
     {
         QMutexLocker snapshotLock(&g_snapshotMutex);
+        ++g_saveGen;
         g_snapshot = HallSnapshot{};
         g_snapshotStamp = CacheStamp{};
         g_snapshotCached = false;

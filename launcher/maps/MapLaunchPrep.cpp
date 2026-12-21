@@ -470,14 +470,25 @@ QString MapLaunchPrep::detectExitStatus(const QString& instanceRoot)
         return QStringLiteral("unknown");
 
     const qint64 keep = 8192;
-    log.seek(std::max<qint64>(0, log.size() - keep));
+    const qint64 seekPos = std::max<qint64>(0, log.size() - keep);
+    log.seek(seekPos);
+    if (seekPos > 0)
+        log.readLine();  // 丢弃可能截在行中/UTF-8 多字节中间的首行残片
     const QString tail = QString::fromUtf8(log.readAll());
 
     // 以**最后出现的那条** [mcml-agent] 标记为准：同一次运行里可能先超时、后落盘成功，
-    // 按行锚定避免无关日志或聊天内容误触发。
+    // 兼容 Forge 包装的 [STDOUT]: / [STDERR]: 前缀，同时按行锚定避免聊天内容误触发。
     QString lastStatus = QStringLiteral("unknown");
     for (const QString& rawLine : tail.split(QLatin1Char('\n'))) {
-        const QString line = rawLine.trimmed();
+        QString line = rawLine.trimmed();
+        if (line.contains(QLatin1String("[CHAT]")))
+            continue;
+        const int stdoutIdx = line.indexOf(QLatin1String("[STDOUT]:"));
+        const int stderrIdx = line.indexOf(QLatin1String("[STDERR]:"));
+        if (stdoutIdx >= 0)
+            line = line.mid(stdoutIdx + 9).trimmed();
+        else if (stderrIdx >= 0)
+            line = line.mid(stderrIdx + 9).trimmed();
         if (!line.startsWith(QLatin1String("[mcml-agent]")))
             continue;
         if (line.contains(QLatin1String("EXIT_UNSAFE_TIMEOUT")))
@@ -503,7 +514,10 @@ void MapLaunchPrep::recordExit(const QString& instanceRoot, const QString& statu
 {
     QLockFile lock(FS::PathCombine(instanceRoot, MapMeta::fileName() + QStringLiteral(".lock")));
     lock.setStaleLockTime(10000);
-    lock.tryLock(2000);
+    if (!lock.tryLock(5000)) {
+        qWarning() << "MapLaunchPrep::recordExit: 无法获取 map.json 锁，跳过本次写入以避免并发覆盖:" << instanceRoot;
+        return;
+    }
 
     QString error;
     auto meta = MapMeta::load(instanceRoot, &error);

@@ -272,6 +272,12 @@ std::optional<LevelDatFacts> LevelDatReader::fromFile(const QString& path, QStri
             *error = QStringLiteral("无法读取 %1：%2").arg(path, file.errorString());
         return std::nullopt;
     }
+    constexpr qint64 kMaxLevelDatBytes = 16LL * 1024 * 1024;
+    if (file.size() > kMaxLevelDatBytes) {
+        if (error != nullptr)
+            *error = QStringLiteral("level.dat 体积异常过大（超过 16 MiB）：%1").arg(path);
+        return std::nullopt;
+    }
     return fromBytes(file.readAll(), error);
 }
 

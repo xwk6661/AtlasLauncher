@@ -489,10 +489,13 @@ void HallAPI::finish(QNetworkReply* reply)
              * 同步阶段某一步失败：只要列表已经拿到了，就别整批作废 —— 用已有数据落盘，
              * 缺的详情/评论按需回落网络。四步里任何一步都失败时才报告失败。
              */
-            // 若本地已有更完整的详情/评论缓存而本次中途失败，不覆盖已有完整缓存，直接报错保留旧快照
+            // 列表阶段（SyncList）断页失败绝不能把残缺列表当完整快照落盘；
+            // 其余阶段失败时，仅当不会用残缺数据覆盖已有完整缓存才保留本次结果
+            const bool failedDuringList = (m_kind == Request::SyncList);
             const bool wouldDegradeExistingCache =
-                !m_snapshot.detailRows.isEmpty() && m_pending.detailRows.size() < m_snapshot.detailRows.size();
-            if (!m_pending.listRows.isEmpty() && !wouldDegradeExistingCache) {
+                (!m_snapshot.listRows.isEmpty() && m_pending.listRows.size() < m_snapshot.listRows.size()) ||
+                (!m_snapshot.detailRows.isEmpty() && m_pending.detailRows.size() < m_snapshot.detailRows.size());
+            if (!failedDuringList && !m_pending.listRows.isEmpty() && !wouldDegradeExistingCache) {
                 if (m_pending.userRows.isEmpty() && !m_snapshot.userRows.isEmpty())
                     m_pending.userRows = m_snapshot.userRows;
                 if (m_pending.reviewRows.isEmpty() && !m_snapshot.reviewRows.isEmpty())

@@ -342,7 +342,8 @@ MapLinkService::Result MapLinkService::linkLibraryFiles(const QStringList& files
         result.error = linkError;
     }
 
-    emit changed();
+    if (result.changed > 0)
+        emit changed();
     return result;
 }
 
@@ -373,7 +374,8 @@ MapLinkService::Result MapLinkService::unlinkLibraryFiles(const QStringList& fil
         result.error = linkError;
     }
 
-    emit changed();
+    if (result.changed > 0)
+        emit changed();
     return result;
 }
 

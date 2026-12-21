@@ -515,6 +515,10 @@ void MapHallPage::onReviews(const QList<HallReview>& rows, int total, bool total
 {
     if (m_reviewMapUuid.isEmpty())
         return;
+    if (!rows.isEmpty() && !rows.first().mapUuid.isEmpty() && rows.first().mapUuid != m_reviewMapUuid)
+        return;
+    if (offset > 0 && offset != m_reviews.size())
+        return;
     m_reviewsLoading = false;
 
 

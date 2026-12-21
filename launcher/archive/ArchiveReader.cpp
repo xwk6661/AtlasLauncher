@@ -302,10 +302,16 @@ Result<> ArchiveReader::File::writeFile(archive* out,
     if (archive_entry_size(m_entry) > 0 || archive_entry_filetype(m_entry) == AE_IFREG) {
         auto r = copy_data(m_archive.get(), out, notBlock, cumulativeBytes, maxTotalBytes);
         if (r < ARCHIVE_OK) {
-            qCritical() << "Failed reading data block:" << archive_error_string(out);
-        }
-        if (r < ARCHIVE_WARN) {
-            return std::unexpected{ QString("Failed reading data block: %1").arg(archive_error_string(out)) };
+            const char* outErr = archive_error_string(out);
+            const char* inErr = archive_error_string(m_archive.get());
+            const QString errMsg = (outErr != nullptr && outErr[0] != '\0')
+                                       ? QString::fromUtf8(outErr)
+                                       : ((inErr != nullptr && inErr[0] != '\0') ? QString::fromUtf8(inErr)
+                                                                                  : QStringLiteral("archive decompression or size limit error"));
+            qCritical() << "Failed reading data block:" << errMsg;
+            if (r < ARCHIVE_WARN) {
+                return std::unexpected{ QString("Failed reading data block: %1").arg(errMsg) };
+            }
         }
     }
     auto r = archive_write_finish_entry(out);

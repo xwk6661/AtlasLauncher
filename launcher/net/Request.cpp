@@ -1445,9 +1445,17 @@ void Request::onChunkReadyRead(int index, QNetworkReply* reply)
     if (!m_parallel || index < 0 || index >= m_chunks.size())
         return;
     auto& chunk = m_chunks[index];
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     auto data = reply->readAll();
     if (data.isEmpty())
         return;
+    // 仅允许 206 Partial Content 写入分片偏移：4xx/5xx/3xx/200 错误或整包正文直接丢弃，不污染 .part.parallel；
+    // 不置 m_chunkFailed（保留给本地写盘错误），让 onChunkFinished 正常执行 429 限流/单片重试/200 降级。
+    if (status != 0 && status != 206) {
+        if (status == 200)
+            reply->abort();
+        return;
+    }
 
     // 服务器不认 Range 时会把整个文件塞回来；截到本片应有的长度，并标记失败（随后降级）
     const qint64 capacity = chunk.end - chunk.start + 1 - chunk.received;
@@ -1523,9 +1531,12 @@ void Request::onChunkFinished(int index, QNetworkReply* reply)
         return;
     auto& chunk = m_chunks[index];
 
-    // 收尾时把残留数据读干净
+    // 状态码必须取分片自己的 reply —— 并行模式下 m_reply 已经丢了；必须在写残留数据之前检查
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+
+    // 收尾时把残留数据读干净，但仅在 206 Partial Content 时写入目标偏移
     auto data = reply->readAll();
-    if (!data.isEmpty()) {
+    if (!data.isEmpty() && (status == 206 || status == 0)) {
         const qint64 capacity = chunk.end - chunk.start + 1 - chunk.received;
         if (data.size() > capacity)
             data.truncate(static_cast<int>(qMax<qint64>(0, capacity)));
@@ -1534,9 +1545,6 @@ void Request::onChunkFinished(int index, QNetworkReply* reply)
         else
             chunk.received += data.size();
     }
-
-    // 状态码必须取分片自己的 reply —— 并行模式下 m_reply 已经丢了
-    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
 
     // 200 说明服务器根本没理会 Range（把整个文件塞回来了）：别再傻重试，直接降级
     if (status == 200) {
@@ -1909,7 +1917,11 @@ void Request::downloadReadyRead()
         }
 
         auto data = m_reply->readAll();
-        if (replyStatusCode() >= 400) {
+        const int statusCode = replyStatusCode();
+        // 3xx 重定向响应体（如 CDN 返回的 HTML 提示页）绝不可写入 FileSink 污染续传偏移
+        if (statusCode >= 300 && statusCode < 400)
+            return;
+        if (statusCode >= 400) {
             static constexpr qsizetype kMaxErrorResponseBytes = 64 * 1024;
             if (m_errorResponse.size() < kMaxErrorResponseBytes) {
                 m_errorResponse.append(data.left(kMaxErrorResponseBytes - m_errorResponse.size()));

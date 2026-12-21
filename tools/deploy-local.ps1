@@ -157,7 +157,7 @@ if ($builtHash -ne $packageHash) {
 # 4) Deploy: /E only. No /PURGE, no /MIR - data must survive.
 # ---------------------------------------------------------------------------
 Write-Step "deploy: $(Split-Path $packageDir -Leaf) -> $InstallDir"
-robocopy $packageDir $InstallDir /E /NFL /NDL /NJH /NJS /NP | Out-Null
+robocopy $packageDir $InstallDir /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
 $rc = $LASTEXITCODE
 # robocopy: 0 = nothing to do, 1-7 = files copied, >=8 = failure
 if ($rc -ge 8) { throw "robocopy failed (exit $rc)" }

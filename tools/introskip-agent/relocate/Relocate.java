@@ -25,8 +25,10 @@ import org.objectweb.asm.commons.ClassRemapper;
 import org.objectweb.asm.commons.Remapper;
 
 public final class Relocate {
-    private static final String FROM = "org/objectweb/asm";
-    private static final String TO = "atlas/introskip/shaded/asm";
+    private static final String FROM = "org/objectweb/asm/";
+    private static final String TO = "atlas/introskip/shaded/asm/";
+    private static final String FROM_DOT = "org.objectweb.asm.";
+    private static final String TO_DOT = "atlas.introskip.shaded.asm.";
 
     public static void main(String[] args) throws Exception {
         if (args.length != 2) {
@@ -42,6 +44,24 @@ public final class Relocate {
                 }
                 return internalName;
             }
+
+            @Override
+            public Object mapValue(Object value) {
+                if (value instanceof String) {
+                    String s = (String) value;
+                    String out = s;
+                    if (out.contains(FROM_DOT)) {
+                        out = out.replace(FROM_DOT, TO_DOT);
+                    }
+                    if (out.contains(FROM)) {
+                        out = out.replace(FROM, TO);
+                    }
+                    if (out != s) {
+                        return out;
+                    }
+                }
+                return super.mapValue(value);
+            }
         };
 
         int count = 0;
@@ -50,7 +70,7 @@ public final class Relocate {
             while (entries.hasMoreElements()) {
                 ZipEntry entry = entries.nextElement();
                 String name = entry.getName();
-                if (!name.endsWith(".class") || name.startsWith("META-INF/") || name.equals("module-info.class")) {
+                if (!name.endsWith(".class") || !name.startsWith(FROM) || name.startsWith("META-INF/") || name.equals("module-info.class")) {
                     continue;
                 }
                 try (InputStream in = zip.getInputStream(entry)) {
