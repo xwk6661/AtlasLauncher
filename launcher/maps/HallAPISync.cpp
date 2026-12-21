@@ -305,7 +305,7 @@ void HallAPI::handlePostgrestError(const QJsonObject& object, const QByteArray& 
     if (isSyncRequest()) {
         // 同步阶段某一步失败：仅当不会用残缺数据覆盖已有完整详情缓存时才落盘
         const bool wouldDegradeExistingCache =
-            !m_snapshot.detailRows.isEmpty() && m_pending.detailRows.isEmpty();
+            !m_snapshot.detailRows.isEmpty() && m_pending.detailRows.size() < m_snapshot.detailRows.size();
         if (!m_pending.listRows.isEmpty() && !wouldDegradeExistingCache) {
             if (m_pending.userRows.isEmpty() && !m_snapshot.userRows.isEmpty())
                 m_pending.userRows = m_snapshot.userRows;

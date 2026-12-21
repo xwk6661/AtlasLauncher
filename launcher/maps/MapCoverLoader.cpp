@@ -25,6 +25,7 @@
 #include <QFile>
 #include <QSaveFile>
 #include <QFileInfo>
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -33,6 +34,10 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#ifndef Q_OS_WIN
+#include <csignal>
+#include <unistd.h>
+#endif
 #include <QPainter>
 #include <QProcess>
 #include <QStandardPaths>
@@ -111,6 +116,10 @@ MapCoverLoader::MapCoverLoader(QObject* parent) : QObject(parent)
             const qint64 pid = m_browser->processId();
             if (pid > 0)
                 QProcess::startDetached(QStringLiteral("taskkill"), { QStringLiteral("/F"), QStringLiteral("/T"), QStringLiteral("/PID"), QString::number(pid) });
+#else
+            const qint64 pid = m_browser->processId();
+            if (pid > 0)
+                ::kill(-static_cast<pid_t>(pid), SIGKILL);
 #endif
             m_browser->kill();
         }
@@ -153,6 +162,10 @@ void MapCoverLoader::shutdown()
             const qint64 pid = dying->processId();
             if (pid > 0)
                 QProcess::startDetached(QStringLiteral("taskkill"), { QStringLiteral("/F"), QStringLiteral("/T"), QStringLiteral("/PID"), QString::number(pid) });
+#else
+            const qint64 pid = dying->processId();
+            if (pid > 0)
+                ::kill(-static_cast<pid_t>(pid), SIGKILL);
 #endif
             dying->kill();
             QTimer::singleShot(3000, dying, &QObject::deleteLater);
@@ -302,6 +315,10 @@ void MapCoverLoader::cancelInFlight()
             const qint64 pid = dying->processId();
             if (pid > 0)
                 QProcess::startDetached(QStringLiteral("taskkill"), { QStringLiteral("/F"), QStringLiteral("/T"), QStringLiteral("/PID"), QString::number(pid) });
+#else
+            const qint64 pid = dying->processId();
+            if (pid > 0)
+                ::kill(-static_cast<pid_t>(pid), SIGKILL);
 #endif
             dying->kill();
             QTimer::singleShot(5000, dying, &QObject::deleteLater);
@@ -672,14 +689,50 @@ for (let i = 0; i < Math.min(LIMIT, URLS.length); ++i) loadOne(next++, 1);
         .arg(PARALLEL_IN_PAGE);
 }
 
+static bool isSafeExternalCoverUrl(const QUrl& url)
+{
+    const QString scheme = url.scheme().toLower();
+    if (!url.isValid() || (scheme != QLatin1String("http") && scheme != QLatin1String("https")))
+        return false;
+    QString host = url.host().trimmed().toLower();
+    while (host.endsWith(QLatin1Char('.')))
+        host.chop(1);
+    if (host.startsWith(QLatin1Char('[')) && host.endsWith(QLatin1Char(']')))
+        host = host.mid(1, host.size() - 2);
+    if (host.isEmpty() || host == QLatin1String("localhost") || host.endsWith(QLatin1String(".localhost")) ||
+        host.endsWith(QLatin1String(".local"))) {
+        return false;
+    }
+    QHostAddress addr;
+    if (addr.setAddress(host)) {
+        if (addr.isLoopback() || addr.isNull() || addr.isLinkLocal() || addr.isMulticast() || addr.isBroadcast())
+            return false;
+        bool isV4 = false;
+        quint32 v4 = addr.toIPv4Address(&isV4);
+        if (isV4) {
+            const quint8 b0 = static_cast<quint8>((v4 >> 24) & 0xFF);
+            const quint8 b1 = static_cast<quint8>((v4 >> 16) & 0xFF);
+            if (b0 == 0 || b0 == 10 || b0 == 127 || (b0 == 169 && b1 == 254) ||
+                (b0 == 172 && b1 >= 16 && b1 <= 31) || (b0 == 192 && b1 == 168) ||
+                (b0 == 100 && b1 >= 64 && b1 <= 127)) {
+                return false;
+            }
+        } else if (addr.protocol() == QAbstractSocket::IPv6Protocol) {
+            const auto ipv6 = addr.toIPv6Address();
+            if ((ipv6[0] & 0xFE) == 0xFC || (ipv6[0] == 0xFE && (ipv6[1] & 0xC0) == 0x80))
+                return false;
+        }
+    }
+    return true;
+}
+
 void MapCoverLoader::startBrowser()
 {
-    // 仅允许 http/https 封面进入 --disable-web-security 的无头浏览器页面
+    // 仅允许外部 http/https 封面进入 --disable-web-security 的无头浏览器页面（拦截内网/回环防 SSRF）
     for (int i = m_browserQueue.size() - 1; i >= 0; --i) {
         const QString rawUrl = m_browserQueue.at(i);
         const QUrl u(rawUrl);
-        const QString scheme = u.scheme().toLower();
-        if (!u.isValid() || (scheme != QLatin1String("http") && scheme != QLatin1String("https"))) {
+        if (!isSafeExternalCoverUrl(u)) {
             m_browserQueue.removeAt(i);
             failUrl(rawUrl, tr("网络通道取图失败"));
         }
@@ -745,6 +798,9 @@ void MapCoverLoader::startBrowser()
         QUrl::fromLocalFile(pagePath).toString(),
     });
 
+#ifndef Q_OS_WIN
+    m_browser->setChildProcessModifier([] { ::setpgid(0, 0); });
+#endif
     m_browserKiller->start(BROWSER_TIMEOUT_MS);
     QProcess* proc = m_browser;
 
@@ -753,7 +809,8 @@ void MapCoverLoader::startBrowser()
         if (m_browser == nullptr || m_browser != proc)
             return;
 
-        const auto dom = m_browser->readAllStandardOutput();
+        constexpr qint64 kMaxCoverDomBytes = 64 * 1024 * 1024;
+        const auto dom = m_browser->read(kMaxCoverDomBytes);
         m_browser->deleteLater();
         m_browser = nullptr;
         QDir(m_browserProfile).removeRecursively();
@@ -892,6 +949,10 @@ void MapCoverLoader::finishBatch()
             const qint64 pid = dying->processId();
             if (pid > 0)
                 QProcess::startDetached(QStringLiteral("taskkill"), { QStringLiteral("/F"), QStringLiteral("/T"), QStringLiteral("/PID"), QString::number(pid) });
+#else
+            const qint64 pid = dying->processId();
+            if (pid > 0)
+                ::kill(-static_cast<pid_t>(pid), SIGKILL);
 #endif
             dying->kill();
             QTimer::singleShot(5000, dying, &QObject::deleteLater);

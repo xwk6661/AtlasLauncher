@@ -22,6 +22,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -33,6 +34,10 @@
 
 #include <atomic>
 #include <QTimer>
+#ifndef Q_OS_WIN
+#include <csignal>
+#include <unistd.h>
+#endif
 
 namespace maps {
 namespace {
@@ -152,6 +157,43 @@ bool BrowserFetch::available()
     return !browserPath().isEmpty();
 }
 
+bool isSafeExternalHttpUrl(const QUrl& url)
+{
+    const QString scheme = url.scheme().toLower();
+    if (!url.isValid() || (scheme != QLatin1String("http") && scheme != QLatin1String("https")))
+        return false;
+    QString host = url.host().trimmed().toLower();
+    while (host.endsWith(QLatin1Char('.')))
+        host.chop(1);
+    if (host.startsWith(QLatin1Char('[')) && host.endsWith(QLatin1Char(']')))
+        host = host.mid(1, host.size() - 2);
+    if (host.isEmpty() || host == QLatin1String("localhost") || host.endsWith(QLatin1String(".localhost")) ||
+        host.endsWith(QLatin1String(".local"))) {
+        return false;
+    }
+    QHostAddress addr;
+    if (addr.setAddress(host)) {
+        if (addr.isLoopback() || addr.isNull() || addr.isLinkLocal() || addr.isMulticast() || addr.isBroadcast())
+            return false;
+        bool isV4 = false;
+        quint32 v4 = addr.toIPv4Address(&isV4);
+        if (isV4) {
+            const quint8 b0 = static_cast<quint8>((v4 >> 24) & 0xFF);
+            const quint8 b1 = static_cast<quint8>((v4 >> 16) & 0xFF);
+            if (b0 == 0 || b0 == 10 || b0 == 127 || (b0 == 169 && b1 == 254) ||
+                (b0 == 172 && b1 >= 16 && b1 <= 31) || (b0 == 192 && b1 == 168) ||
+                (b0 == 100 && b1 >= 64 && b1 <= 127)) {
+                return false;
+            }
+        } else if (addr.protocol() == QAbstractSocket::IPv6Protocol) {
+            const auto ipv6 = addr.toIPv6Address();
+            if ((ipv6[0] & 0xFE) == 0xFC || (ipv6[0] == 0xFE && (ipv6[1] & 0xC0) == 0x80))
+                return false;
+        }
+    }
+    return true;
+}
+
 BrowserFetch::BrowserFetch(QObject* parent) : QObject(parent)
 {
     m_killTimer = new QTimer(this);
@@ -165,6 +207,10 @@ BrowserFetch::BrowserFetch(QObject* parent) : QObject(parent)
             const qint64 pid = m_proc->processId();
             if (pid > 0)
                 QProcess::startDetached(QStringLiteral("taskkill"), { QStringLiteral("/F"), QStringLiteral("/T"), QStringLiteral("/PID"), QString::number(pid) });
+#else
+            const qint64 pid = m_proc->processId();
+            if (pid > 0)
+                ::kill(-static_cast<pid_t>(pid), SIGKILL);
 #endif
             m_proc->kill();  // 触发 finished，交给统一收尾
         }
@@ -203,6 +249,10 @@ void BrowserFetch::cleanup()
             const qint64 pid = dying->processId();
             if (pid > 0)
                 QProcess::startDetached(QStringLiteral("taskkill"), { QStringLiteral("/F"), QStringLiteral("/T"), QStringLiteral("/PID"), QString::number(pid) });
+#else
+            const qint64 pid = dying->processId();
+            if (pid > 0)
+                ::kill(-static_cast<pid_t>(pid), SIGKILL);
 #endif
             dying->kill();
             // 兜底：kill 之后正常情况下一定有 finished；卡在不可中断状态时 5 秒后自己删。
@@ -229,8 +279,7 @@ void BrowserFetch::get(const QUrl& url, int attempts, const QMap<QString, QStrin
     purgeStaleProfilesOnce();
     cleanup();
     m_timedOut = false;
-    const QString scheme = url.scheme().toLower();
-    if (!url.isValid() || (scheme != QLatin1String("http") && scheme != QLatin1String("https"))) {
+    if (!isSafeExternalHttpUrl(url)) {
         QMetaObject::invokeMethod(
             this, [this] { emit finished(false, {}, tr("拒绝访问非 HTTP/HTTPS 协议地址")); }, Qt::QueuedConnection);
         return;
@@ -368,6 +417,9 @@ go();
         QUrl::fromLocalFile(pagePath).toString(),
     });
 
+#ifndef Q_OS_WIN
+    m_proc->setChildProcessModifier([] { ::setpgid(0, 0); });
+#endif
     m_killTimer->start(60000);
     QProcess* proc = m_proc;
 
@@ -376,7 +428,8 @@ go();
         if (m_proc == nullptr || m_proc != proc)
             return;
 
-        const QByteArray out = m_proc->readAllStandardOutput();
+        constexpr qint64 kMaxBrowserStdoutBytes = 32 * 1024 * 1024;
+        const QByteArray out = m_proc->read(kMaxBrowserStdoutBytes);
         const QString err = QString::fromLocal8Bit(m_proc->readAllStandardError());
         cleanup();
 

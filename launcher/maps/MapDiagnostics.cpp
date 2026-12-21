@@ -139,16 +139,23 @@ QString readText(const QString& path)
  */
 QString maskUserPath(const QString& path)
 {
+    // 优先匹配后接路径分隔符的用户名（允许用户名含空格，如 C:\Users\John Doe\...），再兜底匹配末尾单段
+    static const QRegularExpression winUsersSeg(
+        QStringLiteral("([\\\\/]+)(Users)([\\\\/]+)([^\\\\/\"'<>|\\r\\n]+?)(?=[\\\\/])"),
+        QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression winUsers(QStringLiteral("([\\\\/]+)(Users)([\\\\/]+)([^\\\\/\\s\"'<>|]+)"),
                                              QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression posixHomeSeg(
+        QStringLiteral("([\\\\/]+)(home)([\\\\/]+)([^\\\\/\"'<>|\\r\\n]+?)(?=[\\\\/])"),
+        QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression posixHome(QStringLiteral("([\\\\/]+)(home)([\\\\/]+)([^\\\\/\\s\"'<>|]+)"),
                                               QRegularExpression::CaseInsensitiveOption);
-    // 代理认证 URL: scheme://user:pass@host -> scheme://<redacted>@host
-    static const QRegularExpression proxyAuth(QStringLiteral("((?:https?|socks5h?|socks4a?)://)([^/\\s:@]+:[^/\\s@]+)@"),
+    // 代理认证 URL: scheme://user:pass@host 或 scheme://token@host -> scheme://<redacted>@host
+    static const QRegularExpression proxyAuth(QStringLiteral("((?:https?|socks5h?|socks4a?)://)([^/\\s@]+)@"),
                                               QRegularExpression::CaseInsensitiveOption);
-    // 常见凭据/令牌键（Authorization: Bearer / apikey / accessToken / token / password）
+    // 常见凭据/令牌键（Authorization: Bearer/Basic/Token/Digest/NTLM/Negotiate/ApiKey）
     static const QRegularExpression authHeader(
-        QStringLiteral("((?:Authorization|Proxy-Authorization)\\s*[:=]\\s*(?:Bearer|Basic|Token|Digest|ApiKey)\\s+)([^\\s\"',;]+)"),
+        QStringLiteral("((?:Authorization|Proxy-Authorization)\\s*[:=]\\s*(?:Bearer|Basic|Token|Digest|NTLM|Negotiate|ApiKey)\\s+)([^\\s\"',;]+)"),
         QRegularExpression::CaseInsensitiveOption);
     // JSON / KV / CLI 凭据：支持双引号/单引号键名、含转义引号与空格的值
     static const QRegularExpression tokenQuotedKv(
@@ -176,13 +183,15 @@ QString maskUserPath(const QString& path)
         QStringLiteral("((?:Set-)?Cookie\\s*:\\s*)([^\\r\\n]+)"),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression playerCliFlag(
-        QStringLiteral("(--(?:username|uuid)(?:\\s+|=))(?:\"((?:\\\\.|[^\"\\\\])*)\"|'((?:\\\\.|[^'\\\\])*)'|([^\\s\"',;&]+))"),
+        QStringLiteral("(--(?:username|uuid|xuid|clientId)(?:\\s+|=))(?:\"((?:\\\\.|[^\"\\\\])*)\"|'((?:\\\\.|[^'\\\\])*)'|([^\\s\"',;&]+))"),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression bareJwt(
         QStringLiteral("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b"));
 
     QString masked = path;
+    masked.replace(winUsersSeg, QStringLiteral("\\1\\2\\3<user>"));
     masked.replace(winUsers, QStringLiteral("\\1\\2\\3<user>"));
+    masked.replace(posixHomeSeg, QStringLiteral("\\1\\2\\3<user>"));
     masked.replace(posixHome, QStringLiteral("\\1\\2\\3<user>"));
     masked.replace(proxyAuth, QStringLiteral("\\1<redacted>@"));
     masked.replace(authHeader, QStringLiteral("\\1<redacted>"));
