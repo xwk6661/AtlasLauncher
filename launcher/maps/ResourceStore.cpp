@@ -55,7 +55,12 @@ int copyMissing(const QString& src, const QString& dst, int total, int* done, co
         const QString to = FS::PathCombine(dst, rel);
 
         if (!QFileInfo::exists(to)) {
-            if (!FS::ensureFolderPathExists(QFileInfo(to).absolutePath()) || !QFile::copy(from, to)) {
+            const QString tmp = to + QStringLiteral(".atlas-copy.tmp");
+            QFile::remove(tmp);
+            const bool ok = FS::ensureFolderPathExists(QFileInfo(to).absolutePath()) &&
+                            QFile::copy(from, tmp) && QFile::rename(tmp, to);
+            if (!ok) {
+                QFile::remove(tmp);
                 if (errors != nullptr && errors->size() < 5)
                     errors->append(QObject::tr("复制失败：%1").arg(rel));
             } else {

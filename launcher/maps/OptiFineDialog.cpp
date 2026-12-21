@@ -134,6 +134,7 @@ OptiFineDialog::~OptiFineDialog()
 
 void OptiFineDialog::abortActiveReply()
 {
+    ++m_requestGen;
     if (m_activeReply != nullptr) {
         QNetworkReply* old = m_activeReply;
         m_activeReply = nullptr;
@@ -232,7 +233,11 @@ void OptiFineDialog::onListReply(QNetworkReply* reply, int attempt)
         // 网络错误不能伪装成"没有这个版本"（照 AIO 的处理），重试一次再报
         if (attempt < 2) {
             setStatus(tr("拉取版本列表失败（%1），重试一次…").arg(humanError(reply)));
-            QTimer::singleShot(800, this, [this, attempt] { fetchList(attempt + 1); });
+            const quint64 gen = m_requestGen;
+            QTimer::singleShot(800, this, [this, attempt, gen] {
+                if (m_requestGen == gen)
+                    fetchList(attempt + 1);
+            });
             return;
         }
         setBusy(false);
@@ -404,7 +409,11 @@ void OptiFineDialog::onAdPage(QNetworkReply* reply, int attempt)
     if (reply->error() != QNetworkReply::NoError) {
         if (attempt < 2) {
             setStatus(tr("官网页面打不开（%1），重试一次…").arg(humanError(reply)));
-            QTimer::singleShot(800, this, [this, attempt] { trySource(1, attempt + 1); });
+            const quint64 gen = m_requestGen;
+            QTimer::singleShot(800, this, [this, attempt, gen] {
+                if (m_requestGen == gen)
+                    trySource(1, attempt + 1);
+            });
             return;
         }
         fail(tr("官网页面打不开：%1").arg(humanError(reply)));
@@ -485,7 +494,11 @@ void OptiFineDialog::onDownloadReply(QNetworkReply* reply, int source, int attem
         const QString sourceName = source == 0 ? tr("BMCLAPI") : tr("官网");
         if (attempt < 2) {
             setStatus(tr("%1 第 %2 次失败（%3），重试…").arg(sourceName).arg(attempt).arg(why));
-            QTimer::singleShot(800, this, [this, source, attempt] { trySource(source, attempt + 1); });
+            const quint64 gen = m_requestGen;
+            QTimer::singleShot(800, this, [this, source, attempt, gen] {
+                if (m_requestGen == gen)
+                    trySource(source, attempt + 1);
+            });
             return;
         }
         if (source == 0) {
@@ -520,11 +533,12 @@ void OptiFineDialog::onDownloadReply(QNetworkReply* reply, int source, int attem
 #else
     const bool insideMods = target.startsWith(dirPrefix, Qt::CaseSensitive);
 #endif
-    if (!insideMods || QFileInfo(target).isSymLink()) {
+    const QString temp = target + QStringLiteral(".part");
+    const QString backup = target + QStringLiteral(".bak");
+    if (!insideMods || QFileInfo(target).isSymLink() || QFileInfo(temp).isSymLink() || QFileInfo(backup).isSymLink()) {
         fail(tr("写不进 %1：%2").arg(target, QStringLiteral("target path escapes mods directory")));
         return;
     }
-    const QString temp = target + QStringLiteral(".part");
 
     QFile file(temp);
     if (!file.open(QIODevice::WriteOnly)) {
@@ -541,7 +555,6 @@ void OptiFineDialog::onDownloadReply(QNetworkReply* reply, int source, int attem
     }
 
     // 保留旧文件备份，rename 失败时回滚，避免新旧双失
-    const QString backup = target + QStringLiteral(".bak");
     bool backedUp = false;
     if (QFile::exists(target)) {
         QFile::remove(backup);

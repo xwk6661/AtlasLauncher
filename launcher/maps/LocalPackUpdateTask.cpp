@@ -242,12 +242,21 @@ bool rollbackFromJournal(const QString& txDir)
             allOk = false;
             continue;
         }
+        const QString tmpRestore = orig + QStringLiteral(".rollback.tmp");
+        QFile::remove(tmpRestore);
+        if (!QFile::copy(bak, tmpRestore)) {
+            qWarning() << "LocalPackUpdateTask: 回滚复制备份到临时文件失败:" << orig;
+            allOk = false;
+            continue;
+        }
         if (QFileInfo::exists(orig) && !QFile::remove(orig)) {
+            QFile::remove(tmpRestore);
             qWarning() << "LocalPackUpdateTask: 回滚清理目标文件失败:" << orig;
             allOk = false;
             continue;
         }
-        if (!QFile::copy(bak, orig)) {
+        if (!QFile::rename(tmpRestore, orig)) {
+            QFile::remove(tmpRestore);
             qWarning() << "LocalPackUpdateTask: 回滚恢复备份失败:" << orig;
             allOk = false;
         }
@@ -407,13 +416,23 @@ class UpdateTransaction {
                 allOk = false;
                 continue;
             }
+            const QString tmpRestore = entry.originalPath + QStringLiteral(".rollback.tmp");
+            QFile::remove(tmpRestore);
+            if (!QFile::copy(entry.backupPath, tmpRestore)) {
+                qWarning() << "LocalPackUpdateTask: 回滚复制备份到临时文件失败:" << entry.originalPath;
+                remainingBackups.prepend(entry);
+                allOk = false;
+                continue;
+            }
             if (QFileInfo::exists(entry.originalPath) && !QFile::remove(entry.originalPath)) {
+                QFile::remove(tmpRestore);
                 qWarning() << "LocalPackUpdateTask: 回滚移除目标文件失败:" << entry.originalPath;
                 remainingBackups.prepend(entry);
                 allOk = false;
                 continue;
             }
-            if (!QFile::copy(entry.backupPath, entry.originalPath)) {
+            if (!QFile::rename(tmpRestore, entry.originalPath)) {
+                QFile::remove(tmpRestore);
                 qWarning() << "LocalPackUpdateTask: 回滚恢复备份文件失败:" << entry.originalPath;
                 remainingBackups.prepend(entry);
                 allOk = false;
@@ -623,8 +642,8 @@ Result<Stats> applyExtractedPackDir(const QString& instanceRoot,
         return std::unexpected{ QStringLiteral("无法创建目标游戏目录：%1").arg(gameRoot) };
 
     const QString targetGameCanonical = QFileInfo(gameRoot).canonicalFilePath();
-    const QString targetGameAbs = QDir(gameRoot).absolutePath();
-    const QString targetGamePrefix = targetGameAbs + QLatin1Char('/');
+    const QString targetGameAbs = QDir::cleanPath(QDir(gameRoot).absolutePath());
+    const QString targetGamePrefix = targetGameAbs.endsWith(QLatin1Char('/')) ? targetGameAbs : (targetGameAbs + QLatin1Char('/'));
 
     UpdateTransaction tx;
     QString txError;

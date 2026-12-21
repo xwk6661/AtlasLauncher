@@ -157,10 +157,68 @@ bool BrowserFetch::available()
     return !browserPath().isEmpty();
 }
 
-bool isSafeExternalHttpUrl(const QUrl& url)
+static bool isPrivateOrSpecialIpv4(quint32 v4)
+{
+    const quint8 b0 = static_cast<quint8>((v4 >> 24) & 0xFF);
+    const quint8 b1 = static_cast<quint8>((v4 >> 16) & 0xFF);
+    const quint8 b2 = static_cast<quint8>((v4 >> 8) & 0xFF);
+    if (b0 == 0 || b0 == 10 || b0 == 127 || b0 >= 224)
+        return true;
+    if (b0 == 169 && b1 == 254)
+        return true;
+    if (b0 == 172 && b1 >= 16 && b1 <= 31)
+        return true;
+    if (b0 == 192 && b1 == 168)
+        return true;
+    if (b0 == 100 && b1 >= 64 && b1 <= 127)
+        return true;
+    if (b0 == 192 && b1 == 0 && (b2 == 0 || b2 == 2))
+        return true;
+    if (b0 == 198 && (b1 == 18 || b1 == 19))
+        return true;
+    return false;
+}
+
+/// 拦截十进制整数（2130706433）、十六进制（0x7f000001）、八进制（0177.0.0.1）、简写（127.1）等非标准 IPv4 字面量
+static bool looksLikeNonCanonicalIpv4Literal(const QString& host)
+{
+    const QStringList parts = host.split(QLatin1Char('.'), Qt::KeepEmptyParts);
+    if (parts.isEmpty() || parts.size() > 4)
+        return false;
+    bool hasNonDecimalOrShorthand = (parts.size() != 4);
+    for (const QString& p : parts) {
+        if (p.isEmpty())
+            return true;
+        if (p.startsWith(QLatin1String("0x"))) {
+            if (p.size() <= 2)
+                return false;
+            for (int i = 2; i < p.size(); ++i) {
+                const QChar c = p.at(i);
+                if (!((c >= QLatin1Char('0') && c <= QLatin1Char('9')) ||
+                      (c >= QLatin1Char('a') && c <= QLatin1Char('f')))) {
+                    return false;
+                }
+            }
+            hasNonDecimalOrShorthand = true;
+            continue;
+        }
+        for (int i = 0; i < p.size(); ++i) {
+            const QChar c = p.at(i);
+            if (c < QLatin1Char('0') || c > QLatin1Char('9'))
+                return false;
+        }
+        if (p.size() > 1 && p.startsWith(QLatin1Char('0')))
+            hasNonDecimalOrShorthand = true;
+    }
+    return hasNonDecimalOrShorthand;
+}
+
+bool BrowserFetch::isSafeExternalHttpUrl(const QUrl& url)
 {
     const QString scheme = url.scheme().toLower();
     if (!url.isValid() || (scheme != QLatin1String("http") && scheme != QLatin1String("https")))
+        return false;
+    if (!url.userInfo().isEmpty())
         return false;
     QString host = url.host().trimmed().toLower();
     while (host.endsWith(QLatin1Char('.')))
@@ -168,30 +226,59 @@ bool isSafeExternalHttpUrl(const QUrl& url)
     if (host.startsWith(QLatin1Char('[')) && host.endsWith(QLatin1Char(']')))
         host = host.mid(1, host.size() - 2);
     if (host.isEmpty() || host == QLatin1String("localhost") || host.endsWith(QLatin1String(".localhost")) ||
-        host.endsWith(QLatin1String(".local"))) {
+        host.endsWith(QLatin1String(".local")) || host.endsWith(QLatin1String(".internal")) ||
+        host.endsWith(QLatin1String(".home.arpa"))) {
         return false;
     }
+    // 拦截 IPv6 zone-id（如 fe80::1%25eth0）和非标准 IPv4 字面量（十进制/十六进制/八进制/简写）
+    if (host.contains(QLatin1Char('%')) || looksLikeNonCanonicalIpv4Literal(host))
+        return false;
     QHostAddress addr;
     if (addr.setAddress(host)) {
         if (addr.isLoopback() || addr.isNull() || addr.isLinkLocal() || addr.isMulticast() || addr.isBroadcast())
             return false;
         bool isV4 = false;
-        quint32 v4 = addr.toIPv4Address(&isV4);
-        if (isV4) {
-            const quint8 b0 = static_cast<quint8>((v4 >> 24) & 0xFF);
-            const quint8 b1 = static_cast<quint8>((v4 >> 16) & 0xFF);
-            if (b0 == 0 || b0 == 10 || b0 == 127 || (b0 == 169 && b1 == 254) ||
-                (b0 == 172 && b1 >= 16 && b1 <= 31) || (b0 == 192 && b1 == 168) ||
-                (b0 == 100 && b1 >= 64 && b1 <= 127)) {
-                return false;
-            }
-        } else if (addr.protocol() == QAbstractSocket::IPv6Protocol) {
+        const quint32 v4 = addr.toIPv4Address(&isV4);
+        if (isV4)
+            return !isPrivateOrSpecialIpv4(v4);
+        if (addr.protocol() == QAbstractSocket::IPv6Protocol) {
             const auto ipv6 = addr.toIPv6Address();
+            // Unique Local (fc00::/7) 与 Link-Local (fe80::/10)
             if ((ipv6[0] & 0xFE) == 0xFC || (ipv6[0] == 0xFE && (ipv6[1] & 0xC0) == 0x80))
+                return false;
+            // NAT64 well-known (64:ff9b::/96) 与 local-use (64:ff9b:1::/48)
+            if (ipv6[0] == 0x00 && ipv6[1] == 0x64 && ipv6[2] == 0xFF && ipv6[3] == 0x9B)
+                return false;
+            // 6to4 (2002::/16)：内嵌 IPv4 在 ipv6[2..5]
+            if (ipv6[0] == 0x20 && ipv6[1] == 0x02) {
+                const quint32 embedded = (static_cast<quint32>(ipv6[2]) << 24) |
+                                         (static_cast<quint32>(ipv6[3]) << 16) |
+                                         (static_cast<quint32>(ipv6[4]) << 8) |
+                                         static_cast<quint32>(ipv6[5]);
+                if (isPrivateOrSpecialIpv4(embedded))
+                    return false;
+            }
+            // Teredo (2001:0000::/32)
+            if (ipv6[0] == 0x20 && ipv6[1] == 0x01 && ipv6[2] == 0x00 && ipv6[3] == 0x00)
+                return false;
+            // IPv4-compatible / deprecated ::/96（除已被 isNull/isLoopback 拦截的 :: 与 ::1）
+            bool prefix96Zero = true;
+            for (int i = 0; i < 12; ++i) {
+                if (ipv6[i] != 0) {
+                    prefix96Zero = false;
+                    break;
+                }
+            }
+            if (prefix96Zero)
                 return false;
         }
     }
     return true;
+}
+
+bool isSafeExternalHttpUrl(const QUrl& url)
+{
+    return BrowserFetch::isSafeExternalHttpUrl(url);
 }
 
 BrowserFetch::BrowserFetch(QObject* parent) : QObject(parent)

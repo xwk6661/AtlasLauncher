@@ -303,10 +303,13 @@ void HallAPI::handlePostgrestError(const QJsonObject& object, const QByteArray& 
 {
     const QString message = tr("地图站点返回了错误：%1").arg(object.value(QStringLiteral("message")).toString());
     if (isSyncRequest()) {
-        // 同步阶段某一步失败：仅当不会用残缺数据覆盖已有完整详情缓存时才落盘
+        // 列表阶段失败（断页）绝不能把残缺列表当完整快照落盘；详情/用户/评论阶段失败时，
+        // 仅当不会用残缺数据覆盖已有完整缓存时才保留本次同步结果
+        const bool failedDuringList = (m_kind == Request::SyncList);
         const bool wouldDegradeExistingCache =
-            !m_snapshot.detailRows.isEmpty() && m_pending.detailRows.size() < m_snapshot.detailRows.size();
-        if (!m_pending.listRows.isEmpty() && !wouldDegradeExistingCache) {
+            (!m_snapshot.listRows.isEmpty() && m_pending.listRows.size() < m_snapshot.listRows.size()) ||
+            (!m_snapshot.detailRows.isEmpty() && m_pending.detailRows.size() < m_snapshot.detailRows.size());
+        if (!failedDuringList && !m_pending.listRows.isEmpty() && !wouldDegradeExistingCache) {
             if (m_pending.userRows.isEmpty() && !m_snapshot.userRows.isEmpty())
                 m_pending.userRows = m_snapshot.userRows;
             if (m_pending.reviewRows.isEmpty() && !m_snapshot.reviewRows.isEmpty())
@@ -357,7 +360,7 @@ void HallAPI::handleSyncDetails(const QJsonDocument& document)
         m_pending.detailRows.append(value);
     m_syncDetailOffset += page.size();
 
-    // 覆盖检查：列表里所有 slug 都有详情了才收工（上限 3 页，防止异常数据死循环）。
+    // 覆盖检查：列表里所有 slug 都有详情了才收工（上限 5 页 / 5000 条，防止异常数据死循环）。
     // 列表现在有 2287 行，逐条去 detailRows 里线性找是 2287² 次字符串比较 ——
     // 先建一次 slug 集合，退化成 O(n)。
     const bool coversAll = [this] {
@@ -717,7 +720,7 @@ void HallAPI::userNames(const QStringList& uuids)
         }
     }
 
-    if (isSyncRequest()) {
+    if (isSyncRequest() || m_reply != nullptr || m_browserBusy) {
         QMetaObject::invokeMethod(this, [this] { emit userNamesDone({}); }, Qt::QueuedConnection);
         return;
     }
@@ -746,7 +749,7 @@ void HallAPI::facets()
         QMetaObject::invokeMethod(this, [this, facets] { emit facetsDone(facets); }, Qt::QueuedConnection);
         return;
     }
-    if (isSyncRequest()) {
+    if (isSyncRequest() || m_reply != nullptr || m_browserBusy) {
         QMetaObject::invokeMethod(this, [this] { emit facetsDone({}); }, Qt::QueuedConnection);
         return;
     }

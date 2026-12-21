@@ -222,23 +222,35 @@ HallProxyInfo usingProxy(const QString& url, const QString& from, const QString&
 
 bool shouldBypassProxy(const QString& host)
 {
-    const QString lower = host.trimmed().toLower();
+    QString lower = host.trimmed().toLower();
+    if (lower.startsWith(QLatin1Char('[')) && lower.endsWith(QLatin1Char(']')))
+        lower = lower.mid(1, lower.size() - 2);
     if (lower.isEmpty())
         return false;
-    if (lower == QLatin1String("localhost") || lower == QLatin1String("::1"))
+    if (lower == QLatin1String("localhost") || lower.endsWith(QLatin1String(".localhost")) ||
+        lower == QLatin1String("::1") || lower == QLatin1String("0.0.0.0"))
         return true;
     if (lower.startsWith(QLatin1String("127.")) || lower.startsWith(QLatin1String("10.")) ||
-        lower.startsWith(QLatin1String("192.168.")))
+        lower.startsWith(QLatin1String("192.168.")) || lower.startsWith(QLatin1String("169.254.")))
         return true;
-    // 172.16.0.0/12
-    if (lower.startsWith(QLatin1String("172."))) {
+    // 172.16.0.0/12 与 CGNAT 100.64.0.0/10
+    if (lower.startsWith(QLatin1String("172.")) || lower.startsWith(QLatin1String("100."))) {
         const QStringList parts = lower.split(QLatin1Char('.'));
         if (parts.size() >= 2) {
             bool ok = false;
             const int second = parts.at(1).toInt(&ok);
-            if (ok && second >= 16 && second <= 31)
+            if (ok && lower.startsWith(QLatin1String("172.")) && second >= 16 && second <= 31)
+                return true;
+            if (ok && lower.startsWith(QLatin1String("100.")) && second >= 64 && second <= 127)
                 return true;
         }
+    }
+    // IPv6 ULA (fc00::/7) 与 Link-Local (fe80::/10)
+    if (lower.startsWith(QLatin1String("fc")) || lower.startsWith(QLatin1String("fd")) ||
+        lower.startsWith(QLatin1String("fe8")) || lower.startsWith(QLatin1String("fe9")) ||
+        lower.startsWith(QLatin1String("fea")) || lower.startsWith(QLatin1String("feb"))) {
+        if (lower.contains(QLatin1Char(':')))
+            return true;
     }
 
     const QString noProxy = qEnvironmentVariable("NO_PROXY").isEmpty() ? qEnvironmentVariable("no_proxy")

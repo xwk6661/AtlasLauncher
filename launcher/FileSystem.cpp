@@ -1910,10 +1910,18 @@ Result<QString> getSafePathInRoot(const QString& basePath, const QString& entryN
 bool removeFiles(const QStringList& listFile)
 {
     bool ret = true;
-    // For each file
-    for (int i = 0; i < listFile.count(); i++) {
-        // Remove
-        ret = ret && QFile::remove(listFile.at(i));
+    // Reverse order so files inside newly created directories are removed first,
+    // and avoid short-circuiting so one failure does not abort cleanup of remaining paths.
+    for (int i = listFile.count() - 1; i >= 0; --i) {
+        const QString& path = listFile.at(i);
+        QFileInfo fi(path);
+        bool ok = true;
+        if (fi.isDir() && !fi.isSymLink()) {
+            ok = QDir().rmdir(path);
+        } else {
+            ok = QFile::remove(path);
+        }
+        ret = ret && ok;
     }
     return ret;
 }

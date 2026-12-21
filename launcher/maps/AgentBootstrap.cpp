@@ -121,6 +121,13 @@ QString agentPathForJvm(const QString& path)
 #endif
 }
 
+QString jvmSafeFilePath(const QString& filePath)
+{
+    const QFileInfo fi(filePath);
+    const QString parentShort = agentPathForJvm(fi.absolutePath());
+    return QDir::toNativeSeparators(QDir(parentShort).filePath(fi.fileName()));
+}
+
 QString jarTargetPath()
 {
     return FS::PathCombine(dataRoot(), "quickboot.jar");
@@ -157,7 +164,18 @@ bool copyBundledJar(const QString& resource, const QString& target)
         out.cancelWriting();
         return false;
     }
-    return out.commit();
+    if (out.commit())
+        return true;
+    // Windows 下若有另一个 Minecraft 实例正加载同一 jar，QSaveFile::commit() 会因文件锁失败；
+    // 已有可读旧 jar 时记录告警并复用，避免误报「找不到 Agent jar」导致启动静默降级。
+    if (QFile::exists(target)) {
+        QFile fallback(target);
+        if (fallback.open(QIODevice::ReadOnly) && fallback.size() > 0) {
+            qWarning() << "AgentBootstrap: target jar is locked, reusing existing file:" << target;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool ensureAgentJar()
@@ -386,11 +404,6 @@ AgentBootstrap::ArgsResult AgentBootstrap::buildAgentArgs(const AgentSymbolTable
         parts << QStringLiteral("stopDesc=%1").arg(stop.descriptor);
     }
 
-    const auto jvmSafeFilePath = [](const QString& filePath) -> QString {
-        const QFileInfo fi(filePath);
-        const QString parentShort = agentPathForJvm(fi.absolutePath());
-        return QDir::toNativeSeparators(QDir(parentShort).filePath(fi.fileName()));
-    };
     if (!options.agentLogPath.isEmpty()) {
         parts << QStringLiteral("log=%1").arg(escapeAgentValue(jvmSafeFilePath(options.agentLogPath)));
     }
@@ -482,7 +495,7 @@ Result<> AgentBootstrap::injectIntroSkip(MinecraftInstance* instance, const Intr
     if (rule.defer)
         args += QStringLiteral(",defer=1");
     if (!logPath.isEmpty())
-        args += QStringLiteral(",log=%1").arg(escapeValue(QDir::toNativeSeparators(logPath)));
+        args += QStringLiteral(",log=%1").arg(escapeValue(jvmSafeFilePath(logPath)));
 
     setMapAgent(instance, introSkipJarTargetPath(), args);
     return {};

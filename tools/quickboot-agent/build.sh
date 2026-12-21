@@ -28,8 +28,15 @@ ASM_CP="$ASM_CORE:$ASM_TREE:$ASM_COMMONS:$ASM_ANALYSIS"
 rm -rf "$OUT"
 mkdir -p "$OUT/raw" "$OUT/classes"
 
+# 兼容 JDK 8（无 --release）与 JDK 9+（用 --release 8 锁 Java 8 标准库 API）
+if javac -version 2>&1 | grep -Eq ' 1\.8\.'; then
+    JAVAC_TARGET="-source 8 -target 8"
+else
+    JAVAC_TARGET="--release 8"
+fi
+
 # 1) Agent 与重定位工具（对原始包名的 ASM 编译；重定位在第 3 步）
-javac --release 8 -Xlint:-options -encoding UTF-8 -cp "$ASM_CP" -d "$OUT/raw" \
+javac $JAVAC_TARGET -Xlint:-options -encoding UTF-8 -cp "$ASM_CP" -d "$OUT/raw" \
       "$HERE"/src/mcml/agent/*.java "$HERE"/src/mcml/tools/Shade.java
 
 # 2) ASM 本体解进 raw，和 Agent 一起重定位

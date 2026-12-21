@@ -178,6 +178,10 @@ Result<QString> MapPackAttach::attach(const QString& archivePath, const QString&
         if (!existing.open(QIODevice::ReadOnly))
             return std::unexpected{ QStringLiteral("读不了 options.txt：%1").arg(QDir::toNativeSeparators(optionsPath)) };
         lines = QString::fromUtf8(existing.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        for (auto& line : lines) {
+            if (line.endsWith(QLatin1Char('\r')))
+                line.chop(1);
+        }
     }
 
     const QString packEntry = probe.rootFolder.isEmpty()
@@ -236,8 +240,12 @@ Result<QString> MapPackAttach::attach(const QString& archivePath, const QString&
         if (!target.startsWith(packsPrefix, kFsCase) || QFileInfo(target).isSymLink())
             return std::unexpected{ QStringLiteral("资源包目标路径不安全：%1").arg(QDir::toNativeSeparators(target)) };
         if (!QFileInfo::exists(target)) {
-            if (!QFile::copy(archivePath, target))
+            const QString tmp = target + QStringLiteral(".atlas-copy.tmp");
+            QFile::remove(tmp);
+            if (!QFile::copy(archivePath, tmp) || !QFile::rename(tmp, target)) {
+                QFile::remove(tmp);
                 return std::unexpected{ QStringLiteral("复制资源包失败：%1").arg(QDir::toNativeSeparators(target)) };
+            }
         }
     } else {
         if (!isSafeLeaf(probe.packId))

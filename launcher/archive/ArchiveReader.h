@@ -43,7 +43,7 @@ class ArchiveReader {
 
     QStringList getFiles();
     QString getZipName();
-    Result<> collectFiles(bool onlyFiles = true);
+    Result<> collectFiles(bool onlyFiles = true, int maxEntries = 200000);
     bool exists(const QString& filePath) const;
 
     class File {

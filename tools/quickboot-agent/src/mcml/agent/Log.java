@@ -1,12 +1,11 @@
 package mcml.agent;
 
+import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
-import java.text.SimpleDateFormat;
-import java.util.Date;
 
 /**
  * 极简日志：同时写 stdout 和文件。
@@ -16,9 +15,10 @@ import java.util.Date;
  */
 public final class Log {
 
-    private static final SimpleDateFormat FMT = new SimpleDateFormat("HH:mm:ss.SSS");
     private static Writer file;
-    private static boolean openAttempted = false;
+    private static String targetPath;
+    private static int openFailures = 0;
+    private static final int MAX_OPEN_FAILURES = 3;
     private static long t0 = System.currentTimeMillis();
 
     private Log() {
@@ -31,22 +31,30 @@ public final class Log {
      * 会再加载一份），两份都会打开同一个文件 —— 用覆盖模式会互相把对方的行擦掉。
      */
     public static synchronized void open(String path) {
-        openAttempted = true;
+        if (path == null || path.isEmpty()) return;
+        targetPath = path;
         try {
-            file = new OutputStreamWriter(new FileOutputStream(path, true), StandardCharsets.UTF_8);
+            File f = new File(path);
+            File parent = f.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
+            file = new OutputStreamWriter(new FileOutputStream(f, true), StandardCharsets.UTF_8);
+            openFailures = 0;
         } catch (IOException e) {
+            openFailures++;
             System.out.println("[mcml-agent] 无法写入日志文件 " + path + ": " + e);
         }
     }
 
     /**
      * 懒打开：野生副本（被 LaunchClassLoader 加载的那份）没有走 premain，
-     * 文件句柄是空的，只能从系统属性里取路径自己打开。
-     * 这一条很关键 —— 启动器现在靠 tail 这个文件收事件，缺了它模组实例就"没有事件"。
+     * 文件句柄是空的，只能从系统属性里取路径自己打开；若首次打开因临时锁失败，最多重试 3 次。
      */
     private static synchronized void ensureOpen() {
-        if (file != null || openAttempted) return;
-        open(System.getProperty("mcml.agent.log", "mcml-agent.log"));
+        if (file != null || openFailures >= MAX_OPEN_FAILURES) return;
+        String p = targetPath != null ? targetPath : System.getProperty("mcml.agent.log", "mcml-agent.log");
+        open(p);
     }
 
     public static synchronized void info(String msg) {

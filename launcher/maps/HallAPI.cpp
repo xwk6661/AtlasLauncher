@@ -305,7 +305,12 @@ QNetworkReply* HallAPI::get(const QUrl& url)
 void HallAPI::sendViaBrowser(const QUrl& url)
 {
     if (m_browser == nullptr || !BrowserFetch::available()) {
-        emit failed(HallError::Blocked, tr("这张网络下只能用浏览器通道，但本机没找到 Edge / Chrome。"), {});
+        const QString reason = tr("这张网络下只能用浏览器通道，但本机没找到 Edge / Chrome。");
+        if (isSyncRequest()) {
+            finishSync(false, reason);
+            return;
+        }
+        emit failed(HallError::Blocked, reason, {});
         return;
     }
 

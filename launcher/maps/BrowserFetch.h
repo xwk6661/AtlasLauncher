@@ -68,6 +68,9 @@ class BrowserFetch : public QObject {
     static QString browserPath();
     static bool available();
 
+    /// 校验 URL 是否指向允许访问的外部 HTTP(S) 目标（拦截内网/回环/链路本地/非标准 IP 编码防 SSRF）
+    static bool isSafeExternalHttpUrl(const QUrl& url);
+
     /// 取一个 URL（内部最多 attempts 次，失败之间短暂间隔；可选通过 XHR 发送自定义请求头）
     void get(const QUrl& url, int attempts = 3, const QMap<QString, QString>& headers = {});
 

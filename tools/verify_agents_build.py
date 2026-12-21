@@ -186,7 +186,51 @@ def run_introskip_selftest(introskip_jar: Path, tmp_dir: Path) -> None:
     ])
     if not out_class.is_file() or out_class.stat().st_size == 0:
         raise SystemExit("[FAIL] introskip SelfTest produced empty patched class")
-    print("[OK] introskip SelfTest patched DummyConfirm.ask successfully")
+    out_defer = test_dir / "DummyConfirm.defer.class"
+    run([
+        "java", "-cp", os.pathsep.join([str(introskip_jar), str(test_dir)]),
+        "SelfTest",
+        str(test_dir / "DummyConfirm.class"),
+        "DummyConfirm", "ask", "(Ljava/lang/Object;ZLjava/lang/Runnable;Ljava/lang/Runnable;)V",
+        "3", str(out_defer), "true",
+    ])
+    if not out_defer.is_file() or out_defer.stat().st_size == 0:
+        raise SystemExit("[FAIL] introskip SelfTest (defer=true) produced empty patched class")
+    print("[OK] introskip SelfTest patched DummyConfirm.ask (sync & defer=true) successfully")
+
+
+def run_quickboot_selftest(quickboot_jar: Path, tmp_dir: Path) -> None:
+    test_dir = tmp_dir / "qb-selftest"
+    test_dir.mkdir(parents=True)
+    dummy_menu = test_dir / "DummyMenu.java"
+    dummy_menu.write_text(
+        "public class DummyMenu {\n"
+        "    public void init() {}\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    dummy_server = test_dir / "DummyServer.java"
+    dummy_server.write_text(
+        "public class DummyServer {\n"
+        "    public boolean saveAllWorlds(boolean a, boolean b, boolean c) { return true; }\n"
+        "    public void stopServer() {}\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    selftest_src = ROOT / "tools" / "quickboot-agent" / "test" / "SelfTest.java"
+    run([
+        "javac", *javac_target_flags(), "-encoding", "UTF-8",
+        "-cp", str(quickboot_jar), "-d", str(test_dir),
+        str(dummy_menu), str(dummy_server), str(selftest_src),
+    ])
+    run([
+        "java", "-cp", os.pathsep.join([str(quickboot_jar), str(test_dir)]),
+        "mcml.agent.SelfTest",
+        str(test_dir / "DummyMenu.class"),
+        str(test_dir / "DummyServer.class"),
+        str(test_dir),
+    ])
+    print("[OK] quickboot SelfTest passed Config + Log.mkdirs + Injection verification")
 
 
 def jar_class_set(jar_path: Path) -> set[str]:
@@ -290,6 +334,7 @@ def main() -> int:
         compare_with_bundled("quickboot.jar", qb_jar, AGENTS_DIR / "quickboot.jar")
         compare_with_bundled("introskip.jar", is_jar, AGENTS_DIR / "introskip.jar")
         run_introskip_selftest(is_jar, tmp_path)
+        run_quickboot_selftest(qb_jar, tmp_path)
 
     print("=== ALL AGENT SOURCE BUILD CHECKS PASSED ===")
     return 0

@@ -20,15 +20,22 @@ ASM_CP="$ASM_CORE:$ASM_TREE:$ASM_COMMONS"
 rm -rf "$OUT"
 mkdir -p "$OUT/classes" "$OUT/tools"
 
+# 兼容 JDK 8 与 JDK 9+（JDK 9+ 使用 --release 8 防止误用高版本标准库 API）
+if javac -version 2>&1 | grep -Eq ' 1\.8\.'; then
+    JAVAC_TARGET="-source 8 -target 8"
+else
+    JAVAC_TARGET="--release 8"
+fi
+
 # 1) 重定位工具（只在构建期用）
-javac -source 8 -target 8 -Xlint:-options -cp "$ASM_CP" -d "$OUT/tools" "$HERE/relocate/Relocate.java"
+javac $JAVAC_TARGET -Xlint:-options -encoding UTF-8 -cp "$ASM_CP" -d "$OUT/tools" "$HERE/relocate/Relocate.java"
 
 # 2) ASM 打进 atlas/introskip/shaded/asm —— 不能占用 org/objectweb/asm，
 #    否则 Forge/Fabric 自带的 ASM 可能被这份顶掉
 java -cp "$OUT/tools:$ASM_CP" Relocate "$ASM_CORE" "$OUT/classes"
 
 # 3) Agent 本身（对重定位后的 ASM 编译）
-javac -source 8 -target 8 -Xlint:-options -cp "$OUT/classes" -d "$OUT/classes" \
+javac $JAVAC_TARGET -Xlint:-options -encoding UTF-8 -cp "$OUT/classes" -d "$OUT/classes" \
       "$HERE/src/atlas/introskip/Agent.java"
 
 cat > "$OUT/MANIFEST.MF" <<'EOF'

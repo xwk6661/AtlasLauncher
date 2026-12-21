@@ -572,15 +572,26 @@ Result<> MapImportTask::writeMetadata()
         }
     }
 
+    // 大厅关联：标题/UUID 要从 HallCache 查（共享缓存），同样留到 UI 线程写
+    m_pendingHallSlug = m_options.hallSlug;
+
+    // 先检查中止并落盘初始 map.json，确认可写后再把用户原压缩包移入地图库，
+    // 避免导入取消或元数据写入失败时原路径压缩包已经被删走。
+    if (m_abortRequested.load())
+        return std::unexpected{ QStringLiteral("导入已取消") };
+
+    QString error;
+    if (!meta.save(instanceRoot(), &error))
+        return std::unexpected{ error };
+
+    if (m_abortRequested.load())
+        return std::unexpected{ QStringLiteral("导入已取消") };
+
     // 把压缩包归入地图库：原路径可能是下载目录 / U 盘，删掉就再也装不回来了
     const QString libraryCopy = MapRepository::importIntoLibrary(m_scan.archivePath);
     if (!libraryCopy.isEmpty()) {
         meta.archive.libraryCopy = libraryCopy;
-        // 归档已经不在原路径上了：之后任何"按 m_archivePath 再打开一次"的读取都改走库副本。
-        // 现在这条路径上已经没有别的读取点，留着是为了下次有人加代码时不会再踩同一个坑。
         m_archivePath = libraryCopy;
-        // 顺手把这次识别到的版本/名字攒起来，回 UI 线程再写库索引。
-        // 索引是进程内共享的（本地库面板也在读），工作线程直接读改写会和它撞车。
         const QString worldName = text::stripFormattingCodes(primary.level.levelName);
         bool hasChinese = false;
         for (const auto ch : worldName) {
@@ -597,14 +608,11 @@ Result<> MapImportTask::writeMetadata()
         m_libraryRegistration.hallSlug = m_options.hallSlug;
         m_libraryRegistration.hallVerified = m_options.hallVerified;
         m_libraryRegistration.variant = m_options.variant;
+
+        QString updateError;
+        if (!meta.save(instanceRoot(), &updateError))
+            return std::unexpected{ updateError };
     }
-
-    // 大厅关联：标题/UUID 要从 HallCache 查（共享缓存），同样留到 UI 线程写
-    m_pendingHallSlug = m_options.hallSlug;
-
-    QString error;
-    if (!meta.save(instanceRoot(), &error))
-        return std::unexpected{ error };
 
     return {};
 }
@@ -703,9 +711,24 @@ Result<> MapImportTask::reinstallWorlds(const QString& instanceRoot, const MapMe
     auto rollbackReplaced = [&replaced]() {
         for (int i = replaced.size() - 1; i >= 0; --i) {
             const auto& rw = replaced.at(i);
-            FS::deletePath(rw.finalDir);
-            if (!rw.oldDir.isEmpty() && QFileInfo::exists(rw.oldDir))
-                FS::move(rw.oldDir, rw.finalDir);
+            const QString failedDir = rw.finalDir + QStringLiteral(".rollback-discard");
+            FS::deletePath(failedDir);
+            bool movedAside = false;
+            if (QFileInfo::exists(rw.finalDir)) {
+                movedAside = FS::move(rw.finalDir, failedDir);
+                if (!movedAside)
+                    FS::deletePath(rw.finalDir);
+            }
+            if (!rw.oldDir.isEmpty() && QFileInfo::exists(rw.oldDir)) {
+                if (!FS::move(rw.oldDir, rw.finalDir)) {
+                    qWarning() << "MapImportTask: 回滚恢复旧存档失败:" << rw.oldDir << "->" << rw.finalDir;
+                    if (movedAside)
+                        FS::move(failedDir, rw.finalDir);
+                    continue;
+                }
+            }
+            if (movedAside)
+                FS::deletePath(failedDir);
         }
         replaced.clear();
     };

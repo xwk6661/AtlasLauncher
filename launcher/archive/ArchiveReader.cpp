@@ -23,6 +23,7 @@
 #include <archive.h>
 #include <archive_entry.h>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QUrl>
 #include <functional>
@@ -37,9 +38,14 @@ QStringList ArchiveReader::getFiles()
     return m_fileNames;
 }
 
-Result<> ArchiveReader::collectFiles(bool onlyFiles)
+Result<> ArchiveReader::collectFiles(bool onlyFiles, int maxEntries)
 {
-    return parse([this, onlyFiles](File* f) {
+    m_fileNames.clear();
+    int seen = 0;
+    return parse([this, onlyFiles, maxEntries, &seen](File* f) -> Result<> {
+        if (maxEntries > 0 && ++seen > maxEntries) {
+            return std::unexpected{ QStringLiteral("Archive exceeds maximum allowed entry count (%1)").arg(maxEntries) };
+        }
         if (!onlyFiles || f->isFile()) {
             m_fileNames << f->filename();
         }
@@ -106,8 +112,14 @@ auto ArchiveReader::goToFile(const QString& filename) -> Result<std::unique_ptr<
     auto* a = f->m_archive.get();
     archive_read_support_format_all(a);
     archive_read_support_filter_all(a);
+#ifdef Q_OS_WIN
     auto fileName = m_archivePath.toStdWString();
-    if (archive_read_open_filename_w(a, fileName.data(), m_blockSize) != ARCHIVE_OK) {
+    const int openRes = archive_read_open_filename_w(a, fileName.data(), m_blockSize);
+#else
+    const QByteArray encodedName = QFile::encodeName(m_archivePath);
+    const int openRes = archive_read_open_filename(a, encodedName.constData(), m_blockSize);
+#endif
+    if (openRes != ARCHIVE_OK) {
         return std::unexpected{ QString("Failed to open archive file %1: %2").arg(m_archivePath, archive_error_string(a)) };
     }
 
@@ -250,7 +262,7 @@ static bool willEscapeRoot(const QDir& root, archive_entry* entry)
     if (!isPathInsideRoot(cleanRoot, cleanLinkTarget)) {
         return true;
     }
-    return hasSymlinkAncestorWithinRoot(cleanRoot, QFileInfo(cleanLinkTarget).path());
+    return hasSymlinkAncestorWithinRoot(cleanRoot, cleanLinkTarget);
 }
 
 Result<> ArchiveReader::File::writeFile(archive* out, const QString& targetFileName, bool notBlock)
@@ -312,8 +324,14 @@ Result<> ArchiveReader::parse(const std::function<Result<bool>(File*)>& doStuff)
     auto* a = f->m_archive.get();
     archive_read_support_format_all(a);
     archive_read_support_filter_all(a);
+#ifdef Q_OS_WIN
     auto fileName = m_archivePath.toStdWString();
-    if (archive_read_open_filename_w(a, fileName.data(), m_blockSize) != ARCHIVE_OK) {
+    const int openRes = archive_read_open_filename_w(a, fileName.data(), m_blockSize);
+#else
+    const QByteArray encodedName = QFile::encodeName(m_archivePath);
+    const int openRes = archive_read_open_filename(a, encodedName.constData(), m_blockSize);
+#endif
+    if (openRes != ARCHIVE_OK) {
         return std::unexpected{ QString("Failed to open archive file %1: %2").arg(m_archivePath, f->error()) };
     }
 

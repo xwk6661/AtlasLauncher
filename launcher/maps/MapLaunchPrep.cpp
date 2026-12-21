@@ -20,6 +20,7 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QFile>
+#include <QLockFile>
 
 #include <algorithm>
 
@@ -500,6 +501,10 @@ QString MapLaunchPrep::resolveExitStatus(const QString& instanceRoot, bool crash
 
 void MapLaunchPrep::recordExit(const QString& instanceRoot, const QString& status, qint64 playedSeconds)
 {
+    QLockFile lock(FS::PathCombine(instanceRoot, MapMeta::fileName() + QStringLiteral(".lock")));
+    lock.setStaleLockTime(10000);
+    lock.tryLock(2000);
+
     QString error;
     auto meta = MapMeta::load(instanceRoot, &error);
     if (!meta.title.isEmpty() || !meta.worlds.isEmpty()) {

@@ -20,6 +20,7 @@
 #include <QHash>
 #include <QList>
 #include <QPixmap>
+#include <QPointer>
 #include <QSet>
 #include <QWidget>
 
@@ -205,7 +206,7 @@ class MapHallPage : public QWidget, public BasePage {
     QString m_reviewMapUuid;
     bool m_reviewsLoading = false;
     /// 名字是异步补的：uuid → 那条评论里的名字 label
-    QHash<QString, QLabel*> m_reviewNameLabels;
+    QHash<QString, QList<QPointer<QLabel>>> m_reviewNameLabels;
 
     QList<HallItem> m_items;
     QHash<QString, HallDetail> m_details;

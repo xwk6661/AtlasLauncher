@@ -182,12 +182,25 @@ QStringList MapLibrary::archiveSuffixes()
 
 namespace {
 
+static bool isSafeLibraryLeaf(const QString& file)
+{
+    if (file.isEmpty() || file == QLatin1String(".") || file == QLatin1String(".."))
+        return false;
+    if (file.contains(QLatin1Char('/')) || file.contains(QLatin1Char('\\')) ||
+        file.contains(QLatin1Char(':')) || file.contains(QLatin1Char('\0')))
+        return false;
+    return QFileInfo(file).fileName() == file;
+}
+
 /// 索引里的一条 → 内存条目
 LibraryItem itemFromJson(const QJsonObject& object, const QString& dir)
 {
     LibraryItem item;
-    item.file = object.value("file").toString();
-    item.path = FS::PathCombine(dir, item.file);
+    const QString rawFile = object.value("file").toString();
+    if (isSafeLibraryLeaf(rawFile)) {
+        item.file = rawFile;
+        item.path = FS::PathCombine(dir, item.file);
+    }
     item.category = object.value("category").toString().trimmed().toLower();
     if (item.category.isEmpty())
         item.category = QStringLiteral("other");
