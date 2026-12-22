@@ -610,9 +610,9 @@ bool MapVersionDetector::isLaunchableVersion(const QString& version)
         return true;
     if (DataVersionTable::instance().isKnownVersion(trimmed))
         return true;
-    static const QRegularExpression snapshotPattern(QStringLiteral("^\d{2}w\d{2}[a-z]$"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression snapshotPattern(QStringLiteral("^\\d{2}w\\d{2}[a-z]$"), QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression prereleasePattern(
-        QStringLiteral("^\d{1,2}\.\d{1,2}(?:\.\d{1,2})?-(?:pre-?\d+|rc-?\d+|snapshot-?\d+)$"),
+        QStringLiteral("^\\d{1,2}\\.\\d{1,2}(?:\\.\\d{1,2})?-(?:pre-?\\d+|rc-?\\d+|snapshot-?\\d+)$"),
         QRegularExpression::CaseInsensitiveOption);
     return snapshotPattern.match(trimmed).hasMatch() || prereleasePattern.match(trimmed).hasMatch();
 }
