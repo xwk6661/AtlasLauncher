@@ -25,9 +25,11 @@
 #include <QPointer>
 #include <QSet>
 
+#include <functional>
 #include <list>
 #include <QString>
 #include <QStringList>
+#include <QUrl>
 
 class QNetworkAccessManager;
 class QNetworkReply;
@@ -86,7 +88,7 @@ class MapCoverLoader : public QObject {
     QString cacheDir() const;
 
     /// 直连用的网络管理器（默认自建一个；大厅会把它换成按代理设置解析过的那个）
-    void setNetwork(QNetworkAccessManager* nam);
+    void setNetwork(QNetworkAccessManager* nam, std::function<void()> prepareProxy = {});
 
     /// 跟随设置项 MapHallTransport：auto / network / browser
     void setTransportMode(const QString& mode);
@@ -115,6 +117,7 @@ class MapCoverLoader : public QObject {
     void schedule();
     void dispatch();
     void tryDirect();
+    void startDirectRequest(const QString& originalUrl, const QUrl& currentUrl, int redirectsRemaining);
     void startBrowser();
     void finishBatch();
     /**
@@ -141,6 +144,7 @@ class MapCoverLoader : public QObject {
 
     QPointer<QNetworkAccessManager> m_nam;
     bool m_ownNam = false;
+    std::function<void()> m_prepareProxy;
     /// 外部 NAM 析构时自动收尾（换网络管理器 / 大厅页面关闭都会走到）
     QMetaObject::Connection m_namGuard;
     QString m_cacheDir;

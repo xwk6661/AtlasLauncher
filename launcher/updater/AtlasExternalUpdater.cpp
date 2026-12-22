@@ -25,6 +25,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QMessageBox>
+#include <QPointer>
 #include <QProcess>
 #include <QProgressDialog>
 #include <QSettings>
@@ -50,6 +51,7 @@ class AtlasExternalUpdater::Private {
     std::unique_ptr<QSettings> settings;
 
     QWidget* parent{};
+    QPointer<QProcess> activeCheck;
 };
 
 AtlasExternalUpdater::AtlasExternalUpdater(QWidget* parent, const QString& appDir, const QString& dataDir)
@@ -95,23 +97,29 @@ void AtlasExternalUpdater::checkForUpdates()
 
 void AtlasExternalUpdater::checkForUpdates(bool triggeredByUser) const
 {
-    QProgressDialog progress(tr("Checking for updates..."), "", 0, 0, priv->parent);
-    progress.setMinimumDuration(0); // Appear immediately without waiting
-    progress.setCancelButton(nullptr);
-    progress.adjustSize();
-    if (triggeredByUser) {
-        progress.show();
-    }
-    QCoreApplication::processEvents();
+    if (priv->activeCheck != nullptr && priv->activeCheck->state() != QProcess::NotRunning)
+        return;
 
-    QProcess proc;
+    QPointer<QProgressDialog> progress;
+    if (triggeredByUser) {
+        progress = new QProgressDialog(tr("Checking for updates..."), "", 0, 0, priv->parent);
+        progress->setAttribute(Qt::WA_DeleteOnClose, true);
+        progress->setMinimumDuration(0);
+        progress->setCancelButton(nullptr);
+        progress->adjustSize();
+        progress->show();
+    }
+
+    auto* proc = new QProcess(const_cast<AtlasExternalUpdater*>(this));
+    priv->activeCheck = proc;
+
     auto exeName = QStringLiteral("%1_updater").arg(BuildConfig.LAUNCHER_APP_BINARY_NAME);
 #ifdef Q_OS_WIN32
     exeName.append(".exe");
 
     auto env = QProcessEnvironment::systemEnvironment();
     env.insert("__COMPAT_LAYER", "RUNASINVOKER");
-    proc.setProcessEnvironment(env);
+    proc->setProcessEnvironment(env);
 #else
     exeName = QString("bin/%1").arg(exeName);
 #endif
@@ -121,68 +129,100 @@ void AtlasExternalUpdater::checkForUpdates(bool triggeredByUser) const
         args.append("--pre-release");
     }
 
-    proc.start(priv->appDir.absoluteFilePath(exeName), args);
-    if (auto resultStart = proc.waitForStarted(5000); !resultStart) {
-        auto err = proc.error();
-        qDebug() << "Failed to start updater after 5 seconds."
-                 << "reason:" << err << proc.errorString();
-        auto msgBox =
-            QMessageBox(QMessageBox::Information, tr("Update Check Failed"),
-                        tr("Failed to start after 5 seconds\nReason: %1.").arg(proc.errorString()), QMessageBox::Ok, priv->parent);
-        msgBox.setMinimumWidth(460);
-        msgBox.adjustSize();
-        msgBox.exec();
+    auto* startTimer = new QTimer(proc);
+    startTimer->setSingleShot(true);
+    auto* finishTimer = new QTimer(proc);
+    finishTimer->setSingleShot(true);
+    auto handled = std::make_shared<bool>(false);
+
+    auto recordAndCleanup = [this, proc, progress, startTimer, finishTimer]() {
+        startTimer->stop();
+        finishTimer->stop();
+        if (progress)
+            progress->close();
+        if (priv->activeCheck == proc)
+            priv->activeCheck = nullptr;
         priv->lastCheck = QDateTime::currentDateTime();
         priv->settings->setValue("last_check", priv->lastCheck.toString(Qt::ISODate));
         priv->settings->sync();
         resetAutoCheckTimer();
-        return;
-    }
-    QCoreApplication::processEvents();
+        proc->deleteLater();
+    };
 
-    if (auto resultFinished = proc.waitForFinished(60000); !resultFinished) {
-        proc.kill();
-        auto err = proc.error();
-        auto output = proc.readAll();
-        qDebug() << "Updater failed to close after 60 seconds."
-                 << "reason:" << err << proc.errorString();
+    connect(startTimer, &QTimer::timeout, this, [this, proc, handled, recordAndCleanup]() {
+        if (*handled)
+            return;
+        *handled = true;
+        proc->kill();
+        qDebug() << "Failed to start updater after 5 seconds."
+                 << "reason:" << proc->error() << proc->errorString();
         auto msgBox =
             QMessageBox(QMessageBox::Information, tr("Update Check Failed"),
-                        tr("Updater failed to close 60 seconds\nReason: %1.").arg(proc.errorString()), QMessageBox::Ok, priv->parent);
+                        tr("Failed to start after 5 seconds\nReason: %1.").arg(proc->errorString()), QMessageBox::Ok, priv->parent);
+        msgBox.setMinimumWidth(460);
+        msgBox.adjustSize();
+        msgBox.exec();
+        recordAndCleanup();
+    });
+
+    connect(finishTimer, &QTimer::timeout, this, [this, proc, handled, recordAndCleanup]() {
+        if (*handled)
+            return;
+        *handled = true;
+        proc->kill();
+        auto output = proc->readAll();
+        qDebug() << "Updater failed to close after 60 seconds."
+                 << "reason:" << proc->error() << proc->errorString();
+        auto msgBox =
+            QMessageBox(QMessageBox::Information, tr("Update Check Failed"),
+                        tr("Updater failed to close 60 seconds\nReason: %1.").arg(proc->errorString()), QMessageBox::Ok, priv->parent);
         msgBox.setDetailedText(output);
         msgBox.setMinimumWidth(460);
         msgBox.adjustSize();
         msgBox.exec();
-        priv->lastCheck = QDateTime::currentDateTime();
-        priv->settings->setValue("last_check", priv->lastCheck.toString(Qt::ISODate));
-        priv->settings->sync();
-        resetAutoCheckTimer();
-        return;
-    }
+        recordAndCleanup();
+    });
 
-    auto exitCode = proc.exitCode();
+    connect(proc, &QProcess::started, this, [startTimer, finishTimer]() {
+        startTimer->stop();
+        finishTimer->start(60000);
+    });
 
-    auto stdOutput = proc.readAllStandardOutput();
-    auto stdError = proc.readAllStandardError();
+    connect(proc, &QProcess::errorOccurred, this, [this, proc, handled, recordAndCleanup](QProcess::ProcessError err) {
+        if (*handled || err != QProcess::FailedToStart)
+            return;
+        *handled = true;
+        qDebug() << "Failed to start updater."
+                 << "reason:" << err << proc->errorString();
+        auto msgBox =
+            QMessageBox(QMessageBox::Information, tr("Update Check Failed"),
+                        tr("Failed to start after 5 seconds\nReason: %1.").arg(proc->errorString()), QMessageBox::Ok, priv->parent);
+        msgBox.setMinimumWidth(460);
+        msgBox.adjustSize();
+        msgBox.exec();
+        recordAndCleanup();
+    });
 
-    progress.cancel();
-    QCoreApplication::processEvents();
+    connect(proc, &QProcess::finished, this, [this, proc, triggeredByUser, handled, recordAndCleanup](int exitCode, QProcess::ExitStatus) {
+        if (*handled)
+            return;
+        *handled = true;
+        auto stdOutput = proc->readAllStandardOutput();
+        auto stdError = proc->readAllStandardError();
+        recordAndCleanup();
 
-    switch (exitCode) {
-        case 0:
-            // no update available
-            if (triggeredByUser) {
-                qDebug() << "No update available";
-                auto msgBox = QMessageBox(QMessageBox::Information, tr("No Update Available"), tr("You are running the latest version."),
-                                          QMessageBox::Ok, priv->parent);
-                msgBox.setMinimumWidth(460);
-                msgBox.adjustSize();
-                msgBox.exec();
-            }
-            break;
-        case 1:
-            // there was an error
-            {
+        switch (exitCode) {
+            case 0:
+                if (triggeredByUser) {
+                    qDebug() << "No update available";
+                    auto msgBox = QMessageBox(QMessageBox::Information, tr("No Update Available"),
+                                              tr("You are running the latest version."), QMessageBox::Ok, priv->parent);
+                    msgBox.setMinimumWidth(460);
+                    msgBox.adjustSize();
+                    msgBox.exec();
+                }
+                break;
+            case 1: {
                 qDebug() << "Updater subprocess error" << qPrintable(stdError);
                 auto msgBox = QMessageBox(QMessageBox::Warning, tr("Update Check Error"),
                                           tr("There was an error running the update check."), QMessageBox::Ok, priv->parent);
@@ -190,11 +230,9 @@ void AtlasExternalUpdater::checkForUpdates(bool triggeredByUser) const
                 msgBox.setMinimumWidth(460);
                 msgBox.adjustSize();
                 msgBox.exec();
+                break;
             }
-            break;
-        case 100:
-            // update available
-            {
+            case 100: {
                 auto [firstLine, remainder1] = StringUtils::splitFirst(stdOutput, '\n');
                 auto [secondLine, remainder2] = StringUtils::splitFirst(remainder1, '\n');
                 auto [thirdLine, releaseNotes] = StringUtils::splitFirst(remainder2, '\n');
@@ -205,11 +243,9 @@ void AtlasExternalUpdater::checkForUpdates(bool triggeredByUser) const
                 qDebug() << "Update release notes:" << releaseNotes;
 
                 offerUpdate(versionName, versionTag, releaseNotes, triggeredByUser);
+                break;
             }
-            break;
-        default:
-            // unknown error code
-            {
+            default: {
                 qDebug() << "Updater exited with unknown code" << exitCode;
                 auto msgBox = QMessageBox(QMessageBox::Information, tr("Unknown Update Error"),
                                           tr("The updater exited with an unknown condition.\nExit Code: %1").arg(QString::number(exitCode)),
@@ -219,12 +255,13 @@ void AtlasExternalUpdater::checkForUpdates(bool triggeredByUser) const
                 msgBox.setMinimumWidth(460);
                 msgBox.adjustSize();
                 msgBox.exec();
+                break;
             }
-    }
-    priv->lastCheck = QDateTime::currentDateTime();
-    priv->settings->setValue("last_check", priv->lastCheck.toString(Qt::ISODate));
-    priv->settings->sync();
-    resetAutoCheckTimer();
+        }
+    });
+
+    startTimer->start(5000);
+    proc->start(priv->appDir.absoluteFilePath(exeName), args);
 }
 
 bool AtlasExternalUpdater::getAutomaticallyChecksForUpdates()

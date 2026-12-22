@@ -182,17 +182,21 @@ int DataVersionTable::javaMajorFor(const QString& mcVersion)
 {
     const QString base = releaseBaseOf(mcVersion);
     if (!base.isEmpty()) {
-        // 官方口径：1.17 仍是 Java 16（1.18 才升到 17），别按文档里那条"1.17 -> 17"写
+        // 官方口径：1.17 仍是 Java 16（1.18 才升到 17），26.1 起要求 Java 25
         if (compareRelease(base, QStringLiteral("1.16.5")) <= 0)
             return 8;
         if (compareRelease(base, QStringLiteral("1.17.1")) <= 0)
             return 16;
         if (compareRelease(base, QStringLiteral("1.20.4")) <= 0)
             return 17;
+        if (const auto parsed = parseReleaseKey(base); parsed && (*parsed)[0] >= 26)
+            return 25;
         return 21;
     }
     if (const auto wk = parseWeeklySnapshot(mcVersion)) {
         const auto [year, week] = *wk;
+        if (year >= 26)
+            return 25;
         if (year > 24 || (year == 24 && week >= 14))
             return 21;  // 24w14a (1.20.5) 起要求 Java 21
         if (year > 21 || (year == 21 && week >= 37))
@@ -221,9 +225,13 @@ QString DataVersionTable::nearestReleaseAtOrBelow(const QString& id) const
     if (m_releases.contains(id))
         return id;
 
+    const QString target = releaseBaseOf(id);
+    if (target.isEmpty())
+        return {};
+
     QString best;
     for (const auto& release : m_releases) {
-        if (compareRelease(release, id) > 0)
+        if (compareRelease(release, target) > 0)
             continue;
         if (best.isEmpty() || compareRelease(release, best) > 0)
             best = release;

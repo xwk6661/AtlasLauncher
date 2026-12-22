@@ -170,11 +170,11 @@ JavaRequirement requirementForVersion(const QString& mcVersion)
         return requirement;
     }
     if (version.major != 1) {
-        // 26.x 起换了版本写法（26.1、26.2…），运行环境沿用 Java 21。
+        // 26.x 起换了版本写法（26.1、26.2…），官方运行环境升级为 Java 25。
         // 认不出的年份写法则继续不猜 —— 这里只认"数字.数字"且主版本 ≥ 26 的形态。
         if (version.major >= 26) {
-            requirement.majors = { 21 };
-            requirement.reason = QStringLiteral("%1 沿用 Java 21（26.x 起的运行环境）").arg(mcVersion);
+            requirement.majors = { 25 };
+            requirement.reason = QStringLiteral("%1 要求 Java 25（26.x 起的运行环境）").arg(mcVersion);
             return requirement;
         }
         requirement.reason = QStringLiteral("%1 不在 Java 对照表里，不猜").arg(mcVersion);

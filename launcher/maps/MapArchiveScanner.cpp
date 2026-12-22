@@ -517,10 +517,19 @@ void deepCheckResourcePacks(ScanContext& ctx)
         return;
 
     int checked = 0;
-    for (int i = 0; i < ctx.result.resources.size() && checked < ctx.options.maxDeepChecks; ++i) {
+    for (int i = 0; i < ctx.result.resources.size(); ++i) {
         auto& resource = ctx.result.resources[i];
-        if (resource.kind != ScannedResource::Kind::ResourcePack || resource.size > ctx.options.maxDeepCheckSize)
+        if (resource.kind != ScannedResource::Kind::ResourcePack)
             continue;
+        if (resource.size > ctx.options.maxDeepCheckSize || checked >= ctx.options.maxDeepChecks) {
+            // 未能深检 pack.mcmeta 时，仅保留文件名明确带材质包关键词的候选；
+            // 普通命名的根目录/同级大 zip（如 backup.zip）不得放行为材质包。
+            if (!hasResourceNameHint(resource.entryPath.toLower())) {
+                ctx.result.resources.removeAt(i);
+                --i;
+            }
+            continue;
+        }
         ++checked;
         if (verifyResourcePack(ctx.result.archivePath, resource.entryPath, ctx.options.maxDeepCheckSize) == false) {
             ctx.result.resources.removeAt(i);

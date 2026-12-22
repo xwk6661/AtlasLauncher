@@ -466,6 +466,8 @@ VersionGuess detectFromMentions(const MapDetectInput& input, const QList<Mention
     const VersionRange range = impliedRange(input.layout);
     QList<Mention> plausible;
     for (const auto& mention : mentions) {
+        if (!DataVersionTable::parseReleaseKey(mention.version))
+            continue;
         if (DataVersionTable::compareRelease(mention.version, range.min) >= 0 &&
             DataVersionTable::compareRelease(mention.version, range.max) <= 0) {
             plausible.append(mention);

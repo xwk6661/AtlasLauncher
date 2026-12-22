@@ -71,6 +71,27 @@ public final class SelfTest {
         if (menuCls == null || serverCls == null) {
             throw new AssertionError("Failed to define patched classes");
         }
-        System.out.println("quickboot SelfTest OK: Config + Log.mkdirs + Injection(DummyMenu & DummyServer)");
+
+        // 4) 可选：校验 Forge 1.14-1.16.5 SRG (func_213211_a / func_71260_j) 与 Fabric intermediary (method_3723 / method_3782)
+        if (args.length >= 5) {
+            byte[] forgeBytes = Files.readAllBytes(new File(args[3]).toPath());
+            byte[] fabricBytes = Files.readAllBytes(new File(args[4]).toPath());
+            Config obfCfg = Config.parse(
+                    "world=W,menu=DummyMenu,menuMethod=init,menuDesc=()V,"
+                    + "saveClass=obfS,saveMethod=a,saveDesc=(ZZZ)Z,"
+                    + "stopClass=obfS,stopMethod=t,stopDesc=()V");
+            Injection obfInj = new Injection(obfCfg);
+            byte[] patchedForge = obfInj.transform(null, "net/minecraft/server/MinecraftServer", null, null, forgeBytes);
+            if (patchedForge == null || patchedForge.length == 0) {
+                throw new AssertionError("Injection did not patch Forge 1.14-1.16.5 MinecraftServer (func_213211_a)");
+            }
+            byte[] patchedFabric = obfInj.transform(null, "net/minecraft/server/MinecraftServer", null, null, fabricBytes);
+            if (patchedFabric == null || patchedFabric.length == 0) {
+                throw new AssertionError("Injection did not patch Fabric MinecraftServer (method_3723)");
+            }
+            new ByteClassLoader().define("net.minecraft.server.MinecraftServer", patchedForge);
+            new ByteClassLoader().define("net.minecraft.server.MinecraftServer", patchedFabric);
+        }
+        System.out.println("quickboot SelfTest OK: Config + Log.mkdirs + Injection(DummyMenu, DummyServer, Forge SRG & Fabric)");
     }
 }

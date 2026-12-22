@@ -61,9 +61,9 @@ class JavaRecommendTest : public QObject {
 
     void version26UsesJava21()
     {
-        // 26.x 换了版本写法，运行环境沿用 Java 21
-        QCOMPARE(maps::requirementForVersion(QStringLiteral("26.1")).majors, QList<int>{ 21 });
-        QCOMPARE(maps::requirementForVersion(QStringLiteral("26.2")).majors, QList<int>{ 21 });
+        // 26.x 起官方运行环境升级为 Java 25
+        QCOMPARE(maps::requirementForVersion(QStringLiteral("26.1")).majors, QList<int>{ 25 });
+        QCOMPARE(maps::requirementForVersion(QStringLiteral("26.2")).majors, QList<int>{ 25 });
     }
 
     void unknownVersionStaysUnknown()

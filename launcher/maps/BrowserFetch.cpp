@@ -443,27 +443,28 @@ const HEADERS = %2;
 const MAX = 3;
 let tries = 0;
 function finish(o) { document.getElementById('bf').textContent = JSON.stringify(o); }
-function go() {
+async function go() {
   tries++;
-  const x = new XMLHttpRequest();
-  x.open('GET', URL);
-  for (const [k, v] of Object.entries(HEADERS)) { x.setRequestHeader(k, v); }
-  x.timeout = 20000;
-  x.onload = function () {
-    const body = x.responseText || '';
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20000);
+  try {
+    // redirect: 'manual' 防止无头浏览器在校验前自动跟随 3xx 跳转到内网/回环地址
+    const res = await fetch(URL, { method: 'GET', headers: HEADERS, redirect: 'manual', signal: ctrl.signal });
+    clearTimeout(timer);
+    if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+      return finish({ ok: false, status: res.status || 302, redirected: true, tries: tries, finalUrl: res.url || URL, body: '' });
+    }
+    const body = await res.text();
     const enc = btoa(unescape(encodeURIComponent(body)));
-    const finalUrl = x.responseURL || '';
-    if (x.status >= 200 && x.status < 300) return finish({ ok: true, status: x.status, tries: tries, finalUrl: finalUrl, body: enc });
+    const finalUrl = res.url || '';
+    if (res.status >= 200 && res.status < 300) return finish({ ok: true, status: res.status, tries: tries, finalUrl: finalUrl, body: enc });
     // 4xx 是"路通了但请求不对"（鉴权/参数），重试没有意义
-    if (x.status >= 400 && x.status < 500) return finish({ ok: false, status: x.status, tries: tries, finalUrl: finalUrl, body: enc });
-    retry();
-  };
-  x.onerror = x.ontimeout = retry;
-  function retry() {
-    if (tries < MAX) { setTimeout(go, 300 * tries); return; }
-    finish({ ok: false, status: 0, tries: tries, body: '' });
+    if (res.status >= 400 && res.status < 500) return finish({ ok: false, status: res.status, tries: tries, finalUrl: finalUrl, body: enc });
+  } catch (_) {
+    clearTimeout(timer);
   }
-  x.send();
+  if (tries < MAX) { setTimeout(go, 300 * tries); return; }
+  finish({ ok: false, status: 0, tries: tries, body: '' });
 }
 go();
 </script></body></html>)")
@@ -540,7 +541,8 @@ go();
             const auto body = QByteArray::fromBase64(object.value(QStringLiteral("body")).toString().toLatin1());
 
             const QString finalUrlStr = object.value(QStringLiteral("finalUrl")).toString().trimmed();
-            if (!finalUrlStr.isEmpty() && !isSafeExternalHttpUrl(QUrl(finalUrlStr))) {
+            if (object.value(QStringLiteral("redirected")).toBool() ||
+                (!finalUrlStr.isEmpty() && !isSafeExternalHttpUrl(QUrl(finalUrlStr)))) {
                 emit finished(false, {}, tr("拒绝不安全的重定向目标：%1").arg(finalUrlStr));
                 return;
             }
