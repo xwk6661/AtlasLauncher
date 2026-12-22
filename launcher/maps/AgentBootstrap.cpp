@@ -352,7 +352,7 @@ std::optional<IntroSkipRule> AgentBootstrap::introSkipRule(const QString& mcVers
         const int major = mcVersion.section(QLatin1Char('.'), 0, 0).toInt(&okMajor);
         if (okMajor && major >= 26) {
             rule.className = QStringLiteral("net/minecraft/client/gui/screens/worldselection/WorldOpenFlows");
-            rule.method = QStringLiteral("confirmWorldCreation");
+            rule.method = QStringLiteral("askForBackup");
             rule.descriptor = QStringLiteral(
                 "(Lnet/minecraft/world/level/storage/LevelStorageSource$LevelStorageAccess;ZLjava/lang/Runnable;Ljava/lang/Runnable;)V");
             rule.loadLevelSlot = 3;
@@ -588,7 +588,8 @@ Result<> AgentBootstrap::injectAgent(MinecraftInstance* instance, const QString&
     return {};
 }
 
-Result<> AgentBootstrap::injectIntroSkip(MinecraftInstance* instance, const IntroSkipRule& rule, const QString& logPath)
+Result<> AgentBootstrap::injectIntroSkip(MinecraftInstance* instance, const IntroSkipRule& rule, const QString& logPath,
+                                         const QString& worldDir)
 {
     if (instance == nullptr)
         return std::unexpected{ QStringLiteral("实例为空，无法注入 Agent") };
@@ -611,6 +612,8 @@ Result<> AgentBootstrap::injectIntroSkip(MinecraftInstance* instance, const Intr
         args += QStringLiteral(",defer=1");
     if (!logPath.isEmpty())
         args += QStringLiteral(",log=%1").arg(escapeValue(jvmSafeFilePath(logPath)));
+    if (!worldDir.isEmpty())
+        args += QStringLiteral(",worldDir=%1").arg(escapeValue(jvmSafeFilePath(worldDir)));
 
     setMapAgent(instance, introJarPath, args);
     return {};

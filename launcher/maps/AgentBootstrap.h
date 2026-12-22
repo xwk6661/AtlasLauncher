@@ -159,7 +159,7 @@ class AgentBootstrap : public QObject {
     static Result<> injectAgent(MinecraftInstance* instance, const QString& agentArgs);
 
     /// 1.20+：注入 introskip agent（把确认页那道闸门改成直接加载世界）
-    static Result<> injectIntroSkip(MinecraftInstance* instance, const IntroSkipRule& rule, const QString& logPath);
+    static Result<> injectIntroSkip(MinecraftInstance* instance, const IntroSkipRule& rule, const QString& logPath, const QString& worldDir = {});
 
     /// 把上一次注入的 introskip 摘掉（关掉设置项后不能让它继续生效）
     static Result<> clearIntroSkip(MinecraftInstance* instance);

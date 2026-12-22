@@ -36,6 +36,7 @@
 #include <QAction>
 #include <QNetworkReply>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -201,7 +202,7 @@ MapHallPage::MapHallPage(NewInstanceDialog* dialog, QWidget* parent) : QWidget(p
      * Chromium 的 ECH 能过），成功一次之后同类主机都直接走浏览器 + 磁盘缓存。
      */
     auto* covers = MapCoverLoader::instance();
-    covers->setNetwork(m_api->network());
+    covers->setNetwork(m_api->network(), [api = QPointer<HallAPI>(m_api)] { if (api) api->ensureProxyApplied(); });
     covers->setTransportMode(APPLICATION->settings()->get("MapHallTransport").toString());
     connect(covers, &MapCoverLoader::coverReady, this, [this](const QString& url, const QImage& image) {
         if (!m_coverPending.contains(url))

@@ -647,7 +647,8 @@ void HallAPI::reviews(const QString& mapUuid, int limit, int offset)
      */
     if (m_snapshot.isValid()) {
         const auto rows = m_reviewRowsByMap.value(mapUuid);
-        const bool capped = m_snapshot.reviewRows.size() >= 1000;
+        constexpr int kSyncPaginationCap = 20000;
+        const bool capped = m_snapshot.reviewRows.size() >= kSyncPaginationCap;
         if (!rows.isEmpty() || !capped) {
             QList<HallReview> page;
             for (int i = clampedOffset; i < rows.size() && page.size() < lim; ++i)
@@ -754,7 +755,8 @@ void HallAPI::userNames(const QStringList& uuids)
                 names.insert(uuid, name);
         }
         // 全都查到了，或者 users 表本来就没拉满（说明确实没这个人）→ 不联网
-        if (names.size() == uuids.size() || m_snapshot.userRows.size() < 3000) {
+        constexpr int kSyncPaginationCap = 20000;
+        if (names.size() == uuids.size() || m_snapshot.userRows.size() < kSyncPaginationCap) {
             QMetaObject::invokeMethod(this, [this, names] { emit userNamesDone(names); }, Qt::QueuedConnection);
             return;
         }

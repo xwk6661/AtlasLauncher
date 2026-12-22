@@ -274,12 +274,15 @@ void MapCoverLoader::setCacheDir(const QString& dir)
     QDir().mkpath(m_cacheDir);
 }
 
-void MapCoverLoader::setNetwork(QNetworkAccessManager* nam)
+void MapCoverLoader::setNetwork(QNetworkAccessManager* nam, std::function<void()> prepareProxy)
 {
     if (nam == nullptr)
         return;
-    if (m_nam == nam)
+    if (m_nam == nam) {
+        if (prepareProxy)
+            m_prepareProxy = std::move(prepareProxy);
         return;
+    }
     // 换 NAM 之前把在途的工作收干净：旧 NAM 析构时 reply 不会发 finished，
     // m_pendingReplies 归不了零 → m_busy 永远 true → 封面从此不再加载
     cancelInFlight();
@@ -291,6 +294,7 @@ void MapCoverLoader::setNetwork(QNetworkAccessManager* nam)
         m_nam->deleteLater();
     m_nam = nam;
     m_ownNam = false;
+    m_prepareProxy = std::move(prepareProxy);
 }
 
 void MapCoverLoader::cancelInFlight()
@@ -560,6 +564,14 @@ void MapCoverLoader::tryDirect()
         // 外部给的网络管理器被页面带走了：退回到自己的那个
         m_nam = new QNetworkAccessManager(this);
         m_ownNam = true;
+        m_prepareProxy = {};
+    }
+
+    if (m_prepareProxy) {
+        m_prepareProxy();
+    } else if (m_ownNam && !m_directQueue.isEmpty()) {
+        const QString targetHost = QUrl(m_directQueue.first()).host();
+        m_nam->setProxy(resolveHallProxy(targetHost).proxy);
     }
 
     m_pendingReplies = m_directQueue.size();
@@ -571,66 +583,91 @@ void MapCoverLoader::tryDirect()
             --m_pendingReplies;
             continue;
         }
-        QNetworkRequest request{ parsed };
-        request.setRawHeader("User-Agent",
-                             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
-                             "Chrome/156.0.0.0 Safari/537.36");
-        request.setRawHeader("Referer", "https://www.ctmmaps.com/");
-        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-        request.setTransferTimeout(DIRECT_TIMEOUT_MS);
+        startDirectRequest(url, parsed, 5);
+    }
+    if (m_pendingReplies <= 0)
+        finishBatch();
+}
 
-        auto* reply = m_nam->get(request);
-        m_directReplies.append(reply);
-        connect(reply, &QNetworkReply::finished, this, [this, reply, url] {
-            const auto body = reply->readAll();
-            const auto error = reply->error();
-            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            m_directReplies.removeAll(reply);
-            reply->deleteLater();
+void MapCoverLoader::startDirectRequest(const QString& originalUrl, const QUrl& currentUrl, int redirectsRemaining)
+{
+    QNetworkRequest request{ currentUrl };
+    request.setRawHeader("User-Agent",
+                         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                         "Chrome/156.0.0.0 Safari/537.36");
+    request.setRawHeader("Referer", "https://www.ctmmaps.com/");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setTransferTimeout(DIRECT_TIMEOUT_MS);
 
-            QImage image;
-            if (error == QNetworkReply::NoError)
-                image.loadFromData(body);
+    auto* reply = m_nam->get(request);
+    m_directReplies.append(reply);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, originalUrl, currentUrl, redirectsRemaining] {
+        const auto body = reply->readAll();
+        const auto error = reply->error();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QUrl redirectAttr = reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl();
+        m_directReplies.removeAll(reply);
+        reply->deleteLater();
 
-            if (!image.isNull()) {
-                // 直连成功 → 这条线路对这个主机是通的，后面同类请求不必再开浏览器
-                setHostMode(QUrl(url).host(), HostMode::Direct);
-                // 复用已解码的 QImage，避免主线程重复 loadFromData
-                acceptDecodedImage(url, std::move(image), body, false);
-            } else if (status == 404 || status == 410) {
-                // 图片资源本身不存在：说明主机直连是通的，不降级整站到浏览器，也不重试
-                setHostMode(QUrl(url).host(), HostMode::Direct);
-                failUrl(url, tr("封面不存在（HTTP %1）").arg(status));
-            } else {
-                // 仅在 403/CF 阻断或连接/TLS 层错误时切整站为浏览器模式，避免单次 5xx/瞬断永久降级
-                const bool likelyBlocked = (status == 403 || (status >= 520 && status <= 526) ||
-                                            error == QNetworkReply::SslHandshakeFailedError ||
-                                            error == QNetworkReply::ConnectionRefusedError ||
-                                            error == QNetworkReply::RemoteHostClosedError);
-                if (likelyBlocked)
-                    setHostMode(QUrl(url).host(), HostMode::Browser);
-                if (m_transport == QLatin1String("network")) {
-                    failUrl(url, tr("网络通道取图失败"));
-                } else if (hostTripped(QUrl(url).host())) {
-                    // 浏览器通道对这个主机已熔断：直连失败后也别再起浏览器
-                    failUrl(url, tr("该图床连续拒绝封面请求（403），本会话暂时跳过"));
-                } else {
-                    // 换浏览器通道再试：SNI 阻断只有 Chromium 的 ECH 能过
-                    if (!m_browserQueue.contains(url))
-                        m_browserQueue.append(url);
-                }
+        if (status >= 300 && status < 400 && !redirectAttr.isEmpty()) {
+            const QUrl target = currentUrl.resolved(redirectAttr);
+            const bool httpsDowngrade =
+                currentUrl.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) == 0 &&
+                target.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) != 0;
+            if (redirectsRemaining > 0 && !httpsDowngrade && BrowserFetch::isSafeExternalHttpUrl(target)) {
+                startDirectRequest(originalUrl, target, redirectsRemaining - 1);
+                return;
             }
-
+            failUrl(originalUrl, tr("已拦截不安全的封面地址"));
             if (--m_pendingReplies > 0)
                 return;
             if (m_browserQueue.isEmpty())
                 finishBatch();
             else
                 startBrowser();
-        });
-    }
-    if (m_pendingReplies <= 0)
-        finishBatch();
+            return;
+        }
+
+        QImage image;
+        if (error == QNetworkReply::NoError)
+            image.loadFromData(body);
+
+        if (!image.isNull()) {
+            // 直连成功 → 这条线路对这个主机是通的，后面同类请求不必再开浏览器
+            setHostMode(QUrl(originalUrl).host(), HostMode::Direct);
+            // 复用已解码的 QImage，避免主线程重复 loadFromData
+            acceptDecodedImage(originalUrl, std::move(image), body, false);
+        } else if (status == 404 || status == 410) {
+            // 图片资源本身不存在：说明主机直连是通的，不降级整站到浏览器，也不重试
+            setHostMode(QUrl(originalUrl).host(), HostMode::Direct);
+            failUrl(originalUrl, tr("封面不存在（HTTP %1）").arg(status));
+        } else {
+            // 仅在 403/CF 阻断或连接/TLS 层错误时切整站为浏览器模式，避免单次 5xx/瞬断永久降级
+            const bool likelyBlocked = (status == 403 || (status >= 520 && status <= 526) ||
+                                        error == QNetworkReply::SslHandshakeFailedError ||
+                                        error == QNetworkReply::ConnectionRefusedError ||
+                                        error == QNetworkReply::RemoteHostClosedError);
+            if (likelyBlocked)
+                setHostMode(QUrl(originalUrl).host(), HostMode::Browser);
+            if (m_transport == QLatin1String("network")) {
+                failUrl(originalUrl, tr("网络通道取图失败"));
+            } else if (hostTripped(QUrl(originalUrl).host())) {
+                // 浏览器通道对这个主机已熔断：直连失败后也别再起浏览器
+                failUrl(originalUrl, tr("该图床连续拒绝封面请求（403），本会话暂时跳过"));
+            } else {
+                // 换浏览器通道再试：SNI 阻断只有 Chromium 的 ECH 能过
+                if (!m_browserQueue.contains(originalUrl))
+                    m_browserQueue.append(originalUrl);
+            }
+        }
+
+        if (--m_pendingReplies > 0)
+            return;
+        if (m_browserQueue.isEmpty())
+            finishBatch();
+        else
+            startBrowser();
+    });
 }
 
 QString MapCoverLoader::generatePage(const QStringList& urls) const

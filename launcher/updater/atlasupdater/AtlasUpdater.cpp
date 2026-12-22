@@ -632,6 +632,25 @@ void AtlasUpdaterApp::moveAndFinishUpdate(const QDir& target)
 
     if (error) {
         logUpdate(tr("There were errors installing the update."));
+        const auto backupMarkerPath = FS::PathCombine(m_dataPath, ".atlas_launcher_update_backup_path.txt");
+        if (const auto backupRes = FS::read(backupMarkerPath); backupRes) {
+            const QString backupPath = QString::fromUtf8(backupRes.value()).trimmed();
+            const QDir backupDir(backupPath);
+            if (!backupPath.isEmpty() && backupDir.exists() && isPathStrictlyInside(target.absolutePath(), backupPath)) {
+                logUpdate(tr("Restoring backup from %1").arg(backupPath));
+                const auto entries = backupDir.entryInfoList(QDir::NoDotAndDotDot | QDir::Files | QDir::Dirs | QDir::NoSymLinks);
+                for (const auto& entry : entries) {
+                    const QString src = entry.absoluteFilePath();
+                    const QString dst = FS::PathCombine(target.absolutePath(), entry.fileName());
+                    if (!isPathStrictlyInside(target.absolutePath(), dst) || QFileInfo(dst).isSymLink())
+                        continue;
+                    FS::ensureFilePathExists(dst);
+                    if (!FS::copy(src, dst).overwrite(true).followSymlinks(false)()) {
+                        logUpdate(tr("Failed copy %1 to %2").arg(src).arg(dst));
+                    }
+                }
+            }
+        }
         auto failMarker = FS::PathCombine(m_dataPath, ".atlas_launcher_update.fail");
         FS::copy(m_updateLogPath, failMarker).overwrite(true)();
     } else {
@@ -827,8 +846,9 @@ void AtlasUpdaterApp::performUpdate(const GitHubRelease& release)
         return;
     }
 
-    // 若发布页附带了同名 .sha256 校验文件，强制核验下载产物 SHA-256
+    // 强制要求发布页附带同名 .sha256 校验文件并核验下载产物 SHA-256
     const QString expectedSidecarName = selectedAsset.name + QStringLiteral(".sha256");
+    bool checksumVerified = false;
     for (const auto& candidate : release.assets) {
         if (candidate.name.compare(expectedSidecarName, Qt::CaseInsensitive) != 0)
             continue;
@@ -868,7 +888,14 @@ void AtlasUpdaterApp::performUpdate(const GitHubRelease& release)
                                   tr("Downloaded update SHA-256 mismatch (expected %1, got %2).").arg(expectedHex, actualHex));
             return;
         }
+        checksumVerified = true;
         break;
+    }
+
+    if (!checksumVerified) {
+        QFile::remove(file.absoluteFilePath());
+        showFatalErrorMessage(tr("Checksum Verification Failed"), tr("The release checksum file is invalid."));
+        return;
     }
 
     performInstall(file);

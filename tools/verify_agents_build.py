@@ -228,6 +228,28 @@ def run_quickboot_selftest(quickboot_jar: Path, tmp_dir: Path) -> None:
         "}\n",
         encoding="utf-8",
     )
+    forge_dir = test_dir / "forge-stub" / "net" / "minecraft" / "server"
+    forge_dir.mkdir(parents=True)
+    forge_server = forge_dir / "MinecraftServer.java"
+    forge_server.write_text(
+        "package net.minecraft.server;\n"
+        "public class MinecraftServer {\n"
+        "    public boolean func_213211_a(boolean a, boolean b, boolean c) { return true; }\n"
+        "    public void func_71260_j() {}\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    fabric_dir = test_dir / "fabric-stub" / "net" / "minecraft" / "server"
+    fabric_dir.mkdir(parents=True)
+    fabric_server = fabric_dir / "MinecraftServer.java"
+    fabric_server.write_text(
+        "package net.minecraft.server;\n"
+        "public class MinecraftServer {\n"
+        "    public boolean method_3723(boolean a, boolean b, boolean c) { return true; }\n"
+        "    public void method_3782() {}\n"
+        "}\n",
+        encoding="utf-8",
+    )
     selftest_src = ROOT / "tools" / "quickboot-agent" / "test" / "SelfTest.java"
     run([
         "javac", *javac_target_flags(), "-encoding", "UTF-8",
@@ -235,11 +257,21 @@ def run_quickboot_selftest(quickboot_jar: Path, tmp_dir: Path) -> None:
         str(dummy_menu), str(dummy_server), str(selftest_src),
     ])
     run([
+        "javac", *javac_target_flags(), "-encoding", "UTF-8",
+        "-d", str(test_dir / "forge-stub"), str(forge_server),
+    ])
+    run([
+        "javac", *javac_target_flags(), "-encoding", "UTF-8",
+        "-d", str(test_dir / "fabric-stub"), str(fabric_server),
+    ])
+    run([
         "java", "-cp", os.pathsep.join([str(quickboot_jar), str(test_dir)]),
         "mcml.agent.SelfTest",
         str(test_dir / "DummyMenu.class"),
         str(test_dir / "DummyServer.class"),
         str(test_dir),
+        str(test_dir / "forge-stub" / "net" / "minecraft" / "server" / "MinecraftServer.class"),
+        str(test_dir / "fabric-stub" / "net" / "minecraft" / "server" / "MinecraftServer.class"),
     ])
     print("[OK] quickboot SelfTest passed Config + Log.mkdirs + Injection verification")
 

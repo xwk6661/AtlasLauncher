@@ -194,6 +194,30 @@ QString MapRepository::resolveArchivePath(const MapMeta& meta)
     return {};
 }
 
+namespace {
+bool isSameLibraryFile(const QFileInfo& a, const QFileInfo& b)
+{
+    if (a == b)
+        return true;
+    const QString canonA = a.canonicalFilePath();
+    const QString canonB = b.canonicalFilePath();
+    if (!canonA.isEmpty() && !canonB.isEmpty()) {
+#ifdef Q_OS_WIN
+        return canonA.compare(canonB, Qt::CaseInsensitive) == 0;
+#else
+        return canonA == canonB;
+#endif
+    }
+    const QString cleanA = QDir::cleanPath(QDir::fromNativeSeparators(a.absoluteFilePath()));
+    const QString cleanB = QDir::cleanPath(QDir::fromNativeSeparators(b.absoluteFilePath()));
+#ifdef Q_OS_WIN
+    return cleanA.compare(cleanB, Qt::CaseInsensitive) == 0;
+#else
+    return cleanA == cleanB;
+#endif
+}
+}  // namespace
+
 QString MapRepository::importIntoLibrary(const QString& archivePath)
 {
     QFileInfo source(archivePath);
@@ -206,15 +230,18 @@ QString MapRepository::importIntoLibrary(const QString& archivePath)
 
     QString target = FS::PathCombine(dir, source.fileName());
     if (QFile::exists(target)) {
+        const QFileInfo existing(target);
+        if (isSameLibraryFile(source, existing))
+            return existing.absoluteFilePath();
+
         // 先比大小：几百 MB 的地图做两次全量 SHA1 会明显卡住导入流程，
         // 大小不同就直接当成另一个包，大小相同才值得算哈希。
-        const QFileInfo existing(target);
         const QString targetHash = existing.size() == source.size() ? sha1OfFile(target) : QString();
         const QString sourceHash = !targetHash.isEmpty() ? sha1OfFile(source.absoluteFilePath()) : QString();
         if (!targetHash.isEmpty() && targetHash == sourceHash) {
             // 同一个包已经在库里了：直接复用库里的那份，并把外面的原件清掉 ——
             // 留两份只会让人分不清该删哪个（用户明确要求"不要库副本，直接移动"）
-            if (source.absoluteFilePath() != target)
+            if (!isSameLibraryFile(source, existing))
                 QFile::remove(source.absoluteFilePath());
             return target;
         }

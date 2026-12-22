@@ -25,6 +25,12 @@ public final class SelfTest {
             System.exit(2);
         }
         Files.write(Paths.get(args[5]), patched);
-        System.out.println("patched " + args[1] + "." + args[2] + args[3] + " -> " + args[5] + (defer ? " (defer=true)" : ""));
+        // 校验改写后的字节码能通过 JVM 类加载器验证
+        new ClassLoader() {
+            Class<?> define(String name, byte[] b) {
+                return defineClass(name, b, 0, b.length);
+            }
+        }.define(args[1].replace('/', '.'), patched);
+        System.out.println("patched & verified " + args[1] + "." + args[2] + args[3] + " -> " + args[5] + (defer ? " (defer=true)" : ""));
     }
 }

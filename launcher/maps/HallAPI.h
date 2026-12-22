@@ -125,6 +125,9 @@ class HallAPI : public QObject {
      */
     QNetworkAccessManager* network() const { return m_nam; }
 
+    /// 懒解析的代理尚未应用时立即应用（供共用 m_nam 的封面加载器在发请求前调用）
+    void ensureProxyApplied();
+
     /// 当前出口的人话说明（「直连」/「环境变量代理 …」），状态栏与空态用
     QString proxyNote() const;
 

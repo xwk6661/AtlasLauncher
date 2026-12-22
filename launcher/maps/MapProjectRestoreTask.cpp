@@ -216,6 +216,11 @@ void PackRestoreTask::executeTask()
         m_flameResolver.reset();
         emitFailed(reason.isEmpty() ? tr("解析 CurseForge 模组下载地址失败，请检查网络后重试。") : reason);
     });
+    connect(m_flameResolver.get(), &Task::aborted, this, [this] {
+        m_flameResolver.reset();
+        if (isRunning())
+            emitAborted();
+    });
     connect(m_flameResolver.get(), &Task::progress, this, &Task::setProgress);
     connect(m_flameResolver.get(), &Task::status, this, &Task::setStatus);
 
@@ -312,12 +317,19 @@ void PackRestoreTask::startDownloads(const QString& game, const QList<OfficialFi
 
     m_job = job;
     connect(job, &Task::succeeded, this, [this] {
+        m_job = nullptr;
         // 即使存在禁止第三方下载的 CurseForge 模组，其余可自动恢复的内容已就位；
         // 由调用方先解除归档状态并向用户提示需手动补齐的模组列表，避免实例永久卡死在已归档分组。
         emitSucceeded();
     });
     connect(job, &Task::failed, this, [this](const QString& reason) {
+        m_job = nullptr;
         emitFailed(reason.isEmpty() ? tr("整合包文件下载失败，请检查网络后重试。") : reason);
+    });
+    connect(job, &Task::aborted, this, [this] {
+        m_job = nullptr;
+        if (isRunning())
+            emitAborted();
     });
     connect(job, &Task::progress, this, &Task::setProgress);
     connect(job, &Task::status, this, &Task::setStatus);
@@ -333,6 +345,10 @@ bool PackRestoreTask::abort()
         aborted = m_flameResolver->abort() || aborted;
     if (m_job != nullptr)
         aborted = m_job->abort() || aborted;
+    if (isRunning() && (aborted || (!m_flameResolver && m_job == nullptr))) {
+        emitAborted();
+        return true;
+    }
     return aborted;
 }
 

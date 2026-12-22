@@ -166,6 +166,12 @@ QString HallAPI::transportNote() const
     return proxyNote();
 }
 
+void HallAPI::ensureProxyApplied()
+{
+    if (!m_proxyResolved)
+        applyProxy();
+}
+
 void HallAPI::applyProxy()
 {
     const QString host = QUrl(m_endpoint).host();

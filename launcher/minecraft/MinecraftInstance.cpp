@@ -39,6 +39,7 @@
 #include "ResourcePaths.h"
 #include "Application.h"
 #include "maps/AgentBootstrap.h"
+#include "maps/DataVersionTable.h"
 #include "BuildConfig.h"
 #include "Json.h"
 #include "QObjectPtr.h"
@@ -807,7 +808,10 @@ QStringList MinecraftInstance::processMinecraftArgs(AuthSessionPtr session, Mine
             world = targetToJoin->world;
         if (world.isEmpty())
             world = m_settings->get("JoinWorldOnLaunch").toString();
-        if (!world.isEmpty() && profile->hasTrait("feature:is_quick_play_singleplayer"))
+        const bool quickPlaySupported =
+            profile->hasTrait("feature:is_quick_play_singleplayer") ||
+            (m_components != nullptr && maps::DataVersionTable::supportsQuickPlay(m_components->getComponentVersion("net.minecraft")));
+        if (!world.isEmpty() && quickPlaySupported)
             args << "--quickPlaySingleplayer" << world;
     }
 

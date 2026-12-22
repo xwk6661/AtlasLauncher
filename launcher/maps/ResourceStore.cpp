@@ -43,7 +43,40 @@ int countFiles(const QString& root)
     return count;
 }
 
-/// 把 src 里**目标没有的**文件复制到 dst（已存在的不覆盖：目标里可能是同一份资源）
+bool filesHaveIdenticalContent(const QString& pathA, const QString& pathB)
+{
+    QFile fileA(pathA);
+    QFile fileB(pathB);
+    if (!fileA.open(QIODevice::ReadOnly) || !fileB.open(QIODevice::ReadOnly))
+        return false;
+    if (fileA.size() != fileB.size())
+        return false;
+    constexpr qint64 kChunkSize = 64 * 1024;
+    while (!fileA.atEnd()) {
+        const QByteArray chunkA = fileA.read(kChunkSize);
+        const QByteArray chunkB = fileB.read(kChunkSize);
+        if (chunkA != chunkB)
+            return false;
+    }
+    return fileB.atEnd();
+}
+
+bool isSamePath(const QString& a, const QString& b)
+{
+    const QFileInfo infoA(a);
+    const QFileInfo infoB(b);
+    const QString canonA = infoA.canonicalFilePath();
+    const QString canonB = infoB.canonicalFilePath();
+    const QString normA = !canonA.isEmpty() ? canonA : QDir::cleanPath(QDir::fromNativeSeparators(infoA.absoluteFilePath()));
+    const QString normB = !canonB.isEmpty() ? canonB : QDir::cleanPath(QDir::fromNativeSeparators(infoB.absoluteFilePath()));
+#ifdef Q_OS_WIN
+    return normA.compare(normB, Qt::CaseInsensitive) == 0;
+#else
+    return normA == normB;
+#endif
+}
+
+/// 把 src 里**目标没有或内容不同**的文件复制到 dst（按字节校验完全一致才跳过）
 int copyMissing(const QString& src, const QString& dst, int total, int* done, const ResourceStore::ProgressFn& progress,
                 QStringList* errors)
 {
@@ -56,7 +89,8 @@ int copyMissing(const QString& src, const QString& dst, int total, int* done, co
 
         const QFileInfo srcInfo(from);
         const QFileInfo dstInfo(to);
-        const bool alreadyComplete = dstInfo.exists() && dstInfo.isFile() && dstInfo.size() == srcInfo.size();
+        const bool alreadyComplete =
+            dstInfo.exists() && dstInfo.isFile() && dstInfo.size() == srcInfo.size() && filesHaveIdenticalContent(from, to);
         if (!alreadyComplete) {
             const QString tmp = to + QStringLiteral(".atlas-copy.tmp");
             const QString bak = to + QStringLiteral(".atlas-copy.bak");
@@ -100,7 +134,7 @@ QString moveOne(const QString& name, const QString& dataRoot, const QString& sha
     const QString local = FS::PathCombine(dataRoot, name);
     const QString target = FS::PathCombine(sharedRoot, name);
 
-    if (QDir::cleanPath(local) == QDir::cleanPath(target))
+    if (isSamePath(local, target))
         return {};
 
     if (!QFileInfo::exists(local)) {

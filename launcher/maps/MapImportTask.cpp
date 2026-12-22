@@ -203,6 +203,25 @@ void MapImportTask::executeTask()
         if (const auto result = writeMetadata(); !result)
             return result;
 
+        if (m_abortRequested.load())
+            return std::unexpected{ tr("导入已被取消") };
+
+        // 在后台线程完成原压缩包归库（跨盘移动 / SHA-1 校验），避免阻塞 UI 线程
+        if (m_libraryRegistration.valid && m_libraryRegistration.archiveCopy.isEmpty() && !m_scan.archivePath.isEmpty()) {
+            const QString libraryCopy = MapRepository::importIntoLibrary(m_scan.archivePath);
+            if (!libraryCopy.isEmpty()) {
+                m_libraryRegistration.archiveCopy = libraryCopy;
+                m_archivePath = libraryCopy;
+                MapMeta meta = MapMeta::load(instanceRoot());
+                if (!meta.worlds.isEmpty()) {
+                    meta.archive.libraryCopy = libraryCopy;
+                    QString updateError;
+                    if (!meta.save(instanceRoot(), &updateError))
+                        qWarning() << "Map import: update libraryCopy in map.json failed:" << updateError;
+                }
+            }
+        }
+
         return {};
     });
 
@@ -634,22 +653,6 @@ void MapImportTask::registerInLibrary()
     if (!m_libraryRegistration.valid)
         return;
     m_libraryRegistration.valid = false;
-
-    // 仅在解压与元数据写入全部成功且未被取消后，才将用户原压缩包归入地图库
-    if (m_libraryRegistration.archiveCopy.isEmpty() && !m_scan.archivePath.isEmpty()) {
-        const QString libraryCopy = MapRepository::importIntoLibrary(m_scan.archivePath);
-        if (!libraryCopy.isEmpty()) {
-            m_libraryRegistration.archiveCopy = libraryCopy;
-            m_archivePath = libraryCopy;
-            MapMeta meta = MapMeta::load(instanceRoot());
-            if (!meta.worlds.isEmpty()) {
-                meta.archive.libraryCopy = libraryCopy;
-                QString updateError;
-                if (!meta.save(instanceRoot(), &updateError))
-                    qWarning() << "Map import: update libraryCopy in map.json failed:" << updateError;
-            }
-        }
-    }
 
     if (m_libraryRegistration.archiveCopy.isEmpty())
         return;

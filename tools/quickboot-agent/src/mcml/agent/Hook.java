@@ -657,13 +657,17 @@ public final class Hook {
             String desc = cfg.get("loadWorldDesc", "");
             Method target = null;
             for (Method m : mc.getClass().getDeclaredMethods()) {
-                boolean nameMatch = m.getName().equals(name)
-                        || m.getName().equals("func_71403_a")
-                        || m.getName().equals("loadWorld");
                 Class<?>[] ps = m.getParameterTypes();
                 if (ps.length != 1 || m.getReturnType() != void.class) continue;
+                boolean isFabricDisconnect = m.getName().equals("method_18096")
+                        && ps[0].getName().equals("net.minecraft.class_437");
+                boolean nameMatch = m.getName().equals(name)
+                        || m.getName().equals("func_71403_a")
+                        || m.getName().equals("loadWorld")
+                        || m.getName().equals("clearLevel")
+                        || isFabricDisconnect;
                 if (nameMatch) {
-                    if (!desc.isEmpty()) {
+                    if (!desc.isEmpty() && !isFabricDisconnect) {
                         String actual = "(" + org.objectweb.asm.Type.getDescriptor(ps[0]) + ")V";
                         if (!actual.equals(desc)) continue;
                     }
@@ -701,14 +705,25 @@ public final class Hook {
             ClassLoader gameCl = mc != null ? mc.getClass().getClassLoader() : Thread.currentThread().getContextClassLoader();
             if (gameCl == null) gameCl = Hook.class.getClassLoader();
             Class<?> menuClass = null;
-            try {
-                menuClass = Class.forName(menuClassName, false, gameCl);
-            } catch (Throwable t) {
+            String mappedMenuSlash = lookupIntermediaryClass(menuClassName.replace('.', '/'), gameCl);
+            String[] menuCandidates = new String[]{
+                    menuClassName,
+                    mappedMenuSlash != null ? mappedMenuSlash.replace('/', '.') : null,
+                    "net.minecraft.client.gui.GuiMainMenu",
+                    "net.minecraft.client.gui.screens.TitleScreen",
+                    "net.minecraft.class_442"
+            };
+            for (String candidate : menuCandidates) {
+                if (candidate == null || candidate.isEmpty()) continue;
                 try {
-                    menuClass = Class.forName("net.minecraft.client.gui.GuiMainMenu", false, gameCl);
-                } catch (Throwable t2) {
-                    menuClass = Class.forName("net.minecraft.client.gui.screens.TitleScreen", false, gameCl);
+                    menuClass = Class.forName(candidate, false, gameCl);
+                    break;
+                } catch (Throwable ignored) {
                 }
+            }
+            if (menuClass == null) {
+                Log.info("ERROR main menu class not found");
+                return;
             }
             Object menu = menuClass.getDeclaredConstructor().newInstance();
             String displayName = cfg.get("displayGui", "a");
@@ -717,10 +732,14 @@ public final class Hook {
                 boolean nameMatch = m.getName().equals(displayName)
                         || m.getName().equals("func_147108_a")
                         || m.getName().equals("displayGuiScreen")
-                        || m.getName().equals("setScreen");
+                        || m.getName().equals("setScreen")
+                        || m.getName().equals("method_1507");
                 Class<?>[] ps = m.getParameterTypes();
                 if (ps.length != 1) continue;
-                if (!ps[0].isAssignableFrom(menuClass) && !ps[0].getName().endsWith("GuiScreen") && !ps[0].getName().endsWith("Screen")) continue;
+                if (!ps[0].isAssignableFrom(menuClass)
+                        && !ps[0].getName().endsWith("GuiScreen")
+                        && !ps[0].getName().endsWith("Screen")
+                        && !ps[0].getName().equals("net.minecraft.class_437")) continue;
                 if (nameMatch) {
                     m.setAccessible(true);
                     m.invoke(mc, menu);

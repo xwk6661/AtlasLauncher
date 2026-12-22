@@ -95,7 +95,11 @@ class MapArchiveScanTest : public QObject {
         QCOMPARE(DataVersionTable::javaMajorFor(QStringLiteral("24w14a")), 21);
         QCOMPARE(DataVersionTable::javaMajorFor(QStringLiteral("23w14a")), 17);
         QCOMPARE(DataVersionTable::javaMajorFor(QStringLiteral("1.21.5-pre2")), 21);
-        QCOMPARE(DataVersionTable::javaMajorFor(QStringLiteral("26.1-snapshot-1")), 21);
+        QCOMPARE(DataVersionTable::javaMajorFor(QStringLiteral("26.1")), 25);
+        QCOMPARE(DataVersionTable::javaMajorFor(QStringLiteral("26.1-snapshot-1")), 25);
+        // 周快照不得经 ASCII 字典序误落入高版本正式版 DataVersion
+        QVERIFY(DataVersionTable::instance().nearestReleaseAtOrBelow(QStringLiteral("18w50z")).isEmpty());
+        QCOMPARE(DataVersionTable::instance().dataVersionFor(QStringLiteral("18w50z")), -1);
         // 含未知 DataVersion 的 1.9+ 存档绝不能在 L3 兜底被猜成 1.8.9
         MapDetectInput unknownModern;
         unknownModern.level.storageVersion = 19133;

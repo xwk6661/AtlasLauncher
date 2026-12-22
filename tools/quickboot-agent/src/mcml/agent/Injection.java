@@ -294,8 +294,9 @@ final class Injection implements ClassFileTransformer {
                         || (name.equals("saveAllWorlds") && desc.equals("(Z)V"))
                         || (name.equals("saveAllChunks") && desc.equals(saveDesc))
                         || (name.equals("saveEverything") && desc.equals("(ZZZ)Z"))
-                        // Forge 1.17-1.19.4 新 SRG 与 Fabric intermediary
-                        || ((name.equals("m_129885_") || name.equals("m_195514_")
+                        // Forge 1.14-1.16.5 旧 SRG、Forge 1.17-1.19.4 新 SRG 与 Fabric intermediary
+                        || ((name.equals("func_213211_a")
+                             || name.equals("m_129885_") || name.equals("m_195514_")
                              || name.equals("method_3723") || name.equals("method_39218"))
                             && desc.equals("(ZZZ)Z"))
                         || (!hasExplicitSave && desc.equals("(Z)V") && name.equals("a"))

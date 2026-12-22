@@ -95,6 +95,10 @@ public final class Agent {
         if (config.containsKey("defer")) {
             targetDefer = "1".equals(config.get("defer")) || "true".equalsIgnoreCase(config.get("defer"));
         }
+        String worldDir = config.get("worldDir");
+        if (!isBlank(worldDir)) {
+            System.setProperty("atlas.introskip.worldDir", worldDir);
+        }
 
         if (isBlank(targetClass) || isBlank(targetMethod) || isBlank(targetDesc)) {
             log("缺少 cls/method/desc，本次不注入补丁");
