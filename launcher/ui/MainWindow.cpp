@@ -2674,7 +2674,7 @@ void MainWindow::cleanupSelectedInstance()
             if (!selfGuard)
                 return;
             // 嵌套事件循环期间窗口状态或实例列表可能变化，重新按 id 解析实例指针
-            instance = dynamic_cast<MinecraftInstance*>(APPLICATION->instances()->getInstanceById(id).get());
+            instance = dynamic_cast<MinecraftInstance*>(APPLICATION->instances()->getInstanceById(id));
             if (instance == nullptr)
                 return;
 
