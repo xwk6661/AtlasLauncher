@@ -2664,11 +2664,19 @@ void MainWindow::cleanupSelectedInstance()
                 manifest.files.insert(mod.fileId, entry);
             }
             auto resolver = makeShared<Flame::FileResolvingTask>(manifest);
+            QPointer<MainWindow> selfGuard(this);
             QEventLoop loop;
             QObject::connect(resolver.get(), &Task::finished, &loop, &QEventLoop::quit);
             resolver->start();
             if (!resolver->isFinished())
                 loop.exec();
+
+            if (!selfGuard)
+                return;
+            // 嵌套事件循环期间窗口状态或实例列表可能变化，重新按 id 解析实例指针
+            instance = dynamic_cast<MinecraftInstance*>(APPLICATION->instances()->getInstanceById(id).get());
+            if (instance == nullptr)
+                return;
 
             if (resolver->wasSuccessful()) {
                 const auto resolved = resolver->getResults().files;
@@ -2773,6 +2781,7 @@ void MainWindow::reinstallInstance(MinecraftInstance* instance)
     }
 
     bool ok = false;
+    QStringList blockedFlameEntries;
     if (info.kind == maps::archive::Kind::Map) {
         const auto meta = maps::MapMeta::load(root);
         const QString archivePath = maps::MapRepository::resolveArchivePath(meta);
@@ -2789,9 +2798,13 @@ void MainWindow::reinstallInstance(MinecraftInstance* instance)
         ProgressDialog dialog(this);
         ok = dialog.execWithTask(std::move(task)) == QDialog::Accepted;
     } else {
-        std::unique_ptr<Task> task = std::make_unique<maps::archive::PackRestoreTask>(root, info);
+        auto packTask = std::make_unique<maps::archive::PackRestoreTask>(root, info);
+        auto* packTaskRaw = packTask.get();
+        connect(packTaskRaw, &Task::succeeded, this, [&blockedFlameEntries, packTaskRaw] {
+            blockedFlameEntries = packTaskRaw->blockedEntries();
+        });
         ProgressDialog dialog(this);
-        ok = dialog.execWithTask(std::move(task)) == QDialog::Accepted;
+        ok = dialog.execWithTask(std::move(packTask)) == QDialog::Accepted;
     }
 
     if (!ok)
@@ -2802,6 +2815,14 @@ void MainWindow::reinstallInstance(MinecraftInstance* instance)
     refreshCurrentInstance();
     if (view != nullptr)
         view->update();
+    if (!blockedFlameEntries.isEmpty()) {
+        CustomMessageBox::selectable(
+            this, tr("无法重新安装"),
+            tr("其余模组已恢复，但以下 CurseForge 模组禁止第三方启动器直接下载，请手动下载后放入 mods 目录：\n%1")
+                .arg(blockedFlameEntries.join(QLatin1Char('\n'))),
+            QMessageBox::Warning, QMessageBox::Ok)
+            ->exec();
+    }
     statusBar()->showMessage(tr("「%1」已重新安装。").arg(instance->name()), 8000);
 }
 

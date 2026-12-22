@@ -289,12 +289,24 @@ QJsonObject readIndexObjectUnlocked(const QString& path, bool* corrupted = nullp
         qWarning() << "MapLibrary: 索引不是合法 JSON，已备份损坏文件：" << path << error.errorString();
         if (corrupted != nullptr)
             *corrupted = true;
-        // 备份损坏索引，防止后续写操作静默清空用户分类与元数据
-        const QString backupPath =
-            QStringLiteral("%1.corrupt-%2").arg(path, QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz")));
-        // 优先改名隔离损坏索引，避免每次刷新重复堆积 .corrupt-* 备份文件
-        if (!QFile::rename(path, backupPath))
+        // 仅做去重拷贝备份而不移除原损坏文件：若将原文件改名移走，下次 reload()/重启会误以为
+        // 索引从未存在而静默初始化空库，导致用户分类与元数据无提示归零。保留原文件可确保
+        // 后续读取/写入持续识别 corrupted 状态，同时通过内容比对避免重复堆积 .corrupt-* 备份。
+        const QFileInfo fi(path);
+        const QDir dir(fi.absolutePath());
+        const QStringList existingBackups =
+            dir.entryList({ fi.fileName() + QStringLiteral(".corrupt-*") }, QDir::Files, QDir::Name | QDir::Reversed);
+        bool alreadyBackedUp = false;
+        if (!existingBackups.isEmpty()) {
+            QFile latestBackup(dir.filePath(existingBackups.first()));
+            if (latestBackup.open(QIODevice::ReadOnly) && latestBackup.readAll() == raw)
+                alreadyBackedUp = true;
+        }
+        if (!alreadyBackedUp) {
+            const QString backupPath = QStringLiteral("%1.corrupt-%2")
+                                           .arg(path, QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz")));
             QFile::copy(path, backupPath);
+        }
         return {};
     }
     return document.object();
@@ -559,8 +571,10 @@ QString MapLibrary::addCategory(const QString& name)
     }
     m_categories.insert(insertPos, { id, trimmed });
 
-    if (!saveIndex())
+    if (!saveIndex()) {
+        m_categories.removeAt(insertPos);
         return {};
+    }
 
     emit changed();
     return id;
@@ -573,6 +587,7 @@ bool MapLibrary::renameCategory(const QString& id, const QString& newName)
         return false;
 
     const QString targetId = id.trimmed().toLower();
+    const auto prevCategories = m_categories;
     bool found = false;
     for (auto& cat : m_categories) {
         if (cat.id == targetId) {
@@ -584,8 +599,10 @@ bool MapLibrary::renameCategory(const QString& id, const QString& newName)
     if (!found)
         return false;
 
-    if (!saveIndex())
+    if (!saveIndex()) {
+        m_categories = prevCategories;
         return false;
+    }
 
     emit changed();
     return true;
@@ -607,6 +624,9 @@ bool MapLibrary::deleteCategory(const QString& id)
     if (index < 0)
         return false;
 
+    const auto prevCategories = m_categories;
+    const auto prevItems = m_items;
+    const auto prevRoot = m_root;
     m_categories.removeAt(index);
 
     for (auto& item : m_items) {
@@ -624,8 +644,12 @@ bool MapLibrary::deleteCategory(const QString& id)
     }
     m_root.insert("entries", entries);
 
-    if (!saveIndex())
+    if (!saveIndex()) {
+        m_categories = prevCategories;
+        m_items = prevItems;
+        m_root = prevRoot;
         return false;
+    }
 
     emit changed();
     return true;
@@ -663,6 +687,8 @@ int MapLibrary::count(MapCategory category) const
 bool MapLibrary::setCategory(const QString& file, const QString& categoryId)
 {
     const QString targetId = categoryId.trimmed().toLower();
+    const auto prevItems = m_items;
+    const auto prevRoot = m_root;
     bool touched = false;
     for (auto& item : m_items) {
         if (item.file != file)
@@ -686,8 +712,11 @@ bool MapLibrary::setCategory(const QString& file, const QString& categoryId)
         entries.replace(i, object);
     }
     m_root.insert("entries", entries);
-    if (!saveIndex())
+    if (!saveIndex()) {
+        m_items = prevItems;
+        m_root = prevRoot;
         return false;
+    }
 
     emit changed();
     return true;
@@ -705,6 +734,7 @@ bool MapLibrary::setCategoryForItems(const QStringList& files, const QString& ca
 
     const QString targetId = categoryId.trimmed().toLower();
     const QSet<QString> wanted(files.begin(), files.end());
+    const auto prevItems = m_items;
     bool touched = false;
     for (auto& item : m_items) {
         if (!wanted.contains(item.file) || item.category == targetId)
@@ -714,8 +744,10 @@ bool MapLibrary::setCategoryForItems(const QStringList& files, const QString& ca
     }
     if (!touched)
         return true;
-    if (!saveIndex())
+    if (!saveIndex()) {
+        m_items = prevItems;
         return false;
+    }
 
     emit changed();
     return true;
@@ -735,9 +767,12 @@ bool MapLibrary::setMapVersion(const QString& file, const QString& version)
             continue;
         if (item.mapVersion == value)
             return true;
+        const QString prev = item.mapVersion;
         item.mapVersion = value;
-        if (!saveIndex())
+        if (!saveIndex()) {
+            item.mapVersion = prev;
             return false;
+        }
         emit changed();
         return true;
     }
@@ -747,6 +782,7 @@ bool MapLibrary::setMapVersion(const QString& file, const QString& version)
 bool MapLibrary::setHallLink(const QString& file, const QString& hallSlug, bool verified)
 {
     const QString slug = hallSlug.trimmed();
+    const auto prevItems = m_items;
     bool touched = false;
     for (auto& item : m_items) {
         if (item.file != file)
@@ -762,8 +798,10 @@ bool MapLibrary::setHallLink(const QString& file, const QString& hallSlug, bool 
     }
     if (!touched)
         return true;
-    if (!saveIndex())
+    if (!saveIndex()) {
+        m_items = prevItems;
         return false;
+    }
 
     emit changed();
     return true;
@@ -774,9 +812,12 @@ bool MapLibrary::setVariant(const QString& file, const variant::Info& info)
     for (auto& item : m_items) {
         if (item.file != file)
             continue;
+        const auto prev = item.variant;
         item.variant = info;
-        if (!saveIndex())
+        if (!saveIndex()) {
+            item.variant = prev;
             return false;
+        }
         emit changed();
         return true;
     }
@@ -790,9 +831,12 @@ bool MapLibrary::setEnglishName(const QString& file, const QString& englishName)
             continue;
         if (item.englishName == englishName)
             return true;
+        const QString prev = item.englishName;
         item.englishName = englishName;
-        if (!saveIndex())
+        if (!saveIndex()) {
+            item.englishName = prev;
             return false;
+        }
         emit changed();
         return true;
     }
@@ -811,6 +855,7 @@ bool MapLibrary::setTitleForItems(const QStringList& files, const QString& title
 
     const QString wanted = title.trimmed();
     const QSet<QString> targets(files.begin(), files.end());
+    const auto prevItems = m_items;
     bool touched = false;
     for (auto& item : m_items) {
         if (!targets.contains(item.file) || item.title == wanted)
@@ -820,8 +865,10 @@ bool MapLibrary::setTitleForItems(const QStringList& files, const QString& title
     }
     if (!touched)
         return true;
-    if (!saveIndex())
+    if (!saveIndex()) {
+        m_items = prevItems;
         return false;
+    }
 
     emit changed();
     return true;
@@ -839,6 +886,7 @@ bool MapLibrary::setDefaultVariant(const QString& file)
     if (key.isEmpty())
         return false;
 
+    const auto prevItems = m_items;
     bool touched = false;
     for (auto& item : m_items) {
         if (item.groupKey() != key)
@@ -851,8 +899,10 @@ bool MapLibrary::setDefaultVariant(const QString& file)
     }
     if (!touched)
         return true;
-    if (!saveIndex())
+    if (!saveIndex()) {
+        m_items = prevItems;
         return false;
+    }
 
     emit changed();
     return true;

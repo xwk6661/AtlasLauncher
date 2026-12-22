@@ -452,9 +452,10 @@ function go() {
   x.onload = function () {
     const body = x.responseText || '';
     const enc = btoa(unescape(encodeURIComponent(body)));
-    if (x.status >= 200 && x.status < 300) return finish({ ok: true, status: x.status, tries: tries, body: enc });
+    const finalUrl = x.responseURL || '';
+    if (x.status >= 200 && x.status < 300) return finish({ ok: true, status: x.status, tries: tries, finalUrl: finalUrl, body: enc });
     // 4xx 是"路通了但请求不对"（鉴权/参数），重试没有意义
-    if (x.status >= 400 && x.status < 500) return finish({ ok: false, status: x.status, tries: tries, body: enc });
+    if (x.status >= 400 && x.status < 500) return finish({ ok: false, status: x.status, tries: tries, finalUrl: finalUrl, body: enc });
     retry();
   };
   x.onerror = x.ontimeout = retry;
@@ -535,6 +536,11 @@ go();
             const int httpStatus = object.value(QStringLiteral("status")).toInt();
             const auto body = QByteArray::fromBase64(object.value(QStringLiteral("body")).toString().toLatin1());
 
+            const QString finalUrlStr = object.value(QStringLiteral("finalUrl")).toString().trimmed();
+            if (!finalUrlStr.isEmpty() && !isSafeExternalHttpUrl(QUrl(finalUrlStr))) {
+                emit finished(false, {}, tr("拒绝不安全的重定向目标：%1").arg(finalUrlStr));
+                return;
+            }
             if (object.value(QStringLiteral("ok")).toBool()) {
                 emit finished(true, body, {});
                 return;
@@ -639,11 +645,22 @@ go();
         emit finished(false, {}, reason);
     });
 
-    connect(m_proc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+    connect(m_proc, &QProcess::errorOccurred, this, [this, remaining, proc](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart)
             return;  // 其它错误由 finished 统一处理
+        if (m_proc == nullptr || m_proc != proc)
+            return;
         m_killTimer->stop();
         cleanup();
+        if (m_candidateIndex + 1 < m_candidates.size()) {
+            ++m_candidateIndex;
+            const quint64 gen = m_generation;
+            QTimer::singleShot(100, this, [this, remaining, gen] {
+                if (m_generation == gen)
+                    attemptOnce(remaining);
+            });
+            return;
+        }
         emit finished(false, {}, tr("浏览器启动失败：%1").arg(m_url.toString()));
     });
 

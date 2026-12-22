@@ -307,11 +307,12 @@ void HallAPI::handlePostgrestError(const QJsonObject& object, const QByteArray& 
     if (isSyncRequest()) {
         // 列表阶段失败（断页）绝不能把残缺列表当完整快照落盘；详情/用户/评论阶段失败时，
         // 仅当不会用残缺数据覆盖已有完整缓存时才保留本次同步结果
-        const bool failedDuringList = (m_kind == Request::SyncList);
+        const bool failedDuringCoreData =
+            (m_kind == Request::SyncList) || (m_kind == Request::SyncDetails && m_pending.detailRows.isEmpty());
         const bool wouldDegradeExistingCache =
             (!m_snapshot.listRows.isEmpty() && m_pending.listRows.size() < m_snapshot.listRows.size()) ||
             (!m_snapshot.detailRows.isEmpty() && m_pending.detailRows.size() < m_snapshot.detailRows.size());
-        if (!failedDuringList && !m_pending.listRows.isEmpty() && !wouldDegradeExistingCache) {
+        if (!failedDuringCoreData && !m_pending.listRows.isEmpty() && !wouldDegradeExistingCache) {
             if (m_pending.userRows.isEmpty() && !m_snapshot.userRows.isEmpty())
                 m_pending.userRows = m_snapshot.userRows;
             if (m_pending.reviewRows.isEmpty() && !m_snapshot.reviewRows.isEmpty())

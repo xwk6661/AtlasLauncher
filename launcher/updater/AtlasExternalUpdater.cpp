@@ -261,7 +261,7 @@ void AtlasExternalUpdater::setUpdateCheckInterval(double seconds)
 void AtlasExternalUpdater::setBetaAllowed(bool allowed)
 {
     priv->allowBeta = allowed;
-    priv->settings->setValue("auto_beta", allowed);
+    priv->settings->setValue("allow_beta", allowed);
     priv->settings->sync();
 }
 

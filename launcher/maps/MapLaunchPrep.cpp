@@ -191,7 +191,9 @@ MapLaunchPrep::Plan MapLaunchPrep::plan(MinecraftInstance* instance, const MapMe
     // 1.20+ 会一路掉进下面的 Agent 分支，而 1.21.1 恰好有一张符号表 —— 结果是把旧版 Agent
     // 注进新版游戏（2026-11-08 复查代码时发现，见 06 §50）。所以只在「trait 缺失且 traits 为空」
     // 时用版本表兜底；traits 有内容就以它为准（Forge/NeoForge 派生版本的 trait 可能和原版不同）。
-    const bool versionSaysQuickPlay = traits.isEmpty() && DataVersionTable::supportsQuickPlay(meta.version.mcVersion);
+    // 1.20+ 客户端原生支持 --quickPlaySingleplayer；部分 Forge/NeoForge/OptiFine 派生组件的 traits 非空
+    // 但未显式复制 feature:is_quick_play_singleplayer，按版本表兜底可避免 1.20+ 模组地图误退化为不自动进图。
+    const bool versionSaysQuickPlay = DataVersionTable::supportsQuickPlay(meta.version.mcVersion);
     if (traitSaysQuickPlay || versionSaysQuickPlay) {
         if (!plan.autoEnter) {
             plan.track = Track::Plain;
@@ -201,7 +203,7 @@ MapLaunchPrep::Plan MapLaunchPrep::plan(MinecraftInstance* instance, const MapMe
         plan.track = Track::QuickPlay;
         plan.reason = traitSaysQuickPlay
                           ? QStringLiteral("该版本原生支持 --quickPlaySingleplayer，直接进图")
-                          : QStringLiteral("实例组件尚未解析，按版本表判定 %1 支持 quickPlay，直接进图")
+                          : QStringLiteral("按版本表判定 %1 原生支持 --quickPlaySingleplayer，直接进图")
                                 .arg(meta.version.mcVersion);
         return plan;
     }

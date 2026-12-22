@@ -149,11 +149,10 @@ void MapImportTask::executeTask()
     m_loader = !m_options.forcedLoader.isEmpty() ? m_options.forcedLoader : primary.version.recommendedLoader;
     m_loaderVersion = m_options.loaderVersion;
     if (m_loader != QLatin1String("vanilla") && m_loaderVersion.isEmpty()) {
-        // 判出来是模组环境，但不知道具体加载器版本 —— 退回原版，并把这件事写进证据链
-        m_loaderFallbackNote = tr("判定为 %1 存档，但没有指定加载器版本，已按原版导入"
-                                  "（模组方块会被原版客户端删掉，请到「版本」页补装加载器）。")
-                                   .arg(m_loader);
-        m_loader = QStringLiteral("vanilla");
+        // 绝不静默降级为原版：模组地图若按原版启动会直接抹除模组方块与实体，违背不毁档红线。
+        emitFailed(tr("判定为 %1 存档，但未指定加载器版本，已拒绝静默降级为原版导入。请先选择加载器版本，或明确切换为原版后再导入。")
+                       .arg(m_loader));
+        return;
     }
 
     setAbortable(true);
@@ -359,12 +358,6 @@ Result<> MapImportTask::extractWorlds()
 
 Result<> MapImportTask::extractEntry(const QString& entryPath, const QString& targetPath)
 {
-    constexpr qint64 kMaxBundledResourceBytes = 512LL * 1024 * 1024;  // 512 MiB cap to avoid OOM
-    MMCZip::ArchiveReader reader(m_archivePath);
-    const auto data = reader.readFile(entryPath, kMaxBundledResourceBytes);
-    if (!data)
-        return std::unexpected{ tr("无法读取压缩包内的 %1：%2").arg(entryPath, data.error()) };
-
     if (!FS::ensureFolderPathExists(QFileInfo(targetPath).absolutePath()))
         return std::unexpected{ tr("无法创建目录：%1").arg(QFileInfo(targetPath).absolutePath()) };
 
@@ -372,18 +365,15 @@ Result<> MapImportTask::extractEntry(const QString& entryPath, const QString& ta
         return std::unexpected{ tr("无法写入 %1：%2").arg(targetPath, QStringLiteral("target is a symbolic link")) };
 
     QFile out(targetPath);
-    if (!out.open(QIODevice::WriteOnly))
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
         return std::unexpected{ tr("无法写入 %1：%2").arg(targetPath, out.errorString()) };
-    /**
-     * 写失败要**删掉半成品**：这里落的是模组 jar 与资源包 zip，
-     * 半个文件（磁盘满、被杀进程、U 盘拔了）留在 `mods/` 里，下次启动游戏会直接崩，
-     * 而且崩在游戏里、看上去跟启动器无关。宁可不留，让玩家重装一次。
-     */
-    if (out.write(*data) != data->size()) {
-        const QString why = out.errorString();
+
+    // 流式解压直写磁盘（上限 4 GiB 防 zip 炸弹），避免大资源包/模组撑爆内存或受限于 512 MiB
+    MMCZip::ArchiveReader reader(m_archivePath);
+    if (const auto r = reader.extractFileTo(entryPath, out); !r) {
         out.close();
         FS::deletePath(targetPath);
-        return std::unexpected{ tr("写入 %1 时中断（%2），已删除未写完的文件").arg(targetPath, why) };
+        return std::unexpected{ tr("无法读取压缩包内的 %1：%2").arg(entryPath, r.error()) };
     }
     if (!out.flush()) {
         const QString why = out.errorString();

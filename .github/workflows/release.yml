@@ -147,9 +147,13 @@ jobs:
           $extraArgs = @()
           if (-not [string]::IsNullOrWhiteSpace($env:ATLAS_MSA_CLIENT_ID)) {
             $extraArgs += "-DLauncher_MSA_CLIENT_ID=$($env:ATLAS_MSA_CLIENT_ID)"
+          } else {
+            Write-Host "::warning::ATLAS_MSA_CLIENT_ID secret is not set; falling back to default Client ID in CMakeLists.txt."
           }
           if (-not [string]::IsNullOrWhiteSpace($env:ATLAS_CURSEFORGE_API_KEY)) {
             $extraArgs += "-DLauncher_CURSEFORGE_API_KEY=$($env:ATLAS_CURSEFORGE_API_KEY)"
+          } else {
+            Write-Host "::warning::ATLAS_CURSEFORGE_API_KEY secret is not set; falling back to default CurseForge API key in CMakeLists.txt."
           }
           cmake --preset win-ci `
             -DENABLE_LTO=ON `

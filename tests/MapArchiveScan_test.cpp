@@ -106,6 +106,18 @@ class MapArchiveScanTest : public QObject {
         QCOMPARE(Detector::normalizeVersion(QStringLiteral("1.21.5-pre9")).kind, QStringLiteral("unknown"));
         QCOMPARE(Detector::normalizeVersion(QStringLiteral("26.9-pre-1")).kind, QStringLiteral("unknown"));
         QCOMPARE(Detector::normalizeVersion(QStringLiteral("26.9-snapshot-1")).kind, QStringLiteral("unknown"));
+
+        // isLaunchableVersion 应允许正式版、已知快照及标准快照/预发布/RC 版本号，同时拒绝空值与非法串
+        QVERIFY(Detector::isLaunchableVersion(QStringLiteral("1.21.1")));
+        QVERIFY(Detector::isLaunchableVersion(QStringLiteral("26.1")));
+        QVERIFY(Detector::isLaunchableVersion(QStringLiteral("24w14a")));
+        QVERIFY(Detector::isLaunchableVersion(QStringLiteral("1.21.5-pre2")));
+        QVERIFY(Detector::isLaunchableVersion(QStringLiteral("1.21.5-rc1")));
+        QVERIFY(Detector::isLaunchableVersion(QStringLiteral("26.1-snapshot-1")));
+        QVERIFY(Detector::isLaunchableVersion(QStringLiteral("26.9-snapshot-1")));
+        QVERIFY(!Detector::isLaunchableVersion(QString()));
+        QVERIFY(!Detector::isLaunchableVersion(QStringLiteral("unknown")));
+        QVERIFY(!Detector::isLaunchableVersion(QStringLiteral("not-a-version")));
     }
 
     /// 回归：level.dat 内部字段冲突时，Data.DataVersion 必须优先于外部文件名旁证
