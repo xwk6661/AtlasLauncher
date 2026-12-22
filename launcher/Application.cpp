@@ -114,7 +114,6 @@
 #include "icons/IconList.h"
 #include "net/HttpMetaCache.h"
 
-#include "updater/ExternalUpdater.h"
 
 #include "tools/JProfiler.h"
 #include "tools/JVisualVM.h"
@@ -159,14 +158,6 @@
 #if defined(Q_OS_FREEBSD) || defined(Q_OS_OPENBSD)
 #include <sys/mount.h>
 #include <sys/types.h>
-#endif
-
-#if defined(Q_OS_MAC)
-#if defined(SPARKLE_ENABLED)
-#include "updater/MacSparkleUpdater.h"
-#endif
-#else
-#include "updater/AtlasExternalUpdater.h"
 #endif
 
 #if defined Q_OS_WIN32
@@ -623,8 +614,6 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         qInfo() << "Git refspec                :" << BuildConfig.GIT_REFSPEC;
         qInfo() << "Compiled for               :" << BuildConfig.systemID();
         qInfo() << "Compiled by                :" << BuildConfig.compilerID();
-        qInfo() << "Build Artifact             :" << BuildConfig.BUILD_ARTIFACT;
-        qInfo() << "Updates Enabled            :" << (updaterEnabled() ? "Yes" : "No");
         if (!adjustedBy.isEmpty()) {
             qInfo() << "Work dir before adjustment :" << origcwdPath;
             qInfo() << "Work dir after adjustment  :" << QDir::currentPath();
@@ -1434,30 +1423,6 @@ bool Application::createSetupWizard()
     return wizardRequired;
 }
 
-bool Application::updaterEnabled()
-{
-    // Atlas 不做自更新（2026-11-04 明确）。
-    //
-    // 这段来自 Prism：CMake 里只要填了 `Launcher_UPDATER_GITHUB_REPO` 与 `Launcher_BUILD_ARTIFACT`，
-    // 它就会去那个 GitHub 仓库拉 release、跟自己的版本比、推「有新版」。那个仓库是上游的，
-    // 对 Atlas 来说全是别人的包 —— 装上去等于把本启动器覆盖成 Prism。
-    // 现在 CMake 默认已置空（`CMakeLists.txt` §Set Application options），这里再硬关一道：
-    // 即使构建缓存里残留了旧值，也不会有任何更新检查与提示。
-    // 分发仍按文档约定：下载交系统浏览器。
-    return false;
-}
-
-QString Application::updaterBinaryName()
-{
-    auto exeName = QStringLiteral("%1_updater").arg(BuildConfig.LAUNCHER_APP_BINARY_NAME);
-#if defined Q_OS_WIN32
-    exeName.append(".exe");
-#else
-    exeName.prepend("bin/");
-#endif
-    return exeName;
-}
-
 bool Application::event(QEvent* event)
 {
 #ifdef Q_OS_MACOS
@@ -1528,19 +1493,6 @@ void Application::performMainStartupAction()
         // normal main window
         showMainWindow(false);
         qDebug() << "<> Main window shown.";
-    }
-
-    // initialize the updater
-    if (updaterEnabled()) {
-        qDebug() << "Initializing updater";
-#ifdef Q_OS_MAC
-#if defined(SPARKLE_ENABLED)
-        m_updater.reset(new MacSparkleUpdater());
-#endif
-#else
-        m_updater.reset(new AtlasExternalUpdater(m_mainWindow, m_rootPath, m_dataPath));
-#endif
-        qDebug() << "<> Updater started.";
     }
 
     {  // delete instances tmp dirctory and stale part files
@@ -1683,9 +1635,7 @@ bool Application::launch(MinecraftInstance* instance,
                          MinecraftAccountPtr accountToUse,
                          const QString& offlineName)
 {
-    if (m_updateRunning) {
-        qDebug() << "Cannot launch instances while an update is running. Please try again when updates are completed.";
-    } else if (instance->canLaunch()) {
+    if (instance->canLaunch()) {
         QMutexLocker locker(&m_instanceExtrasMutex);
         auto& extras = m_instanceExtras[instance->id()];
         auto* window = extras.window;
@@ -1796,9 +1746,6 @@ void Application::closeCurrentWindow()
 void Application::addRunningInstance()
 {
     m_runningInstances++;
-    if (m_runningInstances == 1) {
-        emit updateAllowedChanged(false);
-    }
 }
 
 void Application::subRunningInstance()
@@ -1808,24 +1755,11 @@ void Application::subRunningInstance()
         return;
     }
     m_runningInstances--;
-    if (m_runningInstances == 0) {
-        emit updateAllowedChanged(true);
-    }
 }
 
 bool Application::shouldExitNow() const
 {
     return m_runningInstances == 0 && m_openWindows == 0;
-}
-
-bool Application::updatesAreAllowed() const
-{
-    return m_runningInstances == 0;
-}
-
-void Application::updateIsRunning(bool running)
-{
-    m_updateRunning = running;
 }
 
 void Application::controllerFinished()
@@ -1888,7 +1822,6 @@ MainWindow* Application::showMainWindow(bool minimized)
         }
 
         m_mainWindow->checkInstancePathForProblems();
-        connect(this, &Application::updateAllowedChanged, m_mainWindow, &MainWindow::updatesAllowedChanged);
         connect(m_mainWindow, &MainWindow::isClosing, this, &Application::on_windowClose);
         m_openWindows++;
     }
@@ -2255,17 +2188,6 @@ bool Application::handleDataMigration(const QString& currentData, const QString&
         qWarning() << "<> Migration was skipped, due to existing data";
     }
     return true;
-}
-
-void Application::triggerUpdateCheck()
-{
-    if (m_updater) {
-        qDebug() << "Checking for updates.";
-        m_updater->setBetaAllowed(false);  // There are no other channels than stable
-        m_updater->checkForUpdates();
-    } else {
-        qDebug() << "Updater not available.";
-    }
 }
 
 QUrl Application::normalizeImportUrl(const QString& url)

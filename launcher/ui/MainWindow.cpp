@@ -102,7 +102,6 @@
 #include <net/ApiRequest.h>
 #include <net/NetJob.h>
 #include <tools/BaseProfiler.h>
-#include <updater/ExternalUpdater.h>
 #include "InstanceWindow.h"
 
 #include "ui/dialogs/AboutDialog.h"
@@ -387,19 +386,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         // 「帮助」整条指向上游 wiki；没有自己的文档站时留空，菜单项与工具栏入口一起藏起来
         ui->actionOpenWiki->setVisible(!BuildConfig.WIKI_URL.isEmpty());
 
-        /**
-         * 「检查更新」两种情况下都要能点：
-         *   · 有 updater（`Launcher_BUILD_UPDATER=YES`）—— 走 Qt 更新器；
-         *   · 没有 updater（0.1.0 的便携包就是这样）—— 打开本仓库的 Releases 页，玩家自己下新包。
-         *
-         * 原来只有 `setVisible(updaterEnabled())`：没 updater 时入口**整个消失**，首版有 bug
-         * 玩家只能靠口碑找新包（[07 §2](07-发布清单.md) 阻断项 #2）。
-         *
-         * 为什么不接自更新：便携包没有安装器、也没有代码签名，自动替换 exe 只会让 SmartScreen
-         * 的提示更可疑；多花一次点击换"不会自己把启动器换成坏版本"。
-         */
-        ui->actionCheckUpdate->setVisible(APPLICATION->updaterEnabled() || !BuildConfig.LAUNCHER_GIT.isEmpty());
-        if (!APPLICATION->updaterEnabled() && !BuildConfig.LAUNCHER_GIT.isEmpty()) {
+        // Atlas 仅发布便携包、不做内置自更新：「检查更新」直接打开仓库 Releases 页。
+        ui->actionCheckUpdate->setVisible(!BuildConfig.LAUNCHER_GIT.isEmpty());
+        if (!BuildConfig.LAUNCHER_GIT.isEmpty()) {
             ui->actionCheckUpdate->setToolTip(tr("打开 Releases 页，下载最新版本的便携包"));
         }
 
@@ -656,26 +645,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     // TODO: refresh accounts here?
     // auto accounts = APPLICATION->accounts();
 
-    /**
-     * 「检查更新」的信号**必须无条件接上**。
-     *
-     * 原来这条 connect 写在 `if (updaterEnabled())` 里面：没有 updater 的包里按钮是显示的
-     * （见上面 `setVisible`），但没人接它的 triggered —— 点下去什么都不发生，也不报错。
-     * 现在两种情况都由 `checkForUpdates()` 自己分派：有 updater 走更新器，没有就开 Releases 页。
-     */
     connect(ui->actionCheckUpdate, &QAction::triggered, this, &MainWindow::checkForUpdates);
-
-    if (APPLICATION->updaterEnabled()) {
-        bool updatesAllowed = APPLICATION->updatesAreAllowed();
-        updatesAllowedChanged(updatesAllowed);
-
-        // set up the updater object.
-        auto updater = APPLICATION->updater();
-
-        if (updater) {
-            connect(updater, &ExternalUpdater::canCheckForUpdatesChanged, this, &MainWindow::updatesAllowedChanged);
-        }
-    }
 
     connect(ui->actionUndoTrashInstance, &QAction::triggered, this, &MainWindow::undoTrashInstance);
 
@@ -1087,14 +1057,6 @@ void MainWindow::repopulateAccountsMenu()
     ui->accountsMenu->addAction(ui->actionManageAccounts);
 
     accountsButtonMenu->addActions(ui->accountsMenu->actions());
-}
-
-void MainWindow::updatesAllowedChanged(bool allowed)
-{
-    if (!APPLICATION->updaterEnabled()) {
-        return;
-    }
-    ui->actionCheckUpdate->setEnabled(allowed);
 }
 
 /*
@@ -2461,18 +2423,12 @@ void MainWindow::refreshInstances()
 
 void MainWindow::checkForUpdates()
 {
-    if (APPLICATION->updaterEnabled()) {
-        APPLICATION->triggerUpdateCheck();
-        return;
-    }
-
-    // 没有 updater 时的兜底：把人送到 Releases 页，而不是往日志里写一句就完事
     if (BuildConfig.LAUNCHER_GIT.isEmpty()) {
-        qWarning() << "Updater not set up and no repository URL; cannot check for updates.";
+        qWarning() << "No repository URL configured; cannot open Releases page.";
         return;
     }
     const QString releasesUrl = BuildConfig.LAUNCHER_GIT + QStringLiteral("/releases/latest");
-    qInfo() << "Check for updates: updater disabled, opening" << releasesUrl;
+    qInfo() << "Check for updates: opening" << releasesUrl;
     DesktopServices::openUrl(QUrl(releasesUrl));
 }
 

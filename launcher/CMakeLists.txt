@@ -167,21 +167,6 @@ set(LAUNCH_SOURCES
     logs/LogParser.h
 )
 
-# Old update system
-set(UPDATE_SOURCES
-    updater/ExternalUpdater.h
-)
-
-set(MAC_UPDATE_SOURCES
-    updater/MacSparkleUpdater.h
-    updater/MacSparkleUpdater.mm
-)
-
-set(ATLAS_UPDATE_SOURCES
-    updater/AtlasExternalUpdater.h
-    updater/AtlasExternalUpdater.cpp
-)
-
 # Backend for the news bar... there's usually no news.
 set(NEWS_SOURCES
     # News System
@@ -598,73 +583,6 @@ set(LINKEXE_SOURCES
     DesktopServices.cpp
 )
 
-set(ATLASUPDATER_SOURCES
-    updater/atlasupdater/AtlasUpdater.h
-    updater/atlasupdater/AtlasUpdater.cpp
-    updater/atlasupdater/UpdaterDialogs.h
-    updater/atlasupdater/UpdaterDialogs.cpp
-    updater/atlasupdater/GitHubRelease.h
-    updater/atlasupdater/GitHubRelease.cpp
-
-    Json.h
-    Json.cpp
-    FileSystem.h
-    FileSystem.cpp
-    StringUtils.h
-    StringUtils.cpp
-    DesktopServices.h
-    DesktopServices.cpp
-    Version.h
-    Version.cpp
-    Markdown.h
-    Markdown.cpp
-
-    # Zip
-    MMCZip.h
-    MMCZip.cpp
-    archive/ArchiveReader.cpp
-    archive/ArchiveReader.h
-    archive/ArchiveWriter.cpp
-    archive/ArchiveWriter.h
-
-    # Time
-    MMCTime.h
-    MMCTime.cpp
-
-    net/ByteArraySink.h
-    net/ChecksumValidator.h
-    net/FileSink.cpp
-    net/FileSink.h
-    net/HttpMetaCache.cpp
-    net/HttpMetaCache.h
-    net/Logging.h
-    net/Logging.cpp
-    net/Request.cpp
-    net/Request.h
-    net/NetJob.cpp
-    net/NetJob.h
-    net/NetUtils.h
-    net/Sink.h
-    net/Validator.h
-    net/HeaderProxy.h
-    net/RawHeaderProxy.h
-
-    ui/dialogs/ProgressDialog.cpp
-    ui/dialogs/ProgressDialog.h
-    ui/widgets/DownloadPanel.cpp
-    ui/widgets/DownloadPanel.h
-    ui/widgets/SubTaskProgressBar.h
-    ui/widgets/SubTaskProgressBar.cpp
-)
-
-if(WIN32)
-    set(ATLASUPDATER_SOURCES
-        console/WindowsConsole.h
-        console/WindowsConsole.cpp
-        ${ATLASUPDATER_SOURCES}
-    )
-endif()
-
 ######## Logging categories ########
 
 ecm_qt_declare_logging_category(CORE_SOURCES
@@ -903,7 +821,6 @@ set(LOGIC_SOURCES
     ${MAPS_SOURCES}
     ${NET_SOURCES}
     ${LAUNCH_SOURCES}
-    ${UPDATE_SOURCES}
     ${NEWS_SOURCES}
     ${MINECRAFT_SOURCES}
     ${SCREENSHOTS_SOURCES}
@@ -922,12 +839,6 @@ set(LOGIC_SOURCES
     ${TECHNIC_SOURCES}
     ${ATLAUNCHER_SOURCES}
 )
-
-if(APPLE AND Launcher_ENABLE_UPDATER)
-    set (LOGIC_SOURCES ${LOGIC_SOURCES} ${MAC_UPDATE_SOURCES})
-else()
-    set (LOGIC_SOURCES ${LOGIC_SOURCES} ${ATLAS_UPDATE_SOURCES})
-endif()
 
 SET(LAUNCHER_SOURCES
     # Application base
@@ -1487,23 +1398,12 @@ if(APPLE)
     set(CMAKE_MACOSX_RPATH 1)
     set(CMAKE_INSTALL_RPATH "@loader_path/../Frameworks/")
 
-    if(Launcher_ENABLE_UPDATER)
-        file(DOWNLOAD ${MACOSX_SPARKLE_DOWNLOAD_URL} ${CMAKE_BINARY_DIR}/Sparkle.tar.xz EXPECTED_HASH SHA256=${MACOSX_SPARKLE_SHA256})
-        file(ARCHIVE_EXTRACT INPUT ${CMAKE_BINARY_DIR}/Sparkle.tar.xz DESTINATION ${CMAKE_BINARY_DIR}/frameworks/Sparkle)
-
-        find_library(SPARKLE_FRAMEWORK Sparkle "${CMAKE_BINARY_DIR}/frameworks/Sparkle")
-        add_compile_definitions(SPARKLE_ENABLED)
-    endif()
-
     target_link_libraries(Launcher_logic
         "-framework AppKit"
         "-framework Carbon"
         "-framework Foundation"
         "-framework ApplicationServices"
     )
-    if(Launcher_ENABLE_UPDATER)
-        target_link_libraries(Launcher_logic ${SPARKLE_FRAMEWORK})
-    endif()
 endif()
 
 add_executable(${Launcher_Name} MACOSX_BUNDLE WIN32 main.cpp ${LAUNCHER_RCS})
@@ -1541,58 +1441,6 @@ install(TARGETS ${Launcher_Name}
 # Deploy PDBs
 if(CMAKE_CXX_LINKER_SUPPORTS_PDB)
     install(FILES $<TARGET_PDB_FILE:${Launcher_Name}> DESTINATION ${BINARY_DEST_DIR} OPTIONAL)
-endif()
-
-if(Launcher_BUILD_UPDATER)
-    # Updater
-    add_library(atlas_updater_logic STATIC ${ATLASUPDATER_SOURCES} ${TASKS_SOURCES})
-    target_include_directories(atlas_updater_logic PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-
-    if(${Launcher_USE_PCH})
-        target_precompile_headers(atlas_updater_logic PRIVATE ${PRECOMPILED_HEADERS})
-    endif()
-
-    target_link_libraries(atlas_updater_logic
-        ${ZLIB_LIBRARIES}
-        BuildConfig
-        Qt${QT_VERSION_MAJOR}::Widgets
-        Qt${QT_VERSION_MAJOR}::Core
-        Qt${QT_VERSION_MAJOR}::Network
-        ${Launcher_QT_LIBS}
-        cmark::cmark
-    )
-    if(TARGET PkgConfig::libarchive)
-        target_link_libraries(atlas_updater_logic PkgConfig::libarchive)
-    else()
-        target_link_libraries(atlas_updater_logic LibArchive::LibArchive)
-    endif()
-
-    add_executable("${Launcher_Name}_updater" WIN32 updater/atlasupdater/updater_main.cpp)
-    target_sources("${Launcher_Name}_updater" PRIVATE updater/atlasupdater/updater.exe.manifest)
-    target_link_libraries("${Launcher_Name}_updater" atlas_updater_logic)
-
-    if(${Launcher_USE_PCH})
-        target_precompile_headers("${Launcher_Name}_updater" REUSE_FROM atlas_updater_logic)
-    endif()
-
-    if(DEFINED Launcher_APP_BINARY_NAME)
-        set_target_properties("${Launcher_Name}_updater" PROPERTIES OUTPUT_NAME "${Launcher_APP_BINARY_NAME}_updater")
-    endif()
-    if(DEFINED Launcher_BINARY_RPATH)
-        SET_TARGET_PROPERTIES("${Launcher_Name}_updater" PROPERTIES INSTALL_RPATH "${Launcher_BINARY_RPATH}")
-    endif()
-
-    install(TARGETS "${Launcher_Name}_updater"
-        BUNDLE DESTINATION "." COMPONENT Runtime
-        LIBRARY DESTINATION ${LIBRARY_DEST_DIR} COMPONENT Runtime
-        RUNTIME DESTINATION ${BINARY_DEST_DIR} COMPONENT Runtime
-        FRAMEWORK DESTINATION ${FRAMEWORK_DEST_DIR} COMPONENT Runtime
-    )
-
-    # Deploy PDBs
-    if(CMAKE_CXX_LINKER_SUPPORTS_PDB)
-        install(FILES $<TARGET_PDB_FILE:${Launcher_Name}_updater> DESTINATION ${BINARY_DEST_DIR} OPTIONAL)
-    endif()
 endif()
 
 if(WIN32 OR (DEFINED Launcher_BUILD_FILELINKER AND Launcher_BUILD_FILELINKER))
@@ -1648,13 +1496,6 @@ if(WIN32 OR (DEFINED Launcher_BUILD_FILELINKER AND Launcher_BUILD_FILELINKER))
     if(CMAKE_CXX_LINKER_SUPPORTS_PDB)
         install(FILES $<TARGET_PDB_FILE:${Launcher_Name}_filelink> DESTINATION ${BINARY_DEST_DIR} OPTIONAL)
     endif()
-endif()
-
-if (UNIX AND APPLE AND Launcher_ENABLE_UPDATER)
-    # Add Sparkle updater
-    # It has to be copied here instead of just allowing fixup_bundle to install it, otherwise essential parts of
-    # the framework aren't installed
-    install(DIRECTORY ${MACOSX_SPARKLE_DIR}/Sparkle.framework DESTINATION ${FRAMEWORK_DEST_DIR} USE_SOURCE_PERMISSIONS)
 endif()
 
 # Set basic compiler warning/error flags for all targets
@@ -1746,7 +1587,7 @@ if(CLANG_FORMAT)
     message(STATUS "Creating clang-format target")
     add_custom_target(
         clang-format
-        COMMAND ${CLANG_FORMAT} -i --style=file:${CMAKE_SOURCE_DIR}/.clang-format ${LOGIC_SOURCES} ${LAUNCHER_SOURCES} ${ATLASUPDATER_SOURCES} ${LINKEXE_SOURCES} ${PRECOMPILED_HEADERS}
+        COMMAND ${CLANG_FORMAT} -i --style=file:${CMAKE_SOURCE_DIR}/.clang-format ${LOGIC_SOURCES} ${LAUNCHER_SOURCES} ${LINKEXE_SOURCES} ${PRECOMPILED_HEADERS}
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
     )
 else()

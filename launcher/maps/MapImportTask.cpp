@@ -596,8 +596,8 @@ Result<> MapImportTask::writeMetadata()
     if (m_abortRequested.load())
         return std::unexpected{ QStringLiteral("导入已取消") };
 
-    // 准备入库元数据，但不在后台线程提前移走用户原压缩包；
-    // 真正调用 MapRepository::importIntoLibrary 推迟到 onExtractionFinished 确认无取消、无错误之后。
+    // 准备入库元数据，待 writeMetadata() 落盘并再次确认未取消后，
+    // 由后台解压线程末尾调用 MapRepository::importIntoLibrary 完成归库，避免阻塞 UI 线程。
     {
         const QString worldName = text::stripFormattingCodes(primary.level.levelName);
         bool hasChinese = false;

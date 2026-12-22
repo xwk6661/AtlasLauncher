@@ -90,8 +90,6 @@ class MainWindow : public QMainWindow {
 
     void checkInstancePathForProblems();
 
-    void updatesAllowedChanged(bool allowed);
-
     void processURLs(QList<QUrl> urls);
    signals:
     void isClosing();
