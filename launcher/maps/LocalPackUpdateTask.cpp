@@ -222,12 +222,32 @@ bool rollbackFromJournal(const QString& txDir)
         return false;
 
     const QJsonObject root = doc.object();
+    const QString instanceRoot = QFileInfo(txDir).absolutePath();
+    auto isSafeChildPath = [](const QString& rootDir, const QString& targetPath) -> bool {
+        const QString cleanRoot = QDir::cleanPath(QFileInfo(rootDir).absoluteFilePath());
+        const QString cleanTarget = QDir::cleanPath(QFileInfo(targetPath).absoluteFilePath());
+        if (cleanRoot.isEmpty() || cleanTarget.isEmpty())
+            return false;
+        const QString prefix = cleanRoot.endsWith(QLatin1Char('/')) ? cleanRoot : (cleanRoot + QLatin1Char('/'));
+#ifdef Q_OS_WIN
+        return cleanTarget.startsWith(prefix, Qt::CaseInsensitive);
+#else
+        return cleanTarget.startsWith(prefix, Qt::CaseSensitive);
+#endif
+    };
     bool allOk = true;
 
     const QJsonArray created = root.value(QStringLiteral("created")).toArray();
     for (int i = created.size() - 1; i >= 0; --i) {
         const QString path = created.at(i).toString();
-        if (!path.isEmpty() && QFileInfo::exists(path) && !QFile::remove(path)) {
+        if (path.isEmpty() || !isSafeChildPath(instanceRoot, path)) {
+            if (!path.isEmpty()) {
+                qWarning() << "LocalPackUpdateTask: 拒绝回滚实例目录外的路径:" << path;
+                allOk = false;
+            }
+            continue;
+        }
+        if (QFileInfo::exists(path) && !QFile::remove(path)) {
             qWarning() << "LocalPackUpdateTask: 回滚删除新建文件失败:" << path;
             allOk = false;
         }
@@ -238,7 +258,14 @@ bool rollbackFromJournal(const QString& txDir)
         const QJsonObject entry = backups.at(i).toObject();
         const QString orig = entry.value(QStringLiteral("originalPath")).toString();
         const QString bak = entry.value(QStringLiteral("backupPath")).toString();
-        if (orig.isEmpty() || bak.isEmpty() || !QFileInfo::exists(bak))
+        if (orig.isEmpty() || bak.isEmpty())
+            continue;
+        if (!isSafeChildPath(instanceRoot, orig) || !isSafeChildPath(txDir, bak)) {
+            qWarning() << "LocalPackUpdateTask: 拒绝回滚越界备份条目:" << orig << bak;
+            allOk = false;
+            continue;
+        }
+        if (!QFileInfo::exists(bak))
             continue;
         if (!FS::ensureFolderPathExists(QFileInfo(orig).absolutePath())) {
             qWarning() << "LocalPackUpdateTask: 回滚重建目录失败:" << orig;

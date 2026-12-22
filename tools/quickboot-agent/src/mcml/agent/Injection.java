@@ -185,7 +185,7 @@ final class Injection implements ClassFileTransformer {
                             || (hasExplicitMenu && name.equals(menuMethod) && desc.equals("()V"))
                             || (name.equals("func_73866_w_") && desc.equals("()V"))
                             || (name.equals("initGui") && desc.equals("()V"))
-                            || (!hasExplicitMenu && name.equals("init") && desc.equals("()V"));
+                            || (name.equals("init") && desc.equals("()V"));
                     if (!match) return mv;
                     patched[0] = true;
                     return new MethodVisitor(Opcodes.ASM9, mv) {
@@ -242,7 +242,7 @@ final class Injection implements ClassFileTransformer {
                 public MethodVisitor visitMethod(int access, String name, String desc,
                                                  String signature, String[] exceptions) {
                     MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions);
-                    if (!name.equals("<init>") || !desc.equals("()V")) return mv;
+                    if (!name.equals("<init>") || (!desc.equals("()V") && !desc.equals("(Z)V"))) return mv;
                     patched[0] = true;
                     return new AdviceAdapter(Opcodes.ASM9, mv, access, name, desc) {
                         @Override
@@ -288,7 +288,7 @@ final class Injection implements ClassFileTransformer {
                     MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions);
 
                     boolean hasExplicitSave = saveMethod != null && !saveMethod.isEmpty();
-                    boolean matchSave = withSave && (
+                    boolean matchSave = withSave && !savePatched[0] && (
                         (hasExplicitSave && name.equals(saveMethod) && desc.equals(saveDesc))
                         || (name.equals("func_71267_a") && desc.equals("(Z)V"))
                         || (name.equals("saveAllWorlds") && desc.equals("(Z)V"))

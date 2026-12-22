@@ -176,6 +176,12 @@ QString jvmSafeFilePath(const QString& filePath)
         });
     };
     if (!isPureAsciiSafe(candidate)) {
+        const QString pathHash = QString::fromLatin1(
+            QCryptographicHash::hash(fi.absoluteFilePath().toUtf8(), QCryptographicHash::Sha256).toHex().left(12));
+        const QString base = fi.completeBaseName();
+        const QString ext = fi.suffix();
+        const QString isolatedName = ext.isEmpty() ? QStringLiteral("%1-%2").arg(base, pathHash)
+                                                   : QStringLiteral("%1-%2.%3").arg(base, pathHash, ext);
         const QStringList logDirs = {
             FS::PathCombine(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation), QStringLiteral("AtlasLauncher/agent-logs")),
             FS::PathCombine(QDir::tempPath(), QStringLiteral("AtlasLauncher/agent-logs")),
@@ -183,7 +189,7 @@ QString jvmSafeFilePath(const QString& filePath)
         for (const QString& dirPath : logDirs) {
             if (!isPureAsciiSafe(dirPath) || !FS::ensureFolderPathExists(dirPath))
                 continue;
-            const QString asciiFile = QDir::toNativeSeparators(QDir(dirPath).filePath(fi.fileName()));
+            const QString asciiFile = QDir::toNativeSeparators(QDir(dirPath).filePath(isolatedName));
             if (isPureAsciiSafe(asciiFile)) {
                 qInfo().noquote() << "Agent: 8.3 short name unavailable for log path, using ASCII fallback:" << asciiFile;
                 return asciiFile;
@@ -286,6 +292,11 @@ bool AgentBootstrap::hasAgentJar()
 {
     ensureAgentsResources();
     return QFile::exists(jarTargetPath()) || QFile::exists(QStringLiteral(":/agents/quickboot.jar"));
+}
+
+QString AgentBootstrap::resolvedAgentLogPath(const QString& instanceRoot)
+{
+    return jvmSafeFilePath(FS::PathCombine(instanceRoot, QStringLiteral("agent.log")));
 }
 
 QString AgentBootstrap::agentJarPath()

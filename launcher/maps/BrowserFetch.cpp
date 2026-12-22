@@ -483,6 +483,9 @@ go();
     QString proxyArg = QStringLiteral("--no-proxy-server");
     const auto proxyInfo = resolveHallProxy(m_url.host());
     if (proxyInfo.proxy.type() != QNetworkProxy::NoProxy && !proxyInfo.proxy.hostName().isEmpty() && proxyInfo.proxy.port() > 0) {
+        if (!proxyInfo.proxy.user().isEmpty() || !proxyInfo.proxy.password().isEmpty()) {
+            qWarning() << "BrowserFetch: headless Chromium --proxy-server does not support inline proxy credentials; auth may fail";
+        }
         const QString scheme = (proxyInfo.proxy.type() == QNetworkProxy::Socks5Proxy) ? QStringLiteral("socks5") : QStringLiteral("http");
         proxyArg = QStringLiteral("--proxy-server=%1://%2:%3").arg(scheme, proxyInfo.proxy.hostName()).arg(proxyInfo.proxy.port());
     }

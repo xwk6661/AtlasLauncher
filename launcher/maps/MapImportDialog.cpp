@@ -96,7 +96,7 @@ MapImportDialog::MapImportDialog(const MapScanResult& scan, QWidget* parent) : Q
     m_loaderVersionCombo = new QComboBox(this);
     m_loaderVersionCombo->setEditable(true);
     m_loaderVersionCombo->setInsertPolicy(QComboBox::NoInsert);
-    m_loaderVersionCombo->lineEdit()->setPlaceholderText(tr("可留空（先用原版启动，之后再补加载器）"));
+    m_loaderVersionCombo->lineEdit()->setPlaceholderText(tr("选择或输入加载器版本（不需要加载器请先切回原版）"));
     m_loaderVersionCombo->setToolTip(tr("按当前 MC 版本与加载器列出本地清单里的版本；默认选推荐项。\n"
                                         "清单里没有时可以直接输入版本号。"));
 
@@ -248,7 +248,11 @@ MapImportDialog::MapImportDialog(const MapScanResult& scan, QWidget* parent) : Q
         // 换了 MC 版本，加载器清单也要跟着换（Forge 的 36.x 只对应 1.16.5）
         reloadLoaderVersions();
     });
-    connect(m_loaderCombo, &QComboBox::currentTextChanged, this, [this](const QString&) { reloadLoaderVersions(); });
+    connect(m_loaderCombo, &QComboBox::currentTextChanged, this, [this](const QString&) {
+        reloadLoaderVersions();
+        refreshConfirmState();
+    });
+    connect(m_loaderVersionCombo, &QComboBox::currentTextChanged, this, [this](const QString&) { refreshConfirmState(); });
     // 只有「用户真的在改名」才算改过；程序回填不算（否则切世界时名字就不会跟着变）
     connect(m_nameEdit, &QLineEdit::textEdited, this, [this](const QString&) { m_nameTouched = true; });
 
@@ -278,8 +282,17 @@ void MapImportDialog::refreshConfirmState()
     if (m_okButton == nullptr)
         return;
     const bool launchable = MapVersionDetector::isLaunchableVersion(effectiveVersion());
-    m_okButton->setEnabled(launchable);
-    m_okButton->setText(launchable ? m_okDefaultText : tr("请先选择版本"));
+    const QString loader = m_loaderCombo != nullptr ? m_loaderCombo->currentText().trimmed() : QString();
+    const bool needsLoaderVersion =
+        !loader.isEmpty() && loader != QLatin1String("vanilla") &&
+        (m_loaderVersionCombo == nullptr || m_loaderVersionCombo->currentText().trimmed().isEmpty());
+    m_okButton->setEnabled(launchable && !needsLoaderVersion);
+    if (!launchable)
+        m_okButton->setText(tr("请先选择版本"));
+    else if (needsLoaderVersion)
+        m_okButton->setText(tr("请先选择加载器版本"));
+    else
+        m_okButton->setText(m_okDefaultText);
 }
 
 void MapImportDialog::worldChanged()
@@ -403,7 +416,7 @@ void MapImportDialog::fillLoaderVersions()
         // 玩家可能已经手填了版本号（清单没同步的环境很常见），别把它清掉
         m_loaderVersionCombo->setEditText(current);
         m_loaderVersionCombo->lineEdit()->setPlaceholderText(
-            mcVersion.isEmpty() ? tr("先选游戏版本") : tr("本地没有清单，可直接输入版本号（留空则按原版导入）"));
+            mcVersion.isEmpty() ? tr("先选游戏版本") : tr("本地没有清单，请手填加载器版本（或切回原版）"));
         if (mcVersion.isEmpty()) {
             m_loaderVersionCombo->setToolTip(tr("先选一个游戏版本，再挑加载器版本。"));
         } else {
@@ -411,12 +424,13 @@ void MapImportDialog::fillLoaderVersions()
                                                 "可以先去实例「版本」页装一次加载器，或直接手填版本号。")
                                                 .arg(m_loaderCombo->currentText(), mcVersion));
         }
+        refreshConfirmState();
         return;
     }
 
     for (const auto& version : versions)
         m_loaderVersionCombo->addItem(version);
-    m_loaderVersionCombo->lineEdit()->setPlaceholderText(tr("留空则按原版导入"));
+    m_loaderVersionCombo->lineEdit()->setPlaceholderText(tr("选择或输入加载器版本"));
 
     const int existing = current.isEmpty() ? -1 : m_loaderVersionCombo->findText(current);
     if (existing >= 0)
@@ -427,6 +441,7 @@ void MapImportDialog::fillLoaderVersions()
         m_loaderVersionCombo->setCurrentIndex(recommended);
     else
         m_loaderVersionCombo->setCurrentIndex(0);
+    refreshConfirmState();
 }
 
 void MapImportDialog::updateEvidence()

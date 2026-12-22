@@ -54,11 +54,27 @@ int copyMissing(const QString& src, const QString& dst, int total, int* done, co
         const QString rel = QDir(src).relativeFilePath(from);
         const QString to = FS::PathCombine(dst, rel);
 
-        if (!QFileInfo::exists(to)) {
+        const QFileInfo srcInfo(from);
+        const QFileInfo dstInfo(to);
+        const bool alreadyComplete = dstInfo.exists() && dstInfo.isFile() && dstInfo.size() == srcInfo.size();
+        if (!alreadyComplete) {
             const QString tmp = to + QStringLiteral(".atlas-copy.tmp");
+            const QString bak = to + QStringLiteral(".atlas-copy.bak");
             QFile::remove(tmp);
-            const bool ok = FS::ensureFolderPathExists(QFileInfo(to).absolutePath()) &&
-                            QFile::copy(from, tmp) && QFile::rename(tmp, to);
+            QFile::remove(bak);
+            bool ok = FS::ensureFolderPathExists(dstInfo.absolutePath()) && QFile::copy(from, tmp);
+            if (ok) {
+                const bool hadExisting = dstInfo.exists();
+                if (hadExisting && !QFile::rename(to, bak)) {
+                    ok = false;
+                } else if (!QFile::rename(tmp, to)) {
+                    if (hadExisting)
+                        QFile::rename(bak, to);
+                    ok = false;
+                } else if (hadExisting) {
+                    QFile::remove(bak);
+                }
+            }
             if (!ok) {
                 QFile::remove(tmp);
                 if (errors != nullptr && errors->size() < 5)

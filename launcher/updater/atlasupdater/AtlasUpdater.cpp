@@ -725,8 +725,8 @@ QList<GitHubReleaseAsset> AtlasUpdaterApp::validReleaseArtifacts(const GitHubRel
         qWarning() << "Build platform is not set!";
     }
     for (const auto& asset : release.assets) {
-        if (asset.name.endsWith(".zsync")) {
-            qDebug() << "Rejecting zsync file" << asset.name;
+        if (asset.name.endsWith(".zsync") || asset.name.endsWith(".sha256", Qt::CaseInsensitive)) {
+            qDebug() << "Rejecting sidecar file" << asset.name;
             continue;
         }
         if (!m_isAppimage && asset.name.toLower().endsWith("appimage")) {
@@ -743,11 +743,12 @@ QList<GitHubReleaseAsset> AtlasUpdaterApp::validReleaseArtifacts(const GitHubRel
         auto assetIsArm = assetName.contains("arm64");
         auto assetIsArchive = assetName.endsWith(".zip") || assetName.endsWith(".tar.gz");
 
-        bool forPlatform = !platform.isEmpty() && assetName.contains(platform);
+        bool forPlatform = !platform.isEmpty() && (assetName.contains(platform) ||
+                                                   (platform.contains("windows") && assetName.contains("win64")));
         if (!forPlatform) {
             qDebug() << "Rejecting" << asset.name << "because platforms do not match";
         }
-        bool forPortable = assetName.contains("portable");
+        bool forPortable = assetName.contains("portable") || (assetName.contains("win64") && assetIsArchive);
         if (forPlatform && assetName.contains("legacy") && !platform.contains("legacy")) {
             qDebug() << "Rejecting" << asset.name << "because platforms do not match";
             forPlatform = false;
@@ -1071,10 +1072,10 @@ void AtlasUpdaterApp::performInstall(const QFileInfo& file)
 
 void AtlasUpdaterApp::unpackAndInstall(const QFileInfo& archive)
 {
-    logUpdate(tr("Backing up install"));
-    backupAppDir();
-
+    // 先解压并校验新包，确认解压成功后再备份/移除旧文件，避免解压失败直接把现网安装目录删空
     if (auto loc = unpackArchive(archive)) {
+        logUpdate(tr("Backing up install"));
+        backupAppDir();
         auto markerFilePath = loc.value().absoluteFilePath(".atlas_launcher_updater_unpack.marker");
         if (auto res = FS::write(markerFilePath, m_rootPath.toUtf8()); !res) {
             qFatal("Failed to write unpack marker: %s", res.error().toUtf8().constData());
@@ -1235,6 +1236,9 @@ void AtlasUpdaterApp::backupAppDir()
 std::optional<QDir> AtlasUpdaterApp::unpackArchive(const QFileInfo& archive)
 {
     auto tempExtractPath = FS::PathCombine(m_dataPath, "atlas_launcher_update_release");
+    if (QFileInfo::exists(tempExtractPath)) {
+        FS::deletePath(tempExtractPath);
+    }
     FS::ensureFolderPathExists(tempExtractPath);
     auto tmpExtractDir = QDir(tempExtractPath);
 

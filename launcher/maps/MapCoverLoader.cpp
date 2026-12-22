@@ -369,7 +369,8 @@ QImage MapCoverLoader::loadFromDisk(const QString& url) const
     QFile file(cachePath(url));
     if (!file.open(QIODevice::ReadOnly))
         return {};
-    return QImage::fromData(file.readAll(), "JPG");
+    // 自动探测格式：兼容 JPEG 重编码失败时落盘的 PNG/WebP 原始字节
+    return QImage::fromData(file.readAll());
 }
 
 void MapCoverLoader::saveToDisk(const QString& url, const QByteArray& jpeg)
@@ -745,8 +746,13 @@ void MapCoverLoader::startBrowser()
 
     // 尊重用户配置的大厅代理，避免手动配了代理却在回落浏览器通道时被强制绕过
     QString proxyArg = QStringLiteral("--no-proxy-server");
-    const auto proxyInfo = resolveHallProxy();
+    const QString targetHost =
+        m_browserQueue.isEmpty() ? QStringLiteral("ctmmaps.com") : QUrl(m_browserQueue.first()).host();
+    const auto proxyInfo = resolveHallProxy(targetHost);
     if (proxyInfo.proxy.type() != QNetworkProxy::NoProxy && !proxyInfo.proxy.hostName().isEmpty() && proxyInfo.proxy.port() > 0) {
+        if (!proxyInfo.proxy.user().isEmpty() || !proxyInfo.proxy.password().isEmpty()) {
+            qWarning() << "MapCoverLoader: headless Chromium --proxy-server does not support inline proxy credentials; auth may fail";
+        }
         const QString scheme = (proxyInfo.proxy.type() == QNetworkProxy::Socks5Proxy) ? QStringLiteral("socks5") : QStringLiteral("http");
         proxyArg = QStringLiteral("--proxy-server=%1://%2:%3").arg(scheme, proxyInfo.proxy.hostName()).arg(proxyInfo.proxy.port());
     }
@@ -793,8 +799,11 @@ void MapCoverLoader::startBrowser()
         const auto dom = m_browser->read(kMaxCoverDomBytes);
         m_browser->deleteLater();
         m_browser = nullptr;
-        QDir(m_browserProfile).removeRecursively();
+        const QString profileToClean = m_browserProfile;
         m_browserProfile.clear();
+        if (!profileToClean.isEmpty() && !QDir(profileToClean).removeRecursively()) {
+            QTimer::singleShot(1500, this, [profileToClean] { QDir(profileToClean).removeRecursively(); });
+        }
 
         const auto payload = extractCovers(dom);
         const auto document = QJsonDocument::fromJson(payload.toUtf8());

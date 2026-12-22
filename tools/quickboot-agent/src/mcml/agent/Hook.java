@@ -302,7 +302,7 @@ public final class Hook {
             startWatchdog(cfg);
             return;
         }
-        startGrace(cfg, 2000);
+        startGrace(cfg, 8000);
     }
 
     private static void finishSafe(final Config cfg, final String why) {
@@ -345,7 +345,7 @@ public final class Hook {
                 Object inst = fml.getMethod("instance").invoke(null);
                 if (inst != null) {
                     Method exitJava = fml.getMethod("exitJava", int.class, boolean.class);
-                    exitJava.invoke(inst, status, status == 0);
+                    exitJava.invoke(inst, status, false);
                     try { Thread.sleep(300); } catch (InterruptedException ignored) {}
                 }
             }

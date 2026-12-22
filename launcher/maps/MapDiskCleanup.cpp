@@ -113,10 +113,14 @@ CleanupStats MapDiskCleanup::cleanDirectoryTree(const QString& rootDir, int maxA
             continue;
         }
 
-        // 2. 超过 maxAgeDays 天未修改的 *.part 悬挂断点文件
+        // 2. 超过 maxAgeDays 天未修改的 *.part 悬挂断点文件（跳过存档目录，且手动清理时保留 10 分钟保护窗口）
         if (fileName.endsWith(QStringLiteral(".part"))) {
+            const QString normalizedPath = QDir::fromNativeSeparators(filePath);
+            if (normalizedPath.contains(QStringLiteral("/saves/"), Qt::CaseInsensitive))
+                continue;
             const QDateTime mtime = it.fileInfo().lastModified();
-            if (mtime.isValid() && mtime.daysTo(now) >= maxAgeDays) {
+            const qint64 graceSecs = maxAgeDays <= 0 ? 600 : static_cast<qint64>(maxAgeDays) * 86400;
+            if (mtime.isValid() && mtime.secsTo(now) >= graceSecs) {
                 const qint64 size = it.fileInfo().size();
                 if (QFile::remove(filePath)) {
                     stats.removedStalePartFiles++;
@@ -159,7 +163,9 @@ CleanupStats MapDiskCleanup::cleanStaleResidues(const QStringList& targetDirs, c
                 if (info.isSymLink())
                     continue;
                 const QDateTime mtime = info.lastModified();
-                if (maxAgeDays > 0 && (!mtime.isValid() || mtime.secsTo(now) < kTmpDirGraceSecs))
+                // 即使手动清理传 maxAgeDays <= 0，也保留 10 分钟保护窗口，避免误删正在进行的导入临时目录
+                const qint64 tmpGraceSecs = maxAgeDays <= 0 ? 600 : kTmpDirGraceSecs;
+                if (!mtime.isValid() || mtime.secsTo(now) < tmpGraceSecs)
                     continue;
                 const QString canonicalEntry = info.canonicalFilePath();
                 if (!canonicalTmp.isEmpty() && !canonicalEntry.isEmpty() &&

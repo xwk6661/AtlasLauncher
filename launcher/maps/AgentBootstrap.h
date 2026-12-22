@@ -93,6 +93,8 @@ class AgentBootstrap : public QObject {
     /// agent jar 是否随包存在
     static bool hasAgentJar();
     static QString agentJarPath();
+    /// 解析实际传给 JVM 的 agent.log 路径（Windows 非 ASCII 且无 8.3 短路径时会回退到隔离的 ASCII 目录）
+    static QString resolvedAgentLogPath(const QString& instanceRoot);
 
     /**
      * Agent jar 与 `introskip-*.log` 的释放目录。
