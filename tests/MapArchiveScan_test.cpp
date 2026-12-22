@@ -86,6 +86,23 @@ class MapArchiveScanTest : public QObject {
         QCOMPARE(DataVersionTable::javaMajorFor(QStringLiteral("1.17.1")), 16);
         QCOMPARE(DataVersionTable::javaMajorFor(QStringLiteral("1.20.4")), 17);
         QCOMPARE(DataVersionTable::javaMajorFor(QStringLiteral("1.21.1")), 21);
+        // 快照 / 预发布版也应正确判断 QuickPlay 与推荐 Java 主版本
+        QVERIFY(DataVersionTable::supportsQuickPlay(QStringLiteral("23w14a")));
+        QVERIFY(DataVersionTable::supportsQuickPlay(QStringLiteral("24w14a")));
+        QVERIFY(DataVersionTable::supportsQuickPlay(QStringLiteral("1.21.5-pre2")));
+        QVERIFY(DataVersionTable::supportsQuickPlay(QStringLiteral("26.1-snapshot-1")));
+        QVERIFY(!DataVersionTable::supportsQuickPlay(QStringLiteral("22w11a")));
+        QCOMPARE(DataVersionTable::javaMajorFor(QStringLiteral("24w14a")), 21);
+        QCOMPARE(DataVersionTable::javaMajorFor(QStringLiteral("23w14a")), 17);
+        QCOMPARE(DataVersionTable::javaMajorFor(QStringLiteral("1.21.5-pre2")), 21);
+        QCOMPARE(DataVersionTable::javaMajorFor(QStringLiteral("26.1-snapshot-1")), 21);
+        // 含未知 DataVersion 的 1.9+ 存档绝不能在 L3 兜底被猜成 1.8.9
+        MapDetectInput unknownModern;
+        unknownModern.level.storageVersion = 19133;
+        unknownModern.level.hasBorderSize = true;
+        unknownModern.level.dataVersion = 99999;
+        const auto modernGuess = MapVersionDetector::detect(unknownModern);
+        QCOMPARE(modernGuess.mcVersion, QStringLiteral("unknown"));
     }
 
     void test_normalizeVersion()

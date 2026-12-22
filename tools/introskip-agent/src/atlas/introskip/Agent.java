@@ -421,7 +421,7 @@ public final class Agent {
             if (!remapped && !targetClass.equals(className)) {
                 return null;
             }
-            if (targetDefer && loader != null) {
+            if (loader != null) {
                 tryAddTransformerExclusion(loader);
             }
             try {

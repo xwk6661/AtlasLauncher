@@ -162,10 +162,13 @@ void MapLibrary::rememberImported(const QString& archivePath, const QString& mcV
         // 导入时玩家明确选过的关联/语言，优先级高于已有值（但分类与中文名仍然只在空时补）
         const auto writeIdentity = [&](QJsonObject& object) {
             if (!hallSlug.isEmpty()) {
+                const QJsonObject existingHall = object.value("hall").toObject();
+                const bool alreadyVerified =
+                    existingHall.value("slug").toString() == hallSlug && existingHall.value("verified").toBool(false);
                 QJsonObject hall;
                 hall.insert("slug", hallSlug);
-                // 预选 ≠ 确认：自动候选只写 false，交给「待确认关联」核（01 §10）
-                hall.insert("verified", hallVerified);
+                // 预选 ≠ 确认：自动候选只写 false，但绝不把已人工确认的同条目降级回 false
+                hall.insert("verified", hallVerified || alreadyVerified);
                 object.insert("hall", hall);
             }
             if (!info.isEmpty())
@@ -300,6 +303,7 @@ bool MapLibrary::removeItems(const QStringList& files, QString* error)
     }
 
     if (!saveIndex()) {
+        emit changed();
         if (error != nullptr)
             *error = QCoreApplication::translate("MapLibrary", "文件已删除，但索引写不进去：%1")
                          .arg(QDir::toNativeSeparators(indexPath()));
@@ -341,6 +345,7 @@ int MapLibrary::autoLinkUnassigned()
     if (links.isEmpty())
         return 0;
 
+    const auto savedItems = m_items;
     for (auto& item : m_items) {
         const auto it = links.constFind(item.file);
         if (it == links.constEnd())
@@ -349,8 +354,11 @@ int MapLibrary::autoLinkUnassigned()
         item.hallVerified = false;
     }
 
-    if (!saveIndex())
-        qWarning() << "MapLibrary: 自动关联后写索引失败" << indexPath();
+    if (!saveIndex()) {
+        qWarning() << "MapLibrary: 自动关联后写索引失败，已回滚内存状态" << indexPath();
+        m_items = savedItems;
+        return 0;
+    }
     emit changed();
     return static_cast<int>(links.size());
 }

@@ -505,9 +505,13 @@ void HallAPI::finish(QNetworkReply* reply)
                 (!m_snapshot.listRows.isEmpty() && m_pending.listRows.size() < m_snapshot.listRows.size()) ||
                 (!m_snapshot.detailRows.isEmpty() && m_pending.detailRows.size() < m_snapshot.detailRows.size());
             if (!failedDuringCoreData && !m_pending.listRows.isEmpty() && !wouldDegradeExistingCache) {
-                if (m_pending.userRows.isEmpty() && !m_snapshot.userRows.isEmpty())
+                const bool userIncomplete = (m_kind == Request::SyncUsers) || m_pending.userRows.isEmpty() ||
+                                            m_pending.userRows.size() < m_snapshot.userRows.size();
+                if (userIncomplete && !m_snapshot.userRows.isEmpty())
                     m_pending.userRows = m_snapshot.userRows;
-                if (m_pending.reviewRows.isEmpty() && !m_snapshot.reviewRows.isEmpty())
+                const bool reviewIncomplete = (m_kind == Request::SyncReviews) || m_pending.reviewRows.isEmpty() ||
+                                              m_pending.reviewRows.size() < m_snapshot.reviewRows.size();
+                if (reviewIncomplete && !m_snapshot.reviewRows.isEmpty())
                     m_pending.reviewRows = m_snapshot.reviewRows;
                 startSyncStep(4);
                 return;

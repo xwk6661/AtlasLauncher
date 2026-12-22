@@ -19,6 +19,7 @@
 
 #include <QDateTime>
 #include <QDebug>
+#include <QDir>
 #include <QFile>
 #include <QLockFile>
 
@@ -446,9 +447,14 @@ MapLaunchPrep::Plan MapLaunchPrep::prepareForLaunch(MinecraftInstance* instance,
 
 void MapLaunchPrep::clearAgentLog(const QString& instanceRoot)
 {
-    const QString path = FS::PathCombine(instanceRoot, QStringLiteral("agent.log"));
-    if (QFile::exists(path) && !QFile::remove(path))
-        qWarning() << "MapLaunchPrep: 无法删除上次的 agent.log" << path;
+    const QString directPath = FS::PathCombine(instanceRoot, QStringLiteral("agent.log"));
+    const QString resolvedPath = AgentBootstrap::resolvedAgentLogPath(instanceRoot);
+    if (QFile::exists(directPath) && !QFile::remove(directPath))
+        qWarning() << "MapLaunchPrep: 无法删除上次的 agent.log" << directPath;
+    if (!resolvedPath.isEmpty() && QDir::cleanPath(resolvedPath) != QDir::cleanPath(directPath) && QFile::exists(resolvedPath) &&
+        !QFile::remove(resolvedPath)) {
+        qWarning() << "MapLaunchPrep: 无法删除上次的回退 agent.log" << resolvedPath;
+    }
 }
 
 void MapLaunchPrep::installExitTracker(MinecraftInstance* instance)
@@ -478,7 +484,9 @@ QString MapLaunchPrep::detectExitStatus(const QString& instanceRoot)
 {
     // Agent 自己写日志文件（Forge 会把 stdout 重定向进 log4j，管道收不到标记），
     // 所以退出后直接读文件尾部，比依赖进程退出码可靠。
-    QFile log(FS::PathCombine(instanceRoot, QStringLiteral("agent.log")));
+    const QString resolvedPath = AgentBootstrap::resolvedAgentLogPath(instanceRoot);
+    const QString directPath = FS::PathCombine(instanceRoot, QStringLiteral("agent.log"));
+    QFile log((!resolvedPath.isEmpty() && QFile::exists(resolvedPath)) ? resolvedPath : directPath);
     if (!log.open(QIODevice::ReadOnly))
         return QStringLiteral("unknown");
 

@@ -402,11 +402,6 @@ void MapLibrary::reload()
     m_root = nextRoot;
     m_loadedFiles.clear();
     m_loadedCategories.clear();
-    for (const auto& val : m_root.value("entries").toArray()) {
-        const QString fileKey = val.toObject().value("file").toString();
-        if (!fileKey.isEmpty())
-            m_loadedFiles.insert(fileKey);
-    }
     for (const auto& val : m_root.value("categories").toArray()) {
         const QString catId = val.toObject().value("id").toString().trimmed().toLower();
         if (!catId.isEmpty())
@@ -510,6 +505,7 @@ void MapLibrary::reload()
         item.installedInstances = installed.value(file);
         item.installed = !item.installedInstances.isEmpty();
         m_items.append(item);
+        m_loadedFiles.insert(item.file);
     }
 
     // 已安装的排前面，再按显示名

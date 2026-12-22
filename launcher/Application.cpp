@@ -1219,9 +1219,11 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
             msgBox.setModal(true);
             auto maybeRes = FS::read(updateLogPath);
             if (!maybeRes) {
-                qFatal("Failed to read update log: %s", maybeRes.error().toUtf8().constData());
+                qWarning() << "Failed to read update log:" << maybeRes.error();
+                msgBox.setDetailedText(tr("Update log unavailable: %1").arg(maybeRes.error()));
+            } else {
+                msgBox.setDetailedText(maybeRes.value());
             }
-            msgBox.setDetailedText(maybeRes.value());
             msgBox.setMinimumWidth(460);
             msgBox.adjustSize();
             auto res = msgBox.exec();
@@ -1255,9 +1257,11 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
             msgBox.setModal(true);
             auto maybeRes = FS::read(updateLogPath);
             if (!maybeRes) {
-                qFatal("Failed to read update log: %s", maybeRes.error().toUtf8().constData());
+                qWarning() << "Failed to read update log:" << maybeRes.error();
+                msgBox.setDetailedText(tr("Update log unavailable: %1").arg(maybeRes.error()));
+            } else {
+                msgBox.setDetailedText(maybeRes.value());
             }
-            msgBox.setDetailedText(maybeRes.value());
             msgBox.setMinimumWidth(460);
             msgBox.adjustSize();
             auto res = msgBox.exec();
@@ -1290,9 +1294,11 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
             msgBox->setDefaultButton(QMessageBox::Ok);
             auto res = FS::read(updateLogPath);
             if (!res) {
-                qFatal("Failed to read update log: %s", res.error().toUtf8().constData());
+                qWarning() << "Failed to read update log:" << res.error();
+                msgBox->setDetailedText(tr("Update log unavailable: %1").arg(res.error()));
+            } else {
+                msgBox->setDetailedText(res.value());
             }
-            msgBox->setDetailedText(res.value());
             msgBox->setAttribute(Qt::WA_DeleteOnClose);
             msgBox->setMinimumWidth(460);
             msgBox->adjustSize();

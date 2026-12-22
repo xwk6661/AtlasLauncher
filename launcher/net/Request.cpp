@@ -1409,7 +1409,8 @@ void Request::startChunk(int index)
     // 每个分片换一个池内 QNAM：一个 QNAM 每主机只有 6 条连接，多 QNAM 池才能真正跑满并发。
     // 镜像分片必须走无代理直连池，避免泄漏到全局代理导致节点断开。
     auto* network = m_network;
-    if (Net::DownloadSource::isMirror(m_retryBaseUrl) || Net::DownloadSource::isMirror(request.url())) {
+    if ((Net::DownloadSource::isMirror(m_retryBaseUrl) || Net::DownloadSource::isMirror(request.url())) &&
+        Net::DownloadSource::shouldBypassProxyForMirror()) {
         network = Net::DownloadSource::directNetwork();
     }
 #ifdef LAUNCHER_APPLICATION

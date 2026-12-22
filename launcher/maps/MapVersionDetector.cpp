@@ -544,6 +544,24 @@ VersionGuess detectFromStructure(const MapDetectInput& input, const QStringList&
         return guess;
     }
 
+    // 1.9+ 特征（DataVersion / datapacks / advancements / entities）：绝不能落入 1.8.9 / 1.7.10 猜测，否则不可逆降级毁档
+    const bool hasPost189Marker =
+        input.level.dataVersion.has_value() || input.level.hasDataPacks ||
+        (input.layout.has_value() && (input.layout->hasEntitiesDir || input.layout->hasAdvancementsDir));
+    if (hasPost189Marker) {
+        guess.mcVersion = QLatin1String(UNKNOWN);
+        guess.confidence = Confidence::Low;
+        guess.score = structuralScore;
+        guess.recommendedLoader = loader;
+        guess.warnings = warnings;
+        guess.warnings.append(
+            QStringLiteral("存档包含 1.9+ 版本特征（DataVersion / datapacks / advancements / entities），"
+                           "但具体版本号未收录于本地映射表。按旧版猜测（1.8.9 / 1.7.10）会导致不可逆降级毁档，"
+                           "因此拒绝猜测，请手动指定游戏版本。"));
+        guess.javaMajor = -1;
+        return guess;
+    }
+
     const bool isAnvil = input.level.storageVersion && *input.level.storageVersion == ANVIL_VERSION;
     const bool isMcRegion = input.level.storageVersion && *input.level.storageVersion == MCREGION_VERSION;
 

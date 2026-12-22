@@ -313,9 +313,13 @@ void HallAPI::handlePostgrestError(const QJsonObject& object, const QByteArray& 
             (!m_snapshot.listRows.isEmpty() && m_pending.listRows.size() < m_snapshot.listRows.size()) ||
             (!m_snapshot.detailRows.isEmpty() && m_pending.detailRows.size() < m_snapshot.detailRows.size());
         if (!failedDuringCoreData && !m_pending.listRows.isEmpty() && !wouldDegradeExistingCache) {
-            if (m_pending.userRows.isEmpty() && !m_snapshot.userRows.isEmpty())
+            const bool userIncomplete = (m_kind == Request::SyncUsers) || m_pending.userRows.isEmpty() ||
+                                        m_pending.userRows.size() < m_snapshot.userRows.size();
+            if (userIncomplete && !m_snapshot.userRows.isEmpty())
                 m_pending.userRows = m_snapshot.userRows;
-            if (m_pending.reviewRows.isEmpty() && !m_snapshot.reviewRows.isEmpty())
+            const bool reviewIncomplete = (m_kind == Request::SyncReviews) || m_pending.reviewRows.isEmpty() ||
+                                          m_pending.reviewRows.size() < m_snapshot.reviewRows.size();
+            if (reviewIncomplete && !m_snapshot.reviewRows.isEmpty())
                 m_pending.reviewRows = m_snapshot.reviewRows;
             startSyncStep(4);
             return;
@@ -620,11 +624,15 @@ void HallAPI::detail(const QString& slug)
         return;
     }
 
-    const bool wasSyncing = (m_kind == Request::SyncList || m_kind == Request::SyncDetails ||
-                             m_kind == Request::SyncUsers || m_kind == Request::SyncReviews) &&
-                            (m_reply != nullptr || m_browserBusy);
-    if (wasSyncing)
-        finishSync(false, QStringLiteral("sync preempted by detail"));
+    const bool isSyncing = (m_kind == Request::SyncList || m_kind == Request::SyncDetails ||
+                            m_kind == Request::SyncUsers || m_kind == Request::SyncReviews) &&
+                           (m_reply != nullptr || m_browserBusy);
+    if (isSyncing) {
+        // 正在全库同步时，不掐断同步任务：直接返回本地已知基础详情，等同步完成后再刷新
+        const HallDetail cached = buildDetailFromCache(slug);
+        QMetaObject::invokeMethod(this, [this, cached] { emit detailDone(cached); }, Qt::QueuedConnection);
+        return;
+    }
     m_kind = Request::Detail;
     get(HallQueryBuilder::detail(m_endpoint, slug));
 }
@@ -653,11 +661,20 @@ void HallAPI::reviews(const QString& mapUuid, int limit, int offset)
         }
     }
 
-    const bool wasSyncing = (m_kind == Request::SyncList || m_kind == Request::SyncDetails ||
-                             m_kind == Request::SyncUsers || m_kind == Request::SyncReviews) &&
-                            (m_reply != nullptr || m_browserBusy);
-    if (wasSyncing)
-        finishSync(false, QStringLiteral("sync preempted by reviews"));
+    const bool isSyncing = (m_kind == Request::SyncList || m_kind == Request::SyncDetails ||
+                            m_kind == Request::SyncUsers || m_kind == Request::SyncReviews) &&
+                           (m_reply != nullptr || m_browserBusy);
+    if (isSyncing) {
+        // 正在全库同步时，不掐断同步任务：返回当前已缓存评论页
+        const auto rows = m_reviewRowsByMap.value(mapUuid);
+        QList<HallReview> page;
+        for (int i = clampedOffset; i < rows.size() && page.size() < lim; ++i)
+            page.append(HallJsonParser::reviewFromRow(rows.at(i), m_userById));
+        const int total = rows.size();
+        QMetaObject::invokeMethod(
+            this, [this, page, total, clampedOffset] { emit reviewsDone(page, total, false, clampedOffset); }, Qt::QueuedConnection);
+        return;
+    }
     m_kind = Request::Reviews;
     m_reviewOffset = clampedOffset;
 

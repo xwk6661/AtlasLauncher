@@ -24,6 +24,8 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 
+#include <utility>
+
 // 静态库里的 qrc 不会自动注册（Qt 只在可执行目标里生成初始化代码）。
 // Q_INIT_RESOURCE 必须在全局作用域展开，所以放在 namespace maps 外面。
 static void ensureMapsResources()
@@ -150,25 +152,68 @@ int DataVersionTable::compareRelease(const QString& a, const QString& b)
     return 0;
 }
 
+namespace {
+
+QString releaseBaseOf(const QString& mcVersion)
+{
+    if (DataVersionTable::parseReleaseKey(mcVersion))
+        return mcVersion;
+    static const QRegularExpression kPreReleaseRe(QStringLiteral("^(\\d{1,2}\\.\\d{1,2}(?:\\.\\d{1,2})?)-(?:pre|rc|snapshot)"),
+                                                  QRegularExpression::CaseInsensitiveOption);
+    const auto m = kPreReleaseRe.match(mcVersion.trimmed());
+    if (m.hasMatch())
+        return m.captured(1);
+    return {};
+}
+
+std::optional<std::pair<int, int>> parseWeeklySnapshot(const QString& mcVersion)
+{
+    static const QRegularExpression kWeeklyRe(QStringLiteral("^(\\d{2})w(\\d{2})[a-z]$"),
+                                              QRegularExpression::CaseInsensitiveOption);
+    const auto m = kWeeklyRe.match(mcVersion.trimmed());
+    if (!m.hasMatch())
+        return std::nullopt;
+    return std::make_pair(m.captured(1).toInt(), m.captured(2).toInt());
+}
+
+}  // namespace
+
 int DataVersionTable::javaMajorFor(const QString& mcVersion)
 {
-    if (!parseReleaseKey(mcVersion))
-        return -1;
-    // 官方口径：1.17 仍是 Java 16（1.18 才升到 17），别按文档里那条"1.17 -> 17"写
-    if (compareRelease(mcVersion, QStringLiteral("1.16.5")) <= 0)
+    const QString base = releaseBaseOf(mcVersion);
+    if (!base.isEmpty()) {
+        // 官方口径：1.17 仍是 Java 16（1.18 才升到 17），别按文档里那条"1.17 -> 17"写
+        if (compareRelease(base, QStringLiteral("1.16.5")) <= 0)
+            return 8;
+        if (compareRelease(base, QStringLiteral("1.17.1")) <= 0)
+            return 16;
+        if (compareRelease(base, QStringLiteral("1.20.4")) <= 0)
+            return 17;
+        return 21;
+    }
+    if (const auto wk = parseWeeklySnapshot(mcVersion)) {
+        const auto [year, week] = *wk;
+        if (year > 24 || (year == 24 && week >= 14))
+            return 21;  // 24w14a (1.20.5) 起要求 Java 21
+        if (year > 21 || (year == 21 && week >= 37))
+            return 17;  // 21w37a (1.18) 起要求 Java 17
+        if (year == 21 && week >= 19)
+            return 16;  // 21w19a (1.17) 要求 Java 16
         return 8;
-    if (compareRelease(mcVersion, QStringLiteral("1.17.1")) <= 0)
-        return 16;
-    if (compareRelease(mcVersion, QStringLiteral("1.20.4")) <= 0)
-        return 17;
-    return 21;
+    }
+    return -1;
 }
 
 bool DataVersionTable::supportsQuickPlay(const QString& mcVersion)
 {
-    if (!parseReleaseKey(mcVersion))
-        return false;
-    return compareRelease(mcVersion, QStringLiteral("1.20")) >= 0;
+    const QString base = releaseBaseOf(mcVersion);
+    if (!base.isEmpty())
+        return compareRelease(base, QStringLiteral("1.20")) >= 0;
+    if (const auto wk = parseWeeklySnapshot(mcVersion)) {
+        const auto [year, week] = *wk;
+        return year > 23 || (year == 23 && week >= 14);  // 23w14a 起引入 --quickPlaySingleplayer
+    }
+    return false;
 }
 
 QString DataVersionTable::nearestReleaseAtOrBelow(const QString& id) const

@@ -214,8 +214,9 @@ void OptiFineDialog::fetchList(int attempt)
     QNetworkRequest request(url);
     request.setTransferTimeout(20000);
 
-    // BMCLAPI 在国内直连更稳，不走启动器代理避免误经代理失败
-    auto* reply = Net::DownloadSource::directNetwork()->get(request);
+    // 仅在未配置手动代理时走直连池，避免用户显式配置 HTTP/SOCKS5 代理后被静默绕过
+    auto* net = Net::DownloadSource::shouldBypassProxyForMirror() ? Net::DownloadSource::directNetwork() : m_nam;
+    auto* reply = net->get(request);
     m_activeReply = reply;
     connect(reply, &QNetworkReply::finished, this, [this, reply, attempt] {
         if (m_activeReply == reply)
@@ -369,8 +370,10 @@ void OptiFineDialog::trySource(int source, int attempt)
         request.setTransferTimeout(90000);
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 
-        // BMCLAPI 及其 302 节点走无代理直连池，避免代理节点拒绝镜像下载
-        auto* reply = Net::DownloadSource::directNetwork()->get(request);
+        // 仅在未配置手动代理时走直连池，避免用户显式配置 HTTP/SOCKS5 代理后被静默绕过
+        auto* net =
+            Net::DownloadSource::shouldBypassProxyForMirror() ? Net::DownloadSource::directNetwork() : m_nam;
+        auto* reply = net->get(request);
         m_activeReply = reply;
         connect(reply, &QNetworkReply::downloadProgress, this, [this](qint64 done, qint64 total) {
             if (total > 0)
