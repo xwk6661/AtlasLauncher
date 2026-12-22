@@ -158,7 +158,7 @@ QString releaseBaseOf(const QString& mcVersion)
 {
     if (DataVersionTable::parseReleaseKey(mcVersion))
         return mcVersion;
-    static const QRegularExpression kPreReleaseRe(QStringLiteral("^(\d{1,2}\.\d{1,2}(?:\.\d{1,2})?)-(?:pre|rc|snapshot)"),
+    static const QRegularExpression kPreReleaseRe(QStringLiteral("^(\\d{1,2}\\.\\d{1,2}(?:\\.\\d{1,2})?)-(?:pre|rc|snapshot)"),
                                                   QRegularExpression::CaseInsensitiveOption);
     const auto m = kPreReleaseRe.match(mcVersion.trimmed());
     if (m.hasMatch())
@@ -168,7 +168,7 @@ QString releaseBaseOf(const QString& mcVersion)
 
 std::optional<std::pair<int, int>> parseWeeklySnapshot(const QString& mcVersion)
 {
-    static const QRegularExpression kWeeklyRe(QStringLiteral("^(\d{2})w(\d{2})[a-z]$"),
+    static const QRegularExpression kWeeklyRe(QStringLiteral("^(\\d{2})w(\\d{2})[a-z]$"),
                                               QRegularExpression::CaseInsensitiveOption);
     const auto m = kWeeklyRe.match(mcVersion.trimmed());
     if (!m.hasMatch())
