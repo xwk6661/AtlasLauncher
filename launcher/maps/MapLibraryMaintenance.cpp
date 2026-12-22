@@ -504,23 +504,42 @@ int MapLibrary::normalizeFileNames(QString* error)
     }
 
     int renamed = completed.size();
+    auto rollbackCompleted = [&]() {
+        for (int i = completed.size() - 1; i >= 0; --i) {
+            const auto& c = completed.at(i);
+            if (QFile::rename(c.toPath, c.fromPath)) {
+                m_items[c.index].file = c.from;
+                m_items[c.index].path = c.fromPath;
+                --renamed;
+            }
+        }
+    };
+    if (failedRename && renamed > 0) {
+        rollbackCompleted();
+        emit changed();
+        return renamed;
+    }
     if (renamed > 0) {
         const bool indexSaved = saveIndex();
         if (!indexSaved) {
             // 索引写入失败：回滚已改名的文件与内存条目（此时尚未改写实例 map.json，不会产生悬空路径）
-            for (int i = completed.size() - 1; i >= 0; --i) {
-                const auto& c = completed.at(i);
-                if (QFile::rename(c.toPath, c.fromPath)) {
-                    m_items[c.index].file = c.from;
-                    m_items[c.index].path = c.fromPath;
-                    --renamed;
-                }
-            }
+            rollbackCompleted();
             if (error != nullptr)
                 *error = QCoreApplication::translate("MapLibrary", "索引写不进去，已尝试回滚改名：%1")
                              .arg(QDir::toNativeSeparators(indexPath()));
         } else if (APPLICATION != nullptr && APPLICATION->instances() != nullptr) {
-            // 索引落盘成功后，再同步更新实例侧 map.json 里的来源归档路径
+            // 索引落盘成功后，再同步更新实例侧 map.json 里的来源归档路径。
+            // 注意：c.fromPath 已被改名移走，Qt 的 QFileInfo::operator== 在文件不存在时恒返回 false，
+            // 必须按规范化绝对路径字符串比对（Windows 下不区分大小写）。
+            auto samePath = [](const QString& a, const QString& b) {
+                const QString na = QDir::cleanPath(QFileInfo(a).absoluteFilePath());
+                const QString nb = QDir::cleanPath(QFileInfo(b).absoluteFilePath());
+#ifdef Q_OS_WIN
+                return na.compare(nb, Qt::CaseInsensitive) == 0;
+#else
+                return na == nb;
+#endif
+            };
             auto* instances = APPLICATION->instances();
             for (int i = 0; i < instances->count(); ++i) {
                 auto* instance = instances->at(i);
@@ -535,11 +554,11 @@ int MapLibrary::normalizeFileNames(QString* error)
                     continue;
                 bool touched = false;
                 for (const auto& c : completed) {
-                    if (!meta.archive.libraryCopy.isEmpty() && QFileInfo(meta.archive.libraryCopy) == QFileInfo(c.fromPath)) {
+                    if (!meta.archive.libraryCopy.isEmpty() && samePath(meta.archive.libraryCopy, c.fromPath)) {
                         meta.archive.libraryCopy = c.toPath;
                         touched = true;
                     }
-                    if (!meta.archive.path.isEmpty() && QFileInfo(meta.archive.path) == QFileInfo(c.fromPath)) {
+                    if (!meta.archive.path.isEmpty() && samePath(meta.archive.path, c.fromPath)) {
                         meta.archive.path = c.toPath;
                         touched = true;
                     }
@@ -551,7 +570,6 @@ int MapLibrary::normalizeFileNames(QString* error)
                 }
             }
         }
-        Q_UNUSED(failedRename);
         emit changed();
     }
     return renamed;

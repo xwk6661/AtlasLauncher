@@ -138,9 +138,32 @@ auto ArchiveReader::goToFile(const QString& filename) -> Result<std::unique_ptr<
     return std::unexpected{ "File not found" };
 }
 
+Result<> ArchiveReader::File::readTo(QIODevice& out, qint64 maxBytes)
+{
+    char buffer[65536];
+    qint64 totalWritten = 0;
+    for (;;) {
+        const la_ssize_t n = archive_read_data(m_archive.get(), buffer, sizeof(buffer));
+        if (n == 0)
+            return {};
+        if (n < 0)
+            return std::unexpected{ QString::fromUtf8(archive_error_string(m_archive.get())) };
+        if (maxBytes > 0 && static_cast<qint64>(n) > maxBytes - totalWritten)
+            return std::unexpected{ QStringLiteral("Archive entry exceeded maximum allowed decompressed size") };
+        if (out.write(buffer, n) != n)
+            return std::unexpected{ out.errorString() };
+        totalWritten += n;
+    }
+}
+
 Result<QByteArray> ArchiveReader::readFile(const QString& fileName, qint64 maxBytes)
 {
     return goToFile(fileName).and_then([maxBytes](const auto& v) -> Result<QByteArray> { return v->readAll(maxBytes); });
+}
+
+Result<> ArchiveReader::extractFileTo(const QString& fileName, QIODevice& out, qint64 maxBytes)
+{
+    return goToFile(fileName).and_then([&out, maxBytes](const auto& v) -> Result<> { return v->readTo(out, maxBytes); });
 }
 
 static int copy_data(struct archive* ar,

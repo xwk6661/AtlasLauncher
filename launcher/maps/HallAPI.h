@@ -215,6 +215,7 @@ class HallAPI : public QObject {
     Transport m_transport = Transport::Auto;
     /// 直连被判阻断后自动切换，并记住（同一会话内不再先撞一次墙）
     bool m_browserPreferred = false;
+    qint64 m_browserPreferredUntilMs = 0;
     bool m_browserBusy = false;
     BrowserFetch* m_browser = nullptr;
     /// 最近一次请求的 URL：Blocked 时用它改走浏览器通道

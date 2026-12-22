@@ -127,6 +127,7 @@ HallAPI::HallAPI(QObject* parent) : QObject(parent)
             return;
         }
         m_browserPreferred = true;
+        m_browserPreferredUntilMs = QDateTime::currentMSecsSinceEpoch() + 600000;  // 10 分钟后重新探测直连
         // 浏览器通道拿不到 Content-Range：评论总数由界面显示为"未知"，不编数字
         handlePayload(body, {});
     });
@@ -152,8 +153,10 @@ qint64 HallAPI::libraryBytes() const
 void HallAPI::setTransport(Transport mode)
 {
     m_transport = mode;
-    if (mode == Transport::Network)
+    if (mode == Transport::Network) {
         m_browserPreferred = false;
+        m_browserPreferredUntilMs = 0;
+    }
 }
 
 QString HallAPI::transportNote() const
@@ -295,6 +298,11 @@ QNetworkReply* HallAPI::get(const QUrl& url)
         m_transport = Transport::Auto;  // 从"只用 X"切回自动时清掉之前的选择
     // 没有设置项（无头单测）时保留 setTransport() 显式指定的通道
 
+    if (m_browserPreferred && m_browserPreferredUntilMs > 0 &&
+        QDateTime::currentMSecsSinceEpoch() >= m_browserPreferredUntilMs) {
+        m_browserPreferred = false;
+        m_browserPreferredUntilMs = 0;
+    }
     if (m_transport == Transport::Browser || m_browserPreferred) {
         sendViaBrowser(url);
         return nullptr;
@@ -491,11 +499,12 @@ void HallAPI::finish(QNetworkReply* reply)
              */
             // 列表阶段（SyncList）断页失败绝不能把残缺列表当完整快照落盘；
             // 其余阶段失败时，仅当不会用残缺数据覆盖已有完整缓存才保留本次结果
-            const bool failedDuringList = (m_kind == Request::SyncList);
+            const bool failedDuringCoreData =
+                (m_kind == Request::SyncList) || (m_kind == Request::SyncDetails && m_pending.detailRows.isEmpty());
             const bool wouldDegradeExistingCache =
                 (!m_snapshot.listRows.isEmpty() && m_pending.listRows.size() < m_snapshot.listRows.size()) ||
                 (!m_snapshot.detailRows.isEmpty() && m_pending.detailRows.size() < m_snapshot.detailRows.size());
-            if (!failedDuringList && !m_pending.listRows.isEmpty() && !wouldDegradeExistingCache) {
+            if (!failedDuringCoreData && !m_pending.listRows.isEmpty() && !wouldDegradeExistingCache) {
                 if (m_pending.userRows.isEmpty() && !m_snapshot.userRows.isEmpty())
                     m_pending.userRows = m_snapshot.userRows;
                 if (m_pending.reviewRows.isEmpty() && !m_snapshot.reviewRows.isEmpty())

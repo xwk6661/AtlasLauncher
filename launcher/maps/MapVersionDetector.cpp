@@ -603,7 +603,18 @@ VersionGuess MapVersionDetector::unknownVersion(const QString& reason)
 
 bool MapVersionDetector::isLaunchableVersion(const QString& version)
 {
-    return version != QLatin1String(UNKNOWN) && DataVersionTable::parseReleaseKey(version).has_value();
+    const QString trimmed = version.trimmed();
+    if (trimmed.isEmpty() || trimmed == QLatin1String(UNKNOWN))
+        return false;
+    if (DataVersionTable::parseReleaseKey(trimmed).has_value())
+        return true;
+    if (DataVersionTable::instance().isKnownVersion(trimmed))
+        return true;
+    static const QRegularExpression snapshotPattern(QStringLiteral("^\\d{2}w\\d{2}[a-z]$"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression prereleasePattern(
+        QStringLiteral("^\\d{1,2}\\.\\d{1,2}(?:\\.\\d{1,2})?-(?:pre-?\\d+|rc-?\\d+|snapshot-?\\d+)$"),
+        QRegularExpression::CaseInsensitiveOption);
+    return snapshotPattern.match(trimmed).hasMatch() || prereleasePattern.match(trimmed).hasMatch();
 }
 
 }  // namespace maps

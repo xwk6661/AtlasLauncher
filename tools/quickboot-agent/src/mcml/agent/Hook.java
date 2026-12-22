@@ -833,8 +833,7 @@ public final class Hook {
                 }
             }
             if (best == null) {
-                Log.info("no scheduler found, running inline");
-                task.run();
+                Log.info("no scheduler found, aborting off-thread execution");
                 return;
             }
             best.setAccessible(true);
@@ -854,8 +853,7 @@ public final class Hook {
                         + "." + best.getName() + "(Callable) score=" + bestScore);
             }
         } catch (Throwable t) {
-            Log.info("schedule failed: " + t);
-            task.run();
+            Log.info("schedule failed, aborting off-thread execution: " + t);
         }
     }
 

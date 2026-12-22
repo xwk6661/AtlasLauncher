@@ -20,6 +20,7 @@
 #include <QByteArray>
 #include <QDateTime>
 #include <QDir>
+#include <QIODevice>
 #include <QStringList>
 #include <memory>
 #include <optional>
@@ -59,6 +60,7 @@ class ArchiveReader {
         const char* error();
 
         Result<QByteArray> readAll(qint64 maxBytes = -1);
+        Result<> readTo(QIODevice& out, qint64 maxBytes = 4LL * 1024 * 1024 * 1024);
         Result<> skip();
         Result<> writeFile(archive* out, const QString& targetFileName = "", bool notBlock = false);
         Result<> writeFile(archive* out,
@@ -79,6 +81,7 @@ class ArchiveReader {
 
     Result<std::unique_ptr<File>> goToFile(const QString& filename);
     Result<QByteArray> readFile(const QString& fileName, qint64 maxBytes = -1);
+    Result<> extractFileTo(const QString& fileName, QIODevice& out, qint64 maxBytes = 4LL * 1024 * 1024 * 1024);
     Result<> parse(const std::function<Result<>(File*)>&);
     Result<> parse(const std::function<Result<bool>(File*)>&);
 

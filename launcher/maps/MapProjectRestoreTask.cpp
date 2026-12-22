@@ -312,11 +312,8 @@ void PackRestoreTask::startDownloads(const QString& game, const QList<OfficialFi
 
     m_job = job;
     connect(job, &Task::succeeded, this, [this] {
-        if (!m_blockedEntries.isEmpty()) {
-            emitFailed(tr("其余模组已恢复，但以下 CurseForge 模组禁止第三方启动器直接下载，请手动下载后放入 mods 目录：\n%1")
-                           .arg(m_blockedEntries.join(QLatin1Char('\n'))));
-            return;
-        }
+        // 即使存在禁止第三方下载的 CurseForge 模组，其余可自动恢复的内容已就位；
+        // 由调用方先解除归档状态并向用户提示需手动补齐的模组列表，避免实例永久卡死在已归档分组。
         emitSucceeded();
     });
     connect(job, &Task::failed, this, [this](const QString& reason) {

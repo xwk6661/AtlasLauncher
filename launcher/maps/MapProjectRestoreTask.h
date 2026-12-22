@@ -58,6 +58,7 @@ class PackRestoreTask : public Task {
 
     void executeTask() override;
     bool abort() override;
+    const QStringList& blockedEntries() const { return m_blockedEntries; }
 
    private:
     void startDownloads(const QString& game, const QList<OfficialFile>& files);

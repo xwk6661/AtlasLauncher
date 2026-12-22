@@ -225,11 +225,17 @@ void AutoInstallJava::downloadJava(Meta::Version::Ptr version, QString javaName)
 #endif
             connect(m_current_task.get(), &Task::failed, this, [this, deletePath](const QString& reason) {
                 deletePath();
-                emitFailed(reason);
+                emit logLine(tr("Failed to download Java: %1").arg(reason), MessageLevel::Warning);
+                auto* packProfile = m_instance->getPackProfile();
+                const auto majorJavaVersions = packProfile->getProfile()->getCompatibleJavaMajors();
+                if (m_majorJavaVersionIndex < majorJavaVersions.length()) {
+                    tryNextMajorJava();
+                } else {
+                    emitFailed(reason);
+                }
             });
             connect(m_current_task.get(), &Task::aborted, this, deletePath);
             connect(m_current_task.get(), &Task::succeeded, this, &AutoInstallJava::setJavaPathFromPartial);
-            connect(m_current_task.get(), &Task::failed, this, &AutoInstallJava::tryNextMajorJava);
             connect(m_current_task.get(), &Task::progress, this, &AutoInstallJava::setProgress);
             connect(m_current_task.get(), &Task::stepProgress, this, &AutoInstallJava::propagateStepProgress);
             connect(m_current_task.get(), &Task::status, this, &AutoInstallJava::setStatus);

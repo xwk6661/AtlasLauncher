@@ -254,7 +254,8 @@ void Request::executeTask()
 
     const bool isFileDownload = m_sink && dynamic_cast<FileSink*>(m_sink.get()) != nullptr;
 
-    if (Net::DownloadSource::isMirror(m_url) && Net::DownloadSource::shouldBypassProxyForMirror()) {
+    if ((Net::DownloadSource::isMirror(m_retryBaseUrl) || Net::DownloadSource::isMirror(m_url)) &&
+        Net::DownloadSource::shouldBypassProxyForMirror()) {
         // 镜像走直连：系统/自动代理对 BMCLAPI 的 302 节点通常是帮倒忙；但若用户显式设置了手动 HTTP/SOCKS5 代理则尊重用户配置
         m_network = Net::DownloadSource::directNetwork();
 #ifdef LAUNCHER_APPLICATION
@@ -833,9 +834,10 @@ auto Request::tryNetworkRetry(QNetworkReply::NetworkError error) -> bool
                             << QString("(%1/%2)").arg(m_networkRetryCount).arg(MAX_NETWORK_RETRIES);
     }
 
-    // 能续传的 sink（写文件的）：**别动**半截数据，下一轮 init() 会带着 Range 从断点续。
-    // 不能续传的（ByteArraySink 之类）或镜像 HTTP 错误切源时：清掉重来，避免污染数据。
-    if (!m_sink->supportsResume() || mirrorHttpFallback)
+    // 跨源切换（镜像 HTTP 回退、或重试耗尽后镜像<->官方切换）必须清掉半截 .part，
+    // 否则下一轮会不带 If-Range/ETag 直接向另一个源发 Range 续传，可能静默拼接出损坏文件。
+    const bool switchedSource = mirrorHttpFallback || (!budgetLeft && (canFallBackToOfficial || canFallBackToMirror));
+    if (!m_sink->supportsResume() || switchedSource)
         m_sink->abort();
 
     // 下面要清 m_stalled（新一轮要从干净状态开始），但那句"网络停滞，正在重试"和
