@@ -53,7 +53,6 @@
 #include "settings/SettingsObject.h"
 #include "ui/themes/ITheme.h"
 #include "ui/themes/ThemeManager.h"
-#include "updater/ExternalUpdater.h"
 
 #include <QApplication>
 #include <QProcess>
@@ -83,8 +82,6 @@ LauncherPage::LauncherPage(QWidget* parent) : QWidget(parent), ui(new Ui::Launch
     ui->sortingModeGroup->setId(ui->sortByPlaytimeBtn, Sort_Playtime);
 
     loadSettings();
-
-    ui->updateSettingsBox->setHidden(!APPLICATION->updater());
 
 #ifndef NDEBUG
     // 调试用（后续删除）：把所有正式版的公共资源下载到当前数据目录，
@@ -256,12 +253,6 @@ void LauncherPage::applySettings()
 {
     auto* s = APPLICATION->settings();
 
-    // Updates
-    if (APPLICATION->updater()) {
-        APPLICATION->updater()->setAutomaticallyChecksForUpdates(ui->autoUpdateCheckBox->isChecked());
-        APPLICATION->updater()->setUpdateCheckInterval(ui->updateIntervalSpinBox->value() * 3600);
-    }
-
     s->set("MenuBarInsteadOfToolBar", ui->preferMenuBarCheckBox->isChecked());
 
     s->set("NumberOfConcurrentTasks", ui->numberOfConcurrentTasksSpinBox->value());
@@ -342,12 +333,6 @@ void LauncherPage::applySettings()
 void LauncherPage::loadSettings()
 {
     auto* s = APPLICATION->settings();
-    // Updates
-    if (APPLICATION->updater()) {
-        ui->autoUpdateCheckBox->setChecked(APPLICATION->updater()->getAutomaticallyChecksForUpdates());
-        ui->updateIntervalSpinBox->setValue(APPLICATION->updater()->getUpdateCheckInterval() / 3600);
-    }
-
     ui->preferMenuBarCheckBox->setChecked(s->get("MenuBarInsteadOfToolBar").toBool());
 
     ui->numberOfConcurrentTasksSpinBox->setValue(s->get("NumberOfConcurrentTasks").toInt());

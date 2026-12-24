@@ -70,14 +70,10 @@ class Config {
      */
     QString VERSION_CHANNEL;
 
-    bool UPDATER_ENABLED = false;
     bool JAVA_DOWNLOADER_ENABLED = false;
 
     /// A short string identifying this build's platform or distribution.
     QString BUILD_PLATFORM;
-
-    /// A short string identifying this build's valid artifacts int he updater. For example, "lin64" or "win32".
-    QString BUILD_ARTIFACT;
 
     /// A string containing the build timestamp
     QString BUILD_DATE;
@@ -96,15 +92,6 @@ class Config {
 
     /// A String identifying the compiler target processor
     QString COMPILER_TARGET_SYSTEM_PROCESSOR;
-
-    /// URL for the updater's channel
-    QString UPDATER_GITHUB_REPO;
-
-    /// The public key used to sign releases for the Sparkle updater appcast
-    QString MAC_SPARKLE_PUB_KEY;
-
-    /// URL for the Sparkle updater's appcast
-    QString MAC_SPARKLE_APPCAST_URL;
 
     /// User-Agent to use.
     QString USER_AGENT;

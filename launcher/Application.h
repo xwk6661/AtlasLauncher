@@ -66,7 +66,6 @@ class AccountList;
 class IconList;
 class QNetworkAccessManager;
 class JavaInstallList;
-class ExternalUpdater;
 class BaseProfilerFactory;
 class BaseDetachedToolFactory;
 class TranslationsModel;
@@ -123,10 +122,6 @@ class Application : public QApplication {
     static QIcon logo();
 
     ThemeManager* themeManager() { return m_themeManager.get(); }
-
-    ExternalUpdater* updater() { return m_updater.get(); }
-
-    void triggerUpdateCheck();
 
     TranslationsModel* translations();
 
@@ -209,18 +204,11 @@ class Application : public QApplication {
     MainWindow* showMainWindow(bool minimized = false);
     ViewLogWindow* showLogWindow();
 
-    void updateIsRunning(bool running);
-    bool updatesAreAllowed() const;
-
     void ShowGlobalSettings(class QWidget* parent, QString openPage = QString());
-
-    bool updaterEnabled();
-    static QString updaterBinaryName();
 
     static QUrl normalizeImportUrl(const QString& url);
 
    signals:
-    void updateAllowedChanged(bool status);
     void globalSettingsAboutToOpen();
     void globalSettingsApplied();
     int currentCatChanged(int index);
@@ -277,7 +265,6 @@ class Application : public QApplication {
     std::vector<std::unique_ptr<QNetworkAccessManager>> m_downloadNetworks;
     std::size_t m_downloadNetworkCursor = 0;
 
-    std::unique_ptr<ExternalUpdater> m_updater;
     std::unique_ptr<AccountList> m_accounts;
 
     std::unique_ptr<HttpMetaCache> m_metacache;
@@ -315,7 +302,6 @@ class Application : public QApplication {
     // main state variables
     size_t m_openWindows = 0;
     size_t m_runningInstances = 0;
-    bool m_updateRunning = false;
 
     // main window, if any
     MainWindow* m_mainWindow = nullptr;

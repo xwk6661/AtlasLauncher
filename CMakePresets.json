@@ -26,7 +26,6 @@
                 "default"
             ],
             "cacheVariables": {
-                "Launcher_BUILD_ARTIFACT": "$penv{ARTIFACT_NAME}",
                 "Launcher_BUILD_PLATFORM": "$penv{BUILD_PLATFORM}"
             }
         },

@@ -142,18 +142,24 @@ jobs:
           VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-binary-cache
           ATLAS_MSA_CLIENT_ID: ${{ secrets.ATLAS_MSA_CLIENT_ID }}
           ATLAS_CURSEFORGE_API_KEY: ${{ secrets.ATLAS_CURSEFORGE_API_KEY }}
+          RELEASE_DRAFT: ${{ steps.meta.outputs.draft }}
         run: |
           New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          $isDraft = ($env:RELEASE_DRAFT -eq 'true')
           $extraArgs = @()
           if (-not [string]::IsNullOrWhiteSpace($env:ATLAS_MSA_CLIENT_ID)) {
             $extraArgs += "-DLauncher_MSA_CLIENT_ID=$($env:ATLAS_MSA_CLIENT_ID)"
+          } elseif (-not $isDraft) {
+            throw "正式发布（draft=false）必须配置仓库 Secret: ATLAS_MSA_CLIENT_ID，禁止携带上游默认 Client ID 发版。"
           } else {
-            Write-Host "::warning::ATLAS_MSA_CLIENT_ID secret is not set; falling back to default Client ID in CMakeLists.txt."
+            Write-Host "::warning::ATLAS_MSA_CLIENT_ID secret is not set; falling back to default Client ID in CMakeLists.txt (Draft build only)."
           }
           if (-not [string]::IsNullOrWhiteSpace($env:ATLAS_CURSEFORGE_API_KEY)) {
             $extraArgs += "-DLauncher_CURSEFORGE_API_KEY=$($env:ATLAS_CURSEFORGE_API_KEY)"
+          } elseif (-not $isDraft) {
+            throw "正式发布（draft=false）必须配置仓库 Secret: ATLAS_CURSEFORGE_API_KEY，禁止携带上游默认 API Key 发版。"
           } else {
-            Write-Host "::warning::ATLAS_CURSEFORGE_API_KEY secret is not set; falling back to default CurseForge API key in CMakeLists.txt."
+            Write-Host "::warning::ATLAS_CURSEFORGE_API_KEY secret is not set; falling back to default CurseForge API key in CMakeLists.txt (Draft build only)."
           }
           cmake --preset win-ci `
             -DENABLE_LTO=ON `
