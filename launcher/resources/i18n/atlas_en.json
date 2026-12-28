@@ -1098,5 +1098,14 @@
   "选择或输入加载器版本（不需要加载器请先切回原版）": "Select or enter a loader version (switch back to Vanilla if no loader is needed)",
   "请先选择加载器版本": "Select a loader version first",
   "本地没有清单，请手填加载器版本（或切回原版）": "No local manifest; enter a loader version manually (or switch to Vanilla)",
-  "选择或输入加载器版本": "Select or enter a loader version"
+  "选择或输入加载器版本": "Select or enter a loader version",
+  "Mojang 资源与库": "Mojang assets & libraries",
+  "BMCLAPI 镜像": "BMCLAPI mirror",
+  "模组源（Modrinth / CurseForge）": "Mod sources (Modrinth / CurseForge)",
+  "MCIM 镜像": "MCIM mirror",
+  "官方源": "Official source",
+  "NeoForge 库": "NeoForge libraries",
+  "当前由下载源接管：Mojang 镜像模式会忽略这里填的地址（设置值会保留）。": "Managed by download source: Mojang mirror mode ignores the custom URL here (your value is preserved).",
+  "已启用分通道自定义设置：未单独指定的通道跟随全局（当前全局：%1），单独指定的通道按上方选择生效。": "Per-channel overrides active: unspecified channels follow the global setting (currently: %1), while overridden channels use their selections above.",
+  "当前使用官方服务器。如果仅某个源（如 NeoForge）超时，可只为该通道单独切到镜像。": "Using official servers. If only one source (such as NeoForge) times out, you can switch just that channel to the mirror."
 }
