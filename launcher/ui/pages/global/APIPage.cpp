@@ -39,7 +39,10 @@
 #include "APIPage.h"
 #include "ui_APIPage.h"
 
+#include <QComboBox>
 #include <QFileDialog>
+#include <QGridLayout>
+#include <QLabel>
 #include <QMessageBox>
 #include <QRegularExpression>
 #include <QStandardPaths>
@@ -87,11 +90,52 @@ APIPage::APIPage(QWidget* parent) : QWidget(parent), ui(new Ui::APIPage)
     ui->legacyFMLLibsURL->setPlaceholderText(BuildConfig.LEGACY_FMLLIBS_BASE_URL);
     ui->userAgentLineEdit->setPlaceholderText(BuildConfig.USER_AGENT);
 
-    // 下载源：只影响 Mojang / Fabric / Forge 的公共文件域（见 net/DownloadSource）
+    // 下载源：全局默认 + 分通道覆写（支持例如全局官方、仅 NeoForge 走 BMCLAPI）
     ui->downloadSourceCombo->addItem(tr("官方（默认）"), QString::fromLatin1(Net::DownloadSource::OFFICIAL));
     ui->downloadSourceCombo->addItem(tr("BMCLAPI 镜像（国内加速，直连）"), QString::fromLatin1(Net::DownloadSource::BMCLAPI));
     connect(ui->downloadSourceCombo, currentIndexChangedSignal, this, [this](int) { updateDownloadSourceState(); });
     connect(ui->downloadSourceTestButton, &QPushButton::clicked, this, &APIPage::runDownloadSourceTest);
+
+    {
+        auto* channelGrid = new QGridLayout();
+        channelGrid->setContentsMargins(0, 4, 0, 4);
+        channelGrid->setHorizontalSpacing(10);
+        channelGrid->setVerticalSpacing(4);
+
+        struct ChannelRow {
+            Net::DownloadSource::Channel channel;
+            QString label;
+            QString mirrorLabel;
+        };
+        const QList<ChannelRow> rows = {
+            { Net::DownloadSource::Channel::Mojang, tr("Mojang 资源与库"), tr("BMCLAPI 镜像") },
+            { Net::DownloadSource::Channel::NeoForge, tr("NeoForge"), tr("BMCLAPI 镜像") },
+            { Net::DownloadSource::Channel::Forge, tr("Forge"), tr("BMCLAPI 镜像") },
+            { Net::DownloadSource::Channel::FabricQuilt, tr("Fabric / Quilt"), tr("BMCLAPI 镜像") },
+            { Net::DownloadSource::Channel::Mods, tr("模组源（Modrinth / CurseForge）"), tr("MCIM 镜像") },
+        };
+
+        for (int i = 0; i < rows.size(); ++i) {
+            const auto& row = rows.at(i);
+            auto* lbl = new QLabel(row.label, ui->groupBox_downloadSource);
+            auto* combo = new QComboBox(ui->groupBox_downloadSource);
+            combo->addItem(tr("跟随全局"), QString::fromLatin1(Net::DownloadSource::INHERIT));
+            combo->addItem(tr("官方源"), QString::fromLatin1(Net::DownloadSource::OFFICIAL));
+            combo->addItem(row.mirrorLabel, QString::fromLatin1(Net::DownloadSource::BMCLAPI));
+            connect(combo, currentIndexChangedSignal, this, [this](int) { updateDownloadSourceState(); });
+            channelGrid->addWidget(lbl, i, 0);
+            channelGrid->addWidget(combo, i, 1);
+            m_channelCombos.insert(row.channel, combo);
+        }
+        channelGrid->setColumnStretch(1, 1);
+
+        // 插在提示文字（downloadSourceHint）之前
+        const int hintIndex = ui->verticalLayout_downloadSource->indexOf(ui->downloadSourceHint);
+        if (hintIndex >= 0)
+            ui->verticalLayout_downloadSource->insertLayout(hintIndex, channelGrid);
+        else
+            ui->verticalLayout_downloadSource->addLayout(channelGrid);
+    }
 
     loadSettings();
 
@@ -167,33 +211,62 @@ void APIPage::loadSettings()
     const QString downloadSource = s->get("DownloadSource").toString();
     const int sourceIndex = ui->downloadSourceCombo->findData(downloadSource);
     ui->downloadSourceCombo->setCurrentIndex(sourceIndex < 0 ? 0 : sourceIndex);
+    for (auto it = m_channelCombos.cbegin(); it != m_channelCombos.cend(); ++it) {
+        const QString val = s->get(Net::DownloadSource::settingKeyFor(it.key())).toString();
+        const int idx = it.value()->findData(val);
+        it.value()->setCurrentIndex(idx < 0 ? 0 : idx);
+    }
     updateDownloadSourceState();
+}
+
+QHash<Net::DownloadSource::Channel, QString> APIPage::currentChannelOverrides() const
+{
+    QHash<Net::DownloadSource::Channel, QString> overrides;
+    for (auto it = m_channelCombos.cbegin(); it != m_channelCombos.cend(); ++it) {
+        const QString val = it.value()->currentData().toString();
+        overrides.insert(it.key(), val.isEmpty() ? QString::fromLatin1(Net::DownloadSource::INHERIT) : val);
+    }
+    return overrides;
 }
 
 void APIPage::updateDownloadSourceState()
 {
-    const bool mirror = ui->downloadSourceCombo->currentData().toString() == QLatin1String(Net::DownloadSource::BMCLAPI);
+    const bool globalMirror = ui->downloadSourceCombo->currentData().toString() == QLatin1String(Net::DownloadSource::BMCLAPI);
+    const auto overrides = currentChannelOverrides();
+    const QString mojangMode = overrides.value(Net::DownloadSource::Channel::Mojang, QString::fromLatin1(Net::DownloadSource::INHERIT));
+    const bool mojangMirror = mojangMode == QLatin1String(Net::DownloadSource::BMCLAPI) ||
+                              (mojangMode != QLatin1String(Net::DownloadSource::OFFICIAL) && globalMirror);
 
-    // 镜像模式下资源地址由镜像接管：`AssetUpdateTask::resourceUrl()` 会无视这里的自定义值。
-    // 所以禁用而不是隐藏 —— 让玩家看见"它还在，只是这会儿不算数"，切回官方立刻恢复。
-    ui->resourceURL->setEnabled(!mirror);
-    ui->resourceURL->setToolTip(mirror ? tr("当前由下载源接管：镜像模式会忽略这里填的地址（设置值会保留）。") : QString());
-    ui->label_7->setEnabled(!mirror);
+    bool hasOverride = false;
+    for (const auto& val : overrides) {
+        if (val != QLatin1String(Net::DownloadSource::INHERIT)) {
+            hasOverride = true;
+            break;
+        }
+    }
 
-    // 其余几项与文件下载源无关，保持可改：
-    // - 元数据服务器指向 prism 的组件库，BMCLAPI 不镜像它，换源后照样生效；
-    // - 旧版 FML 库服务器（MC 1.5.2 及更早）也没有被镜像；
-    // - Pastebin、用户代理跟下载完全无关。
-    ui->downloadSourceHint->setText(
-        mirror ? tr("已启用镜像：Minecraft 资源、依赖库、版本清单走 BMCLAPI，Modrinth / CurseForge 模组走 MCIM，均直连不走代理，镜像缺失时自动回落官方。"
-                    "下面的「资源服务器」会被忽略；元数据服务器与旧版 FML 库服务器不受影响。")
-               : tr("当前使用官方服务器。如果下载经常卡住或报「连接被关闭」，试试镜像。"));
+    // Mojang 通道走镜像时资源地址由镜像接管：`AssetUpdateTask::resourceUrl()` 会无视这里的自定义值。
+    ui->resourceURL->setEnabled(!mojangMirror);
+    ui->resourceURL->setToolTip(mojangMirror ? tr("当前由下载源接管：Mojang 镜像模式会忽略这里填的地址（设置值会保留）。") : QString());
+    ui->label_7->setEnabled(!mojangMirror);
+
+    if (hasOverride) {
+        ui->downloadSourceHint->setText(
+            tr("已启用分通道自定义设置：未单独指定的通道跟随全局（当前全局：%1），单独指定的通道按上方选择生效。")
+                .arg(globalMirror ? tr("BMCLAPI 镜像") : tr("官方源")));
+    } else {
+        ui->downloadSourceHint->setText(
+            globalMirror
+                ? tr("已启用镜像：Minecraft 资源、依赖库、版本清单走 BMCLAPI，Modrinth / CurseForge 模组走 MCIM，均直连不走代理，镜像缺失时自动回落官方。"
+                     "下面的「资源服务器」会被忽略；元数据服务器与旧版 FML 库服务器不受影响。")
+                : tr("当前使用官方服务器。如果仅某个源（如 NeoForge）超时，可只为该通道单独切到镜像。"));
+    }
 }
 
 void APIPage::runDownloadSourceTest()
 {
     const bool mirror = ui->downloadSourceCombo->currentData().toString() == QLatin1String(Net::DownloadSource::BMCLAPI);
-    DownloadSourceTestDialog dialog(mirror, this);
+    DownloadSourceTestDialog dialog(mirror, currentChannelOverrides(), this);
     dialog.exec();
 }
 
@@ -247,6 +320,10 @@ void APIPage::applySettings()
 
     const QString downloadSource = ui->downloadSourceCombo->currentData().toString();
     s->set("DownloadSource", downloadSource.isEmpty() ? QString::fromLatin1(Net::DownloadSource::OFFICIAL) : downloadSource);
+    const auto overrides = currentChannelOverrides();
+    for (auto it = overrides.cbegin(); it != overrides.cend(); ++it) {
+        s->set(Net::DownloadSource::settingKeyFor(it.key()), it.value());
+    }
 }
 
 bool APIPage::apply()

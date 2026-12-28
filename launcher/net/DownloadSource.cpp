@@ -41,6 +41,8 @@ struct Rule {
     const char* targetHost;
     /// 镜像上的路径前缀。`pathPrefix` 为空时 rest 带前导斜杠，否则不带 —— 见下面注释
     const char* mirrorPrefix;
+    /// 归属的分通道设置
+    Net::DownloadSource::Channel channel;
 };
 
 constexpr const char* kBmclapiHost = "bmclapi2.bangbang93.com";
@@ -53,35 +55,55 @@ constexpr const char* kMcimHost = "mod.mcimirror.top";
 ///   （`libraries.minecraft.net/net/...` + `/maven` → `/maven/net/...`）
 /// - 前缀非空：rest 是 cut 掉前缀后的剩余部分 → mirrorPrefix 带结尾斜杠
 ///   （`files.minecraftforge.net/maven/net/...` + `/maven/` → `/maven/net/...`）
+using Channel = Net::DownloadSource::Channel;
+
 constexpr Rule RULES[] = {
     // ── BMCLAPI：原版资源 / 库 / 加载器 / 版本清单 ──
     // 资源对象：resources.download.minecraft.net/<xx>/<hash>
-    { "resources.download.minecraft.net", "", kBmclapiHost, "/assets" },
+    { "resources.download.minecraft.net", "", kBmclapiHost, "/assets", Channel::Mojang },
     // Mojang 库
-    { "libraries.minecraft.net", "", kBmclapiHost, "/maven" },
+    { "libraries.minecraft.net", "", kBmclapiHost, "/maven", Channel::Mojang },
     // Forge / NeoForge / Fabric / Quilt 的 maven 都在镜像的 /maven 下
-    { "files.minecraftforge.net", "/maven/", kBmclapiHost, "/maven/" },
-    { "maven.minecraftforge.net", "", kBmclapiHost, "/maven" },
-    { "maven.fabricmc.net", "", kBmclapiHost, "/maven" },
-    { "maven.neoforged.net", "/releases/", kBmclapiHost, "/maven/" },
-    { "maven.quiltmc.org", "/repository/release/", kBmclapiHost, "/maven/" },
+    { "files.minecraftforge.net", "/maven/", kBmclapiHost, "/maven/", Channel::Forge },
+    { "maven.minecraftforge.net", "", kBmclapiHost, "/maven", Channel::Forge },
+    { "maven.fabricmc.net", "", kBmclapiHost, "/maven", Channel::FabricQuilt },
+    { "maven.neoforged.net", "/releases/", kBmclapiHost, "/maven/", Channel::NeoForge },
+    { "maven.quiltmc.org", "/repository/release/", kBmclapiHost, "/maven/", Channel::FabricQuilt },
     // 加载器的 meta（版本清单），不是文件下载，但同样是官方域且被镜像
-    { "meta.fabricmc.net", "", kBmclapiHost, "/fabric-meta" },
-    { "meta.quiltmc.org", "", kBmclapiHost, "/quilt-meta" },
+    { "meta.fabricmc.net", "", kBmclapiHost, "/fabric-meta", Channel::FabricQuilt },
+    { "meta.quiltmc.org", "", kBmclapiHost, "/quilt-meta", Channel::FabricQuilt },
     // 版本清单 / 版本 json / 运行时清单：路径原样拼到镜像根
-    { "launchermeta.mojang.com", "", kBmclapiHost, "" },
-    { "launcher.mojang.com", "", kBmclapiHost, "" },
-    { "piston-meta.mojang.com", "", kBmclapiHost, "" },
-    { "piston-data.mojang.com", "", kBmclapiHost, "" },
+    { "launchermeta.mojang.com", "", kBmclapiHost, "", Channel::Mojang },
+    { "launcher.mojang.com", "", kBmclapiHost, "", Channel::Mojang },
+    { "piston-meta.mojang.com", "", kBmclapiHost, "", Channel::Mojang },
+    { "piston-data.mojang.com", "", kBmclapiHost, "", Channel::Mojang },
 
     // ── MCIM：国内 Modrinth / CurseForge 模组 API 与 CDN 镜像 ──
     // 未缓存的新模组/文件会返回 404，由 Request::tryNetworkRetry 立即回落官方源，不阻塞下载。
-    { "api.modrinth.com", "", kMcimHost, "/modrinth" },
-    { "cdn.modrinth.com", "", kMcimHost, "" },
-    { "api.curseforge.com", "", kMcimHost, "/curseforge" },
-    { "edge.forgecdn.net", "", kMcimHost, "" },
-    { "mediafilez.forgecdn.net", "", kMcimHost, "" },
+    { "api.modrinth.com", "", kMcimHost, "/modrinth", Channel::Mods },
+    { "cdn.modrinth.com", "", kMcimHost, "", Channel::Mods },
+    { "api.curseforge.com", "", kMcimHost, "/curseforge", Channel::Mods },
+    { "edge.forgecdn.net", "", kMcimHost, "", Channel::Mods },
+    { "mediafilez.forgecdn.net", "", kMcimHost, "", Channel::Mods },
 };
+
+const Rule* findRule(const QUrl& url)
+{
+    if (url.isEmpty() || Net::DownloadSource::isMirror(url))
+        return nullptr;
+
+    const QString host = url.host().toLower();
+    const QString path = url.path();
+    for (const auto& rule : RULES) {
+        if (host != QLatin1String(rule.host))
+            continue;
+        const QString prefix = QString::fromLatin1(rule.pathPrefix);
+        if (!prefix.isEmpty() && !path.startsWith(prefix, Qt::CaseSensitive))
+            return nullptr;
+        return &rule;
+    }
+    return nullptr;
+}
 
 constexpr int kDirectPoolSize = 12;
 
@@ -127,9 +149,49 @@ QHash<QString, MirrorCircuitState>& circuitStates()
 
 }  // namespace
 
+QString DownloadSource::settingKeyFor(Channel channel)
+{
+    switch (channel) {
+        case Channel::Mojang:
+            return QStringLiteral("DownloadSourceMojang");
+        case Channel::NeoForge:
+            return QStringLiteral("DownloadSourceNeoForge");
+        case Channel::Forge:
+            return QStringLiteral("DownloadSourceForge");
+        case Channel::FabricQuilt:
+            return QStringLiteral("DownloadSourceFabricQuilt");
+        case Channel::Mods:
+            return QStringLiteral("DownloadSourceMods");
+    }
+    return QStringLiteral("DownloadSourceMojang");
+}
+
+bool DownloadSource::mirrorEnabledFor(Channel channel)
+{
+#ifdef LAUNCHER_APPLICATION
+    auto* app = APPLICATION_DYN;
+    if (app != nullptr && app->settings() != nullptr) {
+        const QString mode = app->settings()->get(settingKeyFor(channel)).toString();
+        if (mode == QLatin1String(BMCLAPI))
+            return true;
+        if (mode == QLatin1String(OFFICIAL))
+            return false;
+    }
+#endif
+    return mirrorEnabled();
+}
+
+std::optional<DownloadSource::Channel> DownloadSource::channelForUrl(const QUrl& url)
+{
+    if (const auto* rule = findRule(url))
+        return rule->channel;
+    return std::nullopt;
+}
+
 QUrl DownloadSource::rewrite(const QUrl& url)
 {
-    if (!mirrorEnabled())
+    const auto channel = channelForUrl(url);
+    if (!channel.has_value() || !mirrorEnabledFor(*channel))
         return url;
     const QUrl mirrored = mapToMirror(url);
     if (mirrored != url && isMirrorCircuitOpen(mirrored))
@@ -140,6 +202,20 @@ QUrl DownloadSource::rewrite(const QUrl& url)
 QUrl DownloadSource::rewriteFor(const QUrl& url, bool mirror)
 {
     return mirror ? mapToMirror(url) : url;
+}
+
+QUrl DownloadSource::rewriteFor(const QUrl& url, bool defaultMirror, const QHash<Channel, QString>& channelOverrides)
+{
+    const auto channel = channelForUrl(url);
+    if (!channel.has_value())
+        return url;
+    const QString mode = channelOverrides.value(*channel, QString::fromLatin1(INHERIT));
+    bool useMirror = defaultMirror;
+    if (mode == QLatin1String(BMCLAPI))
+        useMirror = true;
+    else if (mode == QLatin1String(OFFICIAL))
+        useMirror = false;
+    return useMirror ? mapToMirror(url) : url;
 }
 
 QUrl DownloadSource::mapToMirror(const QUrl& url)

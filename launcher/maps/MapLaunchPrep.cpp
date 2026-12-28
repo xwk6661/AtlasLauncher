@@ -53,6 +53,20 @@ namespace {
  * 只在开了「自动进图」的实例上关引导：关掉自动进图的实例，首屏本来就是主菜单，
  * 没必要动玩家的无障碍设置。
  */
+/// 优先使用实例实际运行的 net.minecraft 组件版本（例如 1.12 存档运行在 1.12.2 实例上时，
+/// 必须按 1.12.2 加载符号表与 quickPlay 判定）；冷启动组件尚未解析时回落到 map.json 记录的版本。
+QString effectiveMcVersion(MinecraftInstance* instance, const MapMeta& meta)
+{
+    if (instance != nullptr) {
+        if (auto* profile = instance->getPackProfile()) {
+            const QString runtimeVer = profile->getComponentVersion(QStringLiteral("net.minecraft")).trimmed();
+            if (!runtimeVer.isEmpty())
+                return runtimeVer;
+        }
+    }
+    return meta.version.mcVersion;
+}
+
 void repairOptionsFile(MinecraftInstance* instance, QString mcVersion)
 {
     if (mcVersion.isEmpty()) {
@@ -134,7 +148,8 @@ void tryInjectIntroSkip(MinecraftInstance* instance, const MapMeta& meta, MapLau
     }
 
     QString error;
-    const auto rule = AgentBootstrap::introSkipRule(meta.version.mcVersion, &error);
+    const QString mcVersion = effectiveMcVersion(instance, meta);
+    const auto rule = AgentBootstrap::introSkipRule(mcVersion, &error);
     if (!rule) {
         plan->warnings.append(error);
         if (const auto cleared = AgentBootstrap::clearIntroSkip(instance); !cleared)
@@ -196,7 +211,8 @@ MapLaunchPrep::Plan MapLaunchPrep::plan(MinecraftInstance* instance, const MapMe
     // 时用版本表兜底；traits 有内容就以它为准（Forge/NeoForge 派生版本的 trait 可能和原版不同）。
     // 1.20+ 客户端原生支持 --quickPlaySingleplayer；部分 Forge/NeoForge/OptiFine 派生组件的 traits 非空
     // 但未显式复制 feature:is_quick_play_singleplayer，按版本表兜底可避免 1.20+ 模组地图误退化为不自动进图。
-    const bool versionSaysQuickPlay = DataVersionTable::supportsQuickPlay(meta.version.mcVersion);
+    const QString mcVersion = effectiveMcVersion(instance, meta);
+    const bool versionSaysQuickPlay = DataVersionTable::supportsQuickPlay(mcVersion);
     if (traitSaysQuickPlay || versionSaysQuickPlay) {
         if (!plan.autoEnter) {
             plan.track = Track::Plain;
@@ -207,14 +223,14 @@ MapLaunchPrep::Plan MapLaunchPrep::plan(MinecraftInstance* instance, const MapMe
         plan.reason = traitSaysQuickPlay
                           ? QStringLiteral("该版本原生支持 --quickPlaySingleplayer，直接进图")
                           : QStringLiteral("按版本表判定 %1 原生支持 --quickPlaySingleplayer，直接进图")
-                                .arg(meta.version.mcVersion);
+                                .arg(mcVersion);
         return plan;
     }
 
-    if (!AgentBootstrap::hasSymbols(meta.version.mcVersion)) {
+    if (!AgentBootstrap::hasSymbols(mcVersion)) {
         plan.track = Track::Plain;
         plan.reason = QStringLiteral("该版本（%1）没有离线符号表，将停在主菜单，请手动选择存档")
-                          .arg(meta.version.mcVersion);
+                          .arg(mcVersion);
         plan.warnings.append(plan.reason);
         return plan;
     }
@@ -226,7 +242,7 @@ MapLaunchPrep::Plan MapLaunchPrep::plan(MinecraftInstance* instance, const MapMe
     }
 
     QString error;
-    const auto symbols = AgentBootstrap::loadSymbols(meta.version.mcVersion, &error);
+    const auto symbols = AgentBootstrap::loadSymbols(mcVersion, &error);
     if (!symbols) {
         plan.track = Track::Plain;
         plan.reason = QStringLiteral("符号表加载失败：%1").arg(error);
@@ -264,8 +280,9 @@ Result<> MapLaunchPrep::prepare(MinecraftInstance* instance, const MapMeta& meta
     // 放在 plan() 之前 —— 选轨道与 Java 无关，但启动前必须先把运行时定下来，
     // 否则 CheckJava 会拿全局那个 Java 8 去开 1.21 的地图（VerifyJavaInstall 直接判失败）。
     QString javaWarning;
+    const QString mcVersion = effectiveMcVersion(instance, meta);
     if (!meta.worlds.isEmpty()) {
-        const auto java = autoSelectForInstance(instance, meta.version.mcVersion);
+        const auto java = autoSelectForInstance(instance, mcVersion);
         if (java.applied) {
             qInfo() << "Map java:" << instance->name() << "自动选用" << java.path << "—" << java.reason;
         } else if (!java.problem.isEmpty()) {
@@ -311,7 +328,7 @@ Result<> MapLaunchPrep::prepare(MinecraftInstance* instance, const MapMeta& meta
 
         case Track::Agent: {
             QString error;
-            const auto symbols = AgentBootstrap::loadSymbols(meta.version.mcVersion, &error);
+            const auto symbols = AgentBootstrap::loadSymbols(mcVersion, &error);
             if (!symbols) {
                 plan.track = Track::Plain;
                 plan.reason = error;
@@ -334,9 +351,9 @@ Result<> MapLaunchPrep::prepare(MinecraftInstance* instance, const MapMeta& meta
              * `loadLevel(Screen, String)` 去调，不用自己装配 doWorldLoad 的一堆参数。
              * 与「跳过确认页」的开关无关 —— 就算玩家关掉 introskip，进图仍然要用这个类名。
              */
-            if (versionAtLeast(meta.version.mcVersion, 1, 19)) {
+            if (versionAtLeast(mcVersion, 1, 19)) {
                 QString skipError;
-                if (const auto rule = AgentBootstrap::introSkipRule(meta.version.mcVersion, &skipError)) {
+                if (const auto rule = AgentBootstrap::introSkipRule(mcVersion, &skipError)) {
                     options.flowsClass = rule->className;
                     options.flowsProbeDesc = rule->descriptor;
                 } else {
@@ -413,7 +430,7 @@ MapLaunchPrep::Plan MapLaunchPrep::prepareForLaunch(MinecraftInstance* instance,
     // 修 options.txt：必须在游戏进程启动之前 —— 游戏只在启动那一刻读一次文件。
     // 版本优先用 map.json 里的判定结果：**冷启动时组件还没解析完**，PackProfile 里
     // 拿不到 `net.minecraft` 的版本号（2026-11-12 实测，"实例组件尚未解析"那条日志）。
-    repairOptionsFile(instance, meta.version.mcVersion);
+    repairOptionsFile(instance, effectiveMcVersion(instance, meta));
 
     if (meta.worlds.isEmpty()) {
         plan.track = Track::Plain;
@@ -505,6 +522,12 @@ QString MapLaunchPrep::detectExitStatus(const QString& instanceRoot)
             line = line.mid(stdoutIdx + 9).trimmed();
         else if (stderrIdx >= 0)
             line = line.mid(stderrIdx + 9).trimmed();
+        // 1.12.2 Forge 的 STDOUT 包装会再带一层调用点前缀：[mcml.agent.Log:info:74]: [mcml-agent] ...
+        if (line.startsWith(QLatin1String("[mcml.agent.Log:"))) {
+            const int endBracket = line.indexOf(QLatin1String("]:"));
+            if (endBracket >= 0)
+                line = line.mid(endBracket + 2).trimmed();
+        }
         if (!line.startsWith(QLatin1String("[mcml-agent]")))
             continue;
         if (line.contains(QLatin1String("EXIT_UNSAFE_TIMEOUT")))

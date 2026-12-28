@@ -20,7 +20,9 @@
 
 #include <QNetworkAccessManager>
 #include <QString>
+#include <QHash>
 #include <QUrl>
+#include <optional>
 
 namespace Net {
 
@@ -38,23 +40,45 @@ namespace Net {
  */
 class DownloadSource {
    public:
-    /// 设置项 `DownloadSource` 的取值
+    /// 设置项 `DownloadSource` 及各通道覆写的取值
     static constexpr const char* OFFICIAL = "official";
     static constexpr const char* BMCLAPI = "bmclapi";
+    static constexpr const char* INHERIT = "inherit";
+
+    /// 可独立配置下载源的逻辑通道
+    enum class Channel {
+        Mojang,
+        NeoForge,
+        Forge,
+        FabricQuilt,
+        Mods,
+    };
 
     /// 原版/加载器镜像根（不带结尾斜杠）
     static constexpr const char* MIRROR_BASE = "https://bmclapi2.bangbang93.com";
     /// 模组镜像根（MCIM，不带结尾斜杠）
     static constexpr const char* MOD_MIRROR_BASE = "https://mod.mcimirror.top";
 
-    /// 当前是否启用了镜像
+    /// 当前全局是否启用了镜像
     static bool mirrorEnabled();
 
-    /// 官方 → 镜像。设置没开启镜像、或不在映射表里、或本来就是镜像，一律原样返回。
+    /// 判断指定通道在当前配置下是否启用镜像（优先通道覆写，未覆写时跟随全局设置）
+    static bool mirrorEnabledFor(Channel channel);
+
+    /// 返回指定通道的覆写设置键名（如 `DownloadSourceNeoForge`）
+    static QString settingKeyFor(Channel channel);
+
+    /// 返回该官方地址归属的下载通道；不在映射表内或已是镜像地址时返回 nullopt
+    static std::optional<Channel> channelForUrl(const QUrl& url);
+
+    /// 官方 → 镜像。按 URL 所属通道的生效设置决定是否改写；不在映射表里或本来就是镜像则原样返回。
     static QUrl rewrite(const QUrl& url);
 
     /// 同上，但显式指定是否走镜像 —— 设置页的「测试连通性」要在**尚未保存**的选择上跑。
     static QUrl rewriteFor(const QUrl& url, bool mirror);
+
+    /// 同上，支持传入尚未保存的全局开关与分通道覆写表（供连通性测试与单测使用）。
+    static QUrl rewriteFor(const QUrl& url, bool defaultMirror, const QHash<Channel, QString>& channelOverrides);
 
     /**
      * 只做映射、不看设置 —— 供单测直接验证映射表。
@@ -79,5 +103,10 @@ class DownloadSource {
     static bool isMirrorCircuitOpen(const QUrl& url);
     static void resetCircuitBreaker();
 };
+
+inline size_t qHash(DownloadSource::Channel key, size_t seed = 0) noexcept
+{
+    return ::qHash(static_cast<int>(key), seed);
+}
 
 }  // namespace Net

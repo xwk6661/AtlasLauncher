@@ -420,6 +420,8 @@ void Request::armIdleTimer()
 void Request::onProgress(qint64 bytesReceived, qint64 bytesTotal)
 {
     m_bytesThisAttempt = bytesReceived;
+    if (bytesReceived > 0)
+        m_lastStall = false;
 
     // 续传时 Qt 只报"这一段"的进度，把前缀加回去才是文件整体进度
     if (m_resumeOffset > 0) {
@@ -1176,6 +1178,10 @@ void Request::tryStartParallel()
         return;
     if (getState() != State::Running)
         return;
+    // 镜像源（BMCLAPI / MCIM）对单文件多 Range 并发会立刻触发 HTTP 429 限流，且部分节点忽略 Range 头；
+    // 镜像下载统一走单连接，避免瞬间打爆限流窗口。
+    if (Net::DownloadSource::isMirror(m_retryBaseUrl) || Net::DownloadSource::isMirror(m_url))
+        return;
 
     const int baseWanted = m_chunkCountOverride > 0 ? m_chunkCountOverride : parallelChunks();
     int wanted = baseWanted;
@@ -1553,9 +1559,10 @@ void Request::onChunkFinished(int index, QNetworkReply* reply)
             chunk.received += data.size();
     }
 
-    // 200 说明服务器根本没理会 Range（把整个文件塞回来了）：别再傻重试，直接降级
+    // 200 说明服务器根本没理会 Range（把整个文件塞回来了）：必须耗尽分片重试次数，直接降级单连接
     if (status == 200) {
         qCWarning(m_logCat) << getUid().toString() << "Server ignored the Range header, giving up on chunking";
+        m_parallelRetries = MAX_PARALLEL_RETRIES;
         failParallelAndFallBack();
         return;
     }
@@ -1671,6 +1678,8 @@ void Request::updateParallelProgress()
     qint64 received = 0;
     for (const auto& chunk : m_chunks)
         received += chunk.received;
+    if (received > 0)
+        m_lastStall = false;
     setProgress(received, m_totalBytes);
     setDetails(tr("%1 / %2（%3 段并发）")
                    .arg(StringUtils::humanReadableFileSize(static_cast<double>(received)))

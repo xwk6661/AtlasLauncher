@@ -591,6 +591,7 @@ public final class Hook {
             Method target = null;
             Method[] all = mc.getClass().getDeclaredMethods();
             Log.info("enterWorld scanning " + all.length + " methods");
+            Method fallback = null;
             for (Method m : all) {
                 boolean nameMatch = m.getName().equals(launchMethod)
                         || m.getName().equals("func_71371_a")
@@ -599,18 +600,21 @@ public final class Hook {
                         || m.getName().equals("func_241559_a_");
                 Class<?>[] ps = m.getParameterTypes();
                 if (nameMatch) {
-                    if (!wantDesc.isEmpty()) {
-                        if (descriptorOf(ps, m.getReturnType()).equals(wantDesc)) {
-                            target = m;
-                            break;
-                        }
-                        continue;
-                    }
-                    if (plausibleEntry(ps)) {
+                    if (!wantDesc.isEmpty() && descriptorOf(ps, m.getReturnType()).equals(wantDesc)) {
                         target = m;
                         break;
                     }
+                    // Forge/SRG 或多版本符号表差异下，参数类型可能是反混淆名（如 Lnet/minecraft/world/WorldSettings;）
+                    // 而非原版混淆名（如 Lamx;），这里保留形态匹配的兜底候选，精确匹配不到时启用。
+                    if (fallback == null && m.getReturnType() == void.class && plausibleEntry(ps)) {
+                        fallback = m;
+                    }
                 }
+            }
+            if (target == null && fallback != null) {
+                target = fallback;
+                Log.info("enterWorld fallback match (descriptor differs): "
+                        + target.getName() + descriptorOf(target.getParameterTypes(), target.getReturnType()));
             }
             if (target == null) {
                 Log.info("ERROR launch method not found: " + launchMethod
@@ -656,6 +660,7 @@ public final class Hook {
             String name = cfg.get("loadWorld", "a");
             String desc = cfg.get("loadWorldDesc", "");
             Method target = null;
+            Method fallback = null;
             for (Method m : mc.getClass().getDeclaredMethods()) {
                 Class<?>[] ps = m.getParameterTypes();
                 if (ps.length != 1 || m.getReturnType() != void.class) continue;
@@ -667,13 +672,24 @@ public final class Hook {
                         || m.getName().equals("clearLevel")
                         || isFabricDisconnect;
                 if (nameMatch) {
-                    if (!desc.isEmpty() && !isFabricDisconnect) {
-                        String actual = "(" + org.objectweb.asm.Type.getDescriptor(ps[0]) + ")V";
-                        if (!actual.equals(desc)) continue;
+                    if (desc.isEmpty() || isFabricDisconnect) {
+                        target = m;
+                        break;
                     }
-                    target = m;
-                    break;
+                    String actual = "(" + org.objectweb.asm.Type.getDescriptor(ps[0]) + ")V";
+                    if (actual.equals(desc)) {
+                        target = m;
+                        break;
+                    }
+                    if (fallback == null && !ps[0].isPrimitive() && ps[0] != String.class) {
+                        fallback = m;
+                    }
                 }
+            }
+            if (target == null && fallback != null) {
+                target = fallback;
+                Log.info("quitWorld fallback match (descriptor differs): "
+                        + target.getName() + "(" + target.getParameterTypes()[0].getName() + ")V");
             }
             if (target == null) {
                 Log.info("ERROR loadWorld method not found");

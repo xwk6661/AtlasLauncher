@@ -55,6 +55,8 @@ constexpr Target TARGETS[] = {
       "https://resources.download.minecraft.net/b9/b9f15e2d6073ed2f28bea176dad96df73bc6200f" },
     { QT_TRANSLATE_NOOP("DownloadSourceTestDialog", "Mojang 库"),
       "https://libraries.minecraft.net/com/mojang/brigadier/1.3.10/brigadier-1.3.10.jar" },
+    { QT_TRANSLATE_NOOP("DownloadSourceTestDialog", "NeoForge 库"),
+      "https://maven.neoforged.net/releases/net/neoforged/bus/8.0.2/bus-8.0.2.jar" },
     { QT_TRANSLATE_NOOP("DownloadSourceTestDialog", "Fabric 元数据"), "https://meta.fabricmc.net/v2/versions/loader" },
     { QT_TRANSLATE_NOOP("DownloadSourceTestDialog", "Modrinth 模组源"), "https://api.modrinth.com/v2/tag/loader" },
 };
@@ -70,10 +72,17 @@ QString humanSize(qint64 bytes)
 
 }  // namespace
 
-DownloadSourceTestDialog::DownloadSourceTestDialog(bool mirror, QWidget* parent) : QDialog(parent), m_mirror(mirror)
+DownloadSourceTestDialog::DownloadSourceTestDialog(bool mirror, QWidget* parent)
+    : DownloadSourceTestDialog(mirror, {}, parent)
+{}
+
+DownloadSourceTestDialog::DownloadSourceTestDialog(bool mirror,
+                                                   const QHash<Net::DownloadSource::Channel, QString>& channelOverrides,
+                                                   QWidget* parent)
+    : QDialog(parent), m_mirror(mirror), m_channelOverrides(channelOverrides)
 {
     setWindowTitle(tr("测试下载源连通性"));
-    resize(620, 320);
+    resize(640, 350);
     buildUi();
     startAll();
 }
@@ -98,7 +107,7 @@ void DownloadSourceTestDialog::buildUi()
         Probe probe;
         probe.label = tr(target.label);
         probe.official = QUrl(QString::fromLatin1(target.url));
-        probe.effective = Net::DownloadSource::rewriteFor(probe.official, m_mirror);
+        probe.effective = Net::DownloadSource::rewriteFor(probe.official, m_mirror, m_channelOverrides);
 
         auto* row = new QHBoxLayout();
 

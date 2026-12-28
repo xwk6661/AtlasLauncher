@@ -981,6 +981,12 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         // 下载源：official（默认，行为与上游完全一致）/ bmclapi（国内镜像，直连不走代理）
         // 只影响 Mojang、Fabric、Forge 的公共文件域，见 net/DownloadSource。
         m_settings->registerSetting("DownloadSource", "official");
+        // 分通道下载源覆写：inherit（跟随全局）/ official / bmclapi
+        m_settings->registerSetting("DownloadSourceMojang", "inherit");
+        m_settings->registerSetting("DownloadSourceNeoForge", "inherit");
+        m_settings->registerSetting("DownloadSourceForge", "inherit");
+        m_settings->registerSetting("DownloadSourceFabricQuilt", "inherit");
+        m_settings->registerSetting("DownloadSourceMods", "inherit");
 
         m_settings->registerSetting("MetaRefreshOnLaunch", true);
         m_settings->registerSetting("CloseAfterLaunch", false);
