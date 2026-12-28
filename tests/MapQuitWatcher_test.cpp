@@ -28,6 +28,8 @@ class MapQuitWatcherTest : public QObject {
         QVERIFY(maps::MapQuitWatcher::isAgentExitSafeLine(QStringLiteral("[mcml-agent] +1234ms EXIT_SAFE")));
         QVERIFY(maps::MapQuitWatcher::isAgentExitSafeLine(
             QStringLiteral("[12:34:56] [Client thread/INFO] [STDOUT]: [mcml-agent] +987ms EXIT_SAFE done")));
+        QVERIFY(maps::MapQuitWatcher::isAgentExitSafeLine(
+            QStringLiteral("[19:09:38] [Server thread/INFO] [STDOUT]: [mcml.agent.Log:info:74]: [mcml-agent] +938404ms EXIT_SAFE")));
 
         // 游戏内聊天、命令方块或无关模组日志绝不能误触发关闭游戏
         QVERIFY(!maps::MapQuitWatcher::isAgentExitSafeLine(QStringLiteral("<Steve> EXIT_SAFE")));
@@ -48,6 +50,10 @@ class MapQuitWatcherTest : public QObject {
             QStringLiteral("[12:34:57] [Server thread/INFO]: ThreadedAnvilChunkStorage: All dimensions are saved")));
         QVERIFY(!maps::MapQuitWatcher::isSavedLine(
             QStringLiteral("[12:34:57] [Render thread/INFO]: [CHAT] All dimensions are saved")));
+        QVERIFY(maps::MapQuitWatcher::isSavedLine(
+            QStringLiteral("[19:09:38] [Server thread/INFO] [STDOUT]: [mcml.agent.Log:info:74]: [mcml-agent] +938404ms SERVER_STOPPED")));
+        QVERIFY(!maps::MapQuitWatcher::isSavedLine(
+            QStringLiteral("[19:09:38] [Render thread/INFO]: [CHAT] [mcml-agent] +938404ms SERVER_STOPPED")));
     }
 
     void saveActivityLineDetectsChunkSaving()

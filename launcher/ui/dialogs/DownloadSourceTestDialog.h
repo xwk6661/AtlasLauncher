@@ -23,6 +23,9 @@
 #include <QList>
 #include <QUrl>
 
+#include <QHash>
+
+#include "net/DownloadSource.h"
 #include "net/Request.h"
 
 class QLabel;
@@ -43,6 +46,9 @@ class DownloadSourceTestDialog : public QDialog {
    public:
     /// `mirror` 用**当前下拉框的选择**，而不是已保存的设置 —— 用户可能还没点确定
     explicit DownloadSourceTestDialog(bool mirror, QWidget* parent = nullptr);
+    explicit DownloadSourceTestDialog(bool mirror,
+                                      const QHash<Net::DownloadSource::Channel, QString>& channelOverrides,
+                                      QWidget* parent = nullptr);
     ~DownloadSourceTestDialog() override;
 
    protected:
@@ -76,6 +82,7 @@ class DownloadSourceTestDialog : public QDialog {
     void finishAll();
 
     bool m_mirror;
+    QHash<Net::DownloadSource::Channel, QString> m_channelOverrides;
     QList<Probe> m_probes;
     int m_index = 0;
     Net::Request::Ptr m_current;

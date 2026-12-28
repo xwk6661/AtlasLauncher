@@ -92,9 +92,9 @@ bool MapQuitWatcher::isAgentExitSafeLine(const QString& line)
     if (isChatLogLine(line))
         return false;
     // quickboot-agent 的 Log.java 固定输出 `[mcml-agent] +<ms>ms EXIT_SAFE`，
-    // Forge 环境下可能被包一层 `[STDOUT]: ` 前缀。严格校验格式可防止聊天/模组日志误触发关闭。
+    // Forge 环境下可能被包一层 `[STDOUT]: ` 或 1.12.2 Forge 的 `[STDOUT]: [mcml.agent.Log:info:74]: ` 前缀。
     static const QRegularExpression kAgentExitSafeRe(
-        QStringLiteral(R"((?:^|\[STDOUT\]:\s*)\[mcml-agent\]\s+\+\d+ms\s+EXIT_SAFE\b)"));
+        QStringLiteral(R"((?:^|\[STDOUT\]:\s*(?:\[mcml\.agent\.Log:[^\]]+\]:\s*)?)\[mcml-agent\]\s+\+\d+ms\s+EXIT_SAFE\b)"));
     return kAgentExitSafeRe.match(line.trimmed()).hasMatch();
 }
 
@@ -105,7 +105,15 @@ bool MapQuitWatcher::isLeaveWorldLine(const QString& line)
 
 bool MapQuitWatcher::isSavedLine(const QString& line)
 {
-    return !isChatLogLine(line) && line.contains(QLatin1String(SAVED_MARKER));
+    if (isChatLogLine(line))
+        return false;
+    if (line.contains(QLatin1String(SAVED_MARKER)))
+        return true;
+    // 1.12.2 等旧版本不会打印 1.20+ 的 "All dimensions are saved"；
+    // quickboot-agent 会在集成服务端 stopServer() 完成落盘与维度卸载后输出 SERVER_STOPPED。
+    static const QRegularExpression kAgentServerStoppedRe(
+        QStringLiteral(R"((?:^|\[STDOUT\]:\s*(?:\[mcml\.agent\.Log:[^\]]+\]:\s*)?)\[mcml-agent\]\s+\+\d+ms\s+SERVER_STOPPED\b)"));
+    return kAgentServerStoppedRe.match(line.trimmed()).hasMatch();
 }
 
 bool MapQuitWatcher::isSaveActivityLine(const QString& line)

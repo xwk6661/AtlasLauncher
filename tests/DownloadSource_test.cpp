@@ -176,6 +176,30 @@ class DownloadSourceTest : public QObject {
         QVERIFY(!DownloadSource::isMirrorCircuitOpen(mirror));
         DownloadSource::resetCircuitBreaker();
     }
+
+    void perChannelOverridesIsolateNeoForge()
+    {
+        using Net::DownloadSource;
+        const QUrl neo("https://maven.neoforged.net/releases/net/neoforged/bus/8.0.2/bus-8.0.2.jar");
+        const QUrl mojang("https://libraries.minecraft.net/com/mojang/brigadier/1.3.10/brigadier-1.3.10.jar");
+        const QUrl modrinth("https://api.modrinth.com/v2/tag/loader");
+
+        QHash<DownloadSource::Channel, QString> overrides;
+        overrides.insert(DownloadSource::Channel::NeoForge, QString::fromLatin1(DownloadSource::BMCLAPI));
+
+        // 全局官方 + 仅 NeoForge 走镜像：只有 NeoForge 被改写，Mojang 与 Modrinth 保持官方
+        QCOMPARE(DownloadSource::rewriteFor(neo, false, overrides).toString(),
+                 QString("https://bmclapi2.bangbang93.com/maven/net/neoforged/bus/8.0.2/bus-8.0.2.jar"));
+        QCOMPARE(DownloadSource::rewriteFor(mojang, false, overrides).toString(), mojang.toString());
+        QCOMPARE(DownloadSource::rewriteFor(modrinth, false, overrides).toString(), modrinth.toString());
+
+        // 全局镜像 + 仅 Modrinth 强制官方：Modrinth 保持官方，其余走镜像
+        overrides.clear();
+        overrides.insert(DownloadSource::Channel::Mods, QString::fromLatin1(DownloadSource::OFFICIAL));
+        QCOMPARE(DownloadSource::rewriteFor(modrinth, true, overrides).toString(), modrinth.toString());
+        QCOMPARE(DownloadSource::rewriteFor(mojang, true, overrides).toString(),
+                 QString("https://bmclapi2.bangbang93.com/maven/com/mojang/brigadier/1.3.10/brigadier-1.3.10.jar"));
+    }
 };
 
 QTEST_GUILESS_MAIN(DownloadSourceTest)

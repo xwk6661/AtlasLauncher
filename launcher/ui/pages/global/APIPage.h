@@ -39,7 +39,12 @@
 
 #include <QWidget>
 
+#include <QHash>
+
+#include "net/DownloadSource.h"
 #include "ui/pages/BasePage.h"
+
+class QComboBox;
 
 namespace Ui {
 class APIPage;
@@ -72,5 +77,7 @@ class APIPage : public QWidget, public BasePage {
     void runDownloadSourceTest();
 
    private:
+    QHash<Net::DownloadSource::Channel, QString> currentChannelOverrides() const;
+    QHash<Net::DownloadSource::Channel, QComboBox*> m_channelCombos;
     Ui::APIPage* ui;
 };

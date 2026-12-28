@@ -136,7 +136,7 @@ QString AssetUpdateTask::resourceUrl()
     // 下载源选了镜像时，资源地址由镜像接管：自定义的「资源服务器」在这时会被
     // Net::DownloadSource::rewrite 无视（映射表只认官方域），留着它只会出现
     // "设置了镜像却仍在打自定义地址"的怪现象。设置值本身保留，切回官方即恢复。
-    if (Net::DownloadSource::mirrorEnabled())
+    if (Net::DownloadSource::mirrorEnabledFor(Net::DownloadSource::Channel::Mojang))
         return BuildConfig.DEFAULT_RESOURCE_BASE;
 
     if (const QString urlOverride = APPLICATION->settings()->get("ResourceURLOverride").toString(); !urlOverride.isEmpty()) {

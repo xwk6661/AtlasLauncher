@@ -3,6 +3,8 @@
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/PackProfile.h"
 
+#include <QSet>
+
 #include "Application.h"
 
 LibrariesTask::LibrariesTask(MinecraftInstance* inst)
@@ -25,7 +27,9 @@ void LibrariesTask::executeTask()
 
     auto metacache = APPLICATION->metacache();
 
-    auto processArtifactPool = [this, inst, metacache](const QList<LibraryPtr>& pool, QStringList& errors, const QString& localPath) {
+    QSet<QString> seenDownloads;
+    auto processArtifactPool = [this, inst, metacache, &seenDownloads](const QList<LibraryPtr>& pool, QStringList& errors,
+                                                                       const QString& localPath) {
         for (auto lib : pool) {
             if (!lib) {
                 emitFailed(tr("Null jar is specified in the metadata, aborting."));
@@ -33,6 +37,10 @@ void LibrariesTask::executeTask()
             }
             auto dls = lib->getDownloads(inst->runtimeContext(), metacache, errors, localPath);
             for (auto dl : dls) {
+                const QString dedupKey = localPath + QLatin1Char('|') + dl->url().toString();
+                if (seenDownloads.contains(dedupKey))
+                    continue;
+                seenDownloads.insert(dedupKey);
                 downloadJob->addNetAction(dl);
             }
         }
