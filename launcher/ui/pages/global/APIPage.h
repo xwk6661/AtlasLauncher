@@ -45,6 +45,7 @@
 #include "ui/pages/BasePage.h"
 
 class QComboBox;
+class QLabel;
 
 namespace Ui {
 class APIPage;
@@ -73,11 +74,13 @@ class APIPage : public QWidget, public BasePage {
     void applySettings();
     /// 按当前选中的下载源，决定哪些服务器地址还能改
     void updateDownloadSourceState();
-    /// 「测试连通性…」：用**尚未保存**的选择去跑四个真实文件
+    /// 「测试连通性…」：用**尚未保存**的选择去跑六个真实文件或接口
     void runDownloadSourceTest();
+    void retranslateDownloadSource();
 
    private:
     QHash<Net::DownloadSource::Channel, QString> currentChannelOverrides() const;
+    QHash<Net::DownloadSource::Channel, QLabel*> m_channelLabels;
     QHash<Net::DownloadSource::Channel, QComboBox*> m_channelCombos;
     Ui::APIPage* ui;
 };

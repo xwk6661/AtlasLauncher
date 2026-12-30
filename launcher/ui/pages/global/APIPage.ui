@@ -47,7 +47,7 @@
           <item>
            <widget class="QLabel" name="label_downloadSource">
             <property name="text">
-             <string>官方服务器在部分网络下无法访问时，可以把&lt;b&gt;文件下载&lt;/b&gt;切到镜像。只影响 Minecraft 资源、依赖库、版本清单与 Java 运行时；Modrinth、CurseForge 这类数据接口不在镜像范围内。镜像请求&lt;b&gt;不使用代理&lt;/b&gt;。</string>
+             <string>官方服务器在部分网络下无法访问时，可将&lt;b&gt;全局&lt;/b&gt;或&lt;b&gt;单个通道&lt;/b&gt;（如仅 NeoForge）切到镜像源；模组源支持切换至 MCIM 镜像。镜像请求默认&lt;b&gt;绕过系统代理&lt;/b&gt;，若手动配置了 HTTP/SOCKS5 代理则仍按代理转发。</string>
             </property>
             <property name="textFormat">
              <enum>Qt::RichText</enum>
