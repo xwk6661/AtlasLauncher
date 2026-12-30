@@ -94,7 +94,7 @@ void DownloadSourceTestDialog::buildUi()
     auto* layout = new QVBoxLayout(this);
 
     auto* intro = new QLabel(
-        tr("下面五条分别测一个真实文件或接口的下载。选中镜像时，地址会显示成镜像上的地址 —— "
+        tr("下面六条分别测一个真实文件或接口的下载。选中镜像时，地址会显示成镜像上的地址 —— "
            "能同时确认「换源生效」和「这个源通不通」。"),
         this);
     intro->setWordWrap(true);

@@ -125,6 +125,7 @@ APIPage::APIPage(QWidget* parent) : QWidget(parent), ui(new Ui::APIPage)
             connect(combo, currentIndexChangedSignal, this, [this](int) { updateDownloadSourceState(); });
             channelGrid->addWidget(lbl, i, 0);
             channelGrid->addWidget(combo, i, 1);
+            m_channelLabels.insert(row.channel, lbl);
             m_channelCombos.insert(row.channel, combo);
         }
         channelGrid->setColumnStretch(1, 1);
@@ -332,7 +333,39 @@ bool APIPage::apply()
     return true;
 }
 
+void APIPage::retranslateDownloadSource()
+{
+    if (ui->downloadSourceCombo->count() >= 2) {
+        ui->downloadSourceCombo->setItemText(0, tr("官方（默认）"));
+        ui->downloadSourceCombo->setItemText(1, tr("BMCLAPI 镜像（国内加速，直连）"));
+    }
+
+    struct ChannelText {
+        Net::DownloadSource::Channel channel;
+        QString label;
+        QString mirrorLabel;
+    };
+    const QList<ChannelText> rows = {
+        { Net::DownloadSource::Channel::Mojang, tr("Mojang 资源与库"), tr("BMCLAPI 镜像") },
+        { Net::DownloadSource::Channel::NeoForge, tr("NeoForge"), tr("BMCLAPI 镜像") },
+        { Net::DownloadSource::Channel::Forge, tr("Forge"), tr("BMCLAPI 镜像") },
+        { Net::DownloadSource::Channel::FabricQuilt, tr("Fabric / Quilt"), tr("BMCLAPI 镜像") },
+        { Net::DownloadSource::Channel::Mods, tr("模组源（Modrinth / CurseForge）"), tr("MCIM 镜像") },
+    };
+    for (const auto& row : rows) {
+        if (auto* lbl = m_channelLabels.value(row.channel))
+            lbl->setText(row.label);
+        if (auto* combo = m_channelCombos.value(row.channel); combo && combo->count() >= 3) {
+            combo->setItemText(0, tr("跟随全局"));
+            combo->setItemText(1, tr("官方源"));
+            combo->setItemText(2, row.mirrorLabel);
+        }
+    }
+    updateDownloadSourceState();
+}
+
 void APIPage::retranslate()
 {
     ui->retranslateUi(this);
+    retranslateDownloadSource();
 }
