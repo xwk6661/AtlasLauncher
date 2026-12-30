@@ -2,7 +2,7 @@
 
 > **覆盖**：面向用户的版本变更摘要（新增 / 优化 / 修复 / 已知限制）。
 > **状态**：现行 —— 技术细节、根因与验证档位见 [06](docs/atlas/06-变更记录.md)。
-> **最后核对**：2026-12-19（补齐非 Modrinth 整合包归档与自打包增量更新、核心大文件拆分重构及 1.0.0 之后未发布变更）。
+> **最后核对**：2026-12-29（补齐 PR #23–#25 核心加固、自更新死代码清理、分通道下载源与 1.12.2 Forge 直连修复）。
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
@@ -16,6 +16,9 @@
   - CurseForge 整合包归档时通过 `flame/manifest.json` 联合 `mods/.index/*.pw.toml` 反查官方模组路径、`projectId` 与 `fileId`，不再落入「有限归档」；自装模组保持不动；
   - 无官方清单的自打包整合包亦可归档 `mods/.index/*.pw.toml` 中记录的 Modrinth / CurseForge 托管模组，纯本地自装 jar 保留；
   - 重新安装时自动通过 `Flame::FileResolvingTask` 批量解析 CurseForge 下载地址（并沿用被禁第三方下载模组的 Modrinth 哈希回退），下载完成后恢复原分组。
+- **分通道独立下载源**（PR #25）：
+  - 「设置 → 下载源」支持按通道（主资源 / NeoForge / Forge / Fabric / 模组源）独立选择全局默认、官方源或镜像源，可单独为 NeoForge 等特定通道指定 BMCLAPI 而保持其余通道走官方源；
+  - 「测试连通性」扩展至 6 项真实探测（新增 `NeoForge 库` 探测）。
 - **自打包整合包本地增量更新**：
   - 整合厅非托管整合包右键新增「从压缩包更新整合包…」入口；
   - 引入 `local-pack.json` 受管文件清单与稳定 `packId`：更新时自动保护 `saves/`、`options.txt`、`screenshots/` 与玩家自装模组，默认仅补充新增 `config/`（可选勾选覆盖），第二轮起自动清理上一版受管清单中已移除的包内模组与脚本；
@@ -26,6 +29,8 @@
 - **核心模块大文件拆分重构**：将 `launcher/maps/` 下全部超千行 `.cpp` 文件拆分为职责单一的子单元（`MapHallPage` → `+MapHallPageUi` / `+MapHallPageTabs`；`MapLibraryPanel` → `+MapLibraryPanelMenus`；`MapLibrary` → `+MapLibraryMaintenance`；`HallAPI` → `+HallAPISync`；`MapInstancePage` → `+MapInstancePageHall`），全目录单文件均控制在 900 行以内。
 - **网络下载栈与镜像优化**（PR #7–#11）：接入 MCIM 模组镜像与自动回退，优化分段并行槽位池、CurseForge 大文件优先调度与 host 上限恢复，修复 HTTP 429 限流退避与错误缓冲残留问题。
 - **界面渲染与体验打磨**（PR #7–#8, #12）：优化图标描边缓存、列表绘制磁盘访问与大厅封面解码缓存，修复笔记 Markdown 换行、评论页底部空白与实例右键菜单布局。
+- **下载稳定性与 1.12.2 Forge 直连修复**（PR #25）：修复 BMCLAPI 镜像下载并发分片触发 HTTP 429 限流风暴及下载卡在 `0.00 KiB · 无响应` 的问题；修复 Minecraft 1.12.2 Forge 环境下 Java Agent 字节码插桩时序与混淆签名导致进入地图未跳过主菜单及退出地图回到主菜单的缺陷。
+- **核心可靠性、安全性与发布规范加固**（PR #23–#24）：修复地图库误删、归档恢复取消卡死、QuickPlay 轨道分裂、Agent 符号表与大厅代理/SSRF 等核心隐患；彻底移除未启用的 `launcher/updater/` 自更新死代码，并为非 Draft 正式发布工作流增加凭据（`ATLAS_MSA_CLIENT_ID` / `ATLAS_CURSEFORGE_API_KEY`）强校验门禁。
 - **可靠性与安全性加固**：自打包整合包增量更新支持事务回滚与原子替换；退出守护收紧 `EXIT_SAFE` 日志匹配并支持大型世界落盘顺延超时；归档恢复增加 SHA-1 校验与 CurseForge 禁下模组部分恢复提示；优化地图库索引锁粒度、代理异步探活、浏览器通道请求头传参，并在 CI 接入 Java Agent 源码编译一致性校验与新增核心单测。
 
 ## [1.0.0] - 2026-12-11
