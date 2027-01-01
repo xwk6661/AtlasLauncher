@@ -297,7 +297,7 @@ jobs:
           retention-days: 30
 
       - name: 创建 GitHub Release（默认 Draft，人工复核后发布）
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: Atlas Launcher ${{ steps.meta.outputs.version }}
