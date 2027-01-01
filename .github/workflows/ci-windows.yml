@@ -136,7 +136,7 @@ jobs:
 
       - name: 上传 CI 预览便携包与 SHA-256
         if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Atlas-win64-ci-preview
           path: |

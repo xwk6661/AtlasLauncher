@@ -286,7 +286,7 @@ jobs:
           '@ | python -
 
       - name: 上传 Release 产物备份
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Atlas-${{ steps.meta.outputs.version }}-win64-release
           path: |
